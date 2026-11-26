@@ -1,0 +1,10 @@
+{
+  "name": "agenda-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Protótipo de agenda para barbeiros e tatuadores integrado ao Google Agenda",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

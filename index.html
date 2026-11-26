@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-mode="barber">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Navalha &amp; Tinta — Agenda para barbearias e estúdios de tatuagem</title>
+  <meta name="description" content="Agende seu corte ou sua tattoo em segundos, sincronizado com o Google Agenda." />
+  <meta name="theme-color" content="#0c0b0a" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230c0b0a'/%3E%3Ctext x='32' y='43' font-family='Georgia,serif' font-style='italic' font-size='30' text-anchor='middle' fill='%23e0a84f'%3EN%26T%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400;1,9..144,600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="#" data-action="go" data-view="book" aria-label="Navalha & Tinta — início">
+      <span class="brand-mark">N<i>&amp;</i>T</span>
+      <span class="brand-name">Navalha <em>&amp;</em> Tinta</span>
+    </a>
+
+    <nav class="tabs" role="tablist" aria-label="Seções">
+      <button class="tab" role="tab" data-action="go" data-view="book">Agendar</button>
+      <button class="tab" role="tab" data-action="go" data-view="dash">Painel do profissional</button>
+      <span class="tab-indicator" aria-hidden="true"></span>
+    </nav>
+
+    <div id="google-status" class="gstatus"></div>
+  </header>
+
+  <main id="view" class="view" tabindex="-1"></main>
+
+  <footer class="foot">
+    <span>Protótipo · Navalha &amp; Tinta</span>
+    <span class="dot-sep">•</span>
+    <button class="linklike" data-action="reset-demo">Restaurar dados de demonstração</button>
+  </footer>
+
+  <div id="modal-root"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
