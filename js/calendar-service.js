@@ -63,14 +63,23 @@ function seedDemo() {
   return list;
 }
 
+// localStorage pode estar indisponível (modo privado, iframes com sandbox):
+// nesse caso os dados ficam só em memória durante a visita.
+let memory = null;
+const storage = {
+  get() { try { return localStorage.getItem(DEMO_KEY); } catch { return memory; } },
+  set(v) { memory = v; try { localStorage.setItem(DEMO_KEY, v); } catch { /* só memória */ } },
+  clear() { memory = null; try { localStorage.removeItem(DEMO_KEY); } catch { /* só memória */ } },
+};
+
 const demo = {
   load() {
-    let raw = localStorage.getItem(DEMO_KEY);
-    if (!raw) { raw = JSON.stringify(seedDemo()); localStorage.setItem(DEMO_KEY, raw); }
+    let raw = storage.get();
+    if (!raw) { raw = JSON.stringify(seedDemo()); storage.set(raw); }
     return JSON.parse(raw).map((a) => ({ ...a, start: new Date(a.start), end: new Date(a.end), source: 'demo' }));
   },
-  save(list) { localStorage.setItem(DEMO_KEY, JSON.stringify(list)); },
-  reset() { localStorage.removeItem(DEMO_KEY); },
+  save(list) { storage.set(JSON.stringify(list)); },
+  reset() { storage.clear(); },
 };
 
 /* ───────────── Google ⇄ modelo ───────────── */
