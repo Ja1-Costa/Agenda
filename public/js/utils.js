@@ -48,3 +48,26 @@ export const rng = (seed) => () => {
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
+
+/* ───────────── Fuso do estúdio ─────────────
+ * Datas vindas da API são instantes (ms). Para exibir e agrupar pelo relógio do estúdio,
+ * independentemente do fuso do navegador, usamos um Date "deslocado": seus métodos locais
+ * (getHours, getDate…) devolvem a hora de parede do estúdio. Nunca envie esses objetos de volta à API.
+ */
+let studioTz = 'America/Sao_Paulo';
+export const setTimezone = (tz) => { if (tz) studioTz = tz; };
+const tzFmt = new Map();
+function tzOffsetMin(ms) {
+  if (!tzFmt.has(studioTz)) {
+    tzFmt.set(studioTz, new Intl.DateTimeFormat('en-US', { timeZone: studioTz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+  }
+  const p = Object.fromEntries(tzFmt.get(studioTz).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+  return Math.round((asUtc - Math.floor(ms / 1000) * 1000) / 60000);
+}
+/** Instante (ms) → Date cujos campos locais mostram a hora do estúdio. */
+export const zdate = (ms) => {
+  const d = new Date(ms);
+  return new Date(ms + (tzOffsetMin(ms) + d.getTimezoneOffset()) * 60000);
+};
+export const znow = () => zdate(Date.now());
