@@ -22,7 +22,7 @@ const RULES = {
   'POST calendar/connect': ALL, 'POST calendar/disconnect': ALL, 'GET stream': ALL, 'GET catalog': ALL,
   'GET dashboard': FRONT, 'GET finance': ADMIN, 'GET my/day': ALL, 'GET my/history': ALL, 'GET my/commissions': ALL,
   'GET agenda': ALL, 'GET slots': ALL, 'POST bookings': FRONT, 'GET bookings/pending': FRONT, 'POST bookings/close-all': ALL, 'PATCH bookings/:id': ALL, 'POST bookings/:id/reschedule': FRONT, 'POST bookings/:id/cancel': FRONT, 'POST blocks': ALL, 'DELETE blocks/:id': ALL,
-  'GET clients': FRONT, 'POST clients': FRONT, 'GET clients/:id': FRONT, 'PATCH clients/:id': FRONT,
+  'GET clients': FRONT, 'POST clients': FRONT, 'GET clients/:id': FRONT, 'PATCH clients/:id': FRONT, 'GET clients/duplicates': ADMIN, 'POST clients/:id/merge': ADMIN, 'POST clients/:id/distinct': ADMIN,
   'GET crm/returns': FRONT, 'POST crm/contacts': FRONT, 'POST crm/contacts/register': FRONT, 'POST crm/contacts/:id/open': FRONT, 'PATCH crm/contacts/:id': FRONT, 'GET crm/templates': ADMIN, 'PUT crm/templates/:id': ADMIN, 'PUT crm/rules': ADMIN,
   'GET waitlist': FRONT, 'POST waitlist': FRONT, 'DELETE waitlist/:id': FRONT,
   'GET categories': ADMIN, 'POST categories': ADMIN, 'PATCH categories/:id': ADMIN, 'POST services': ADMIN, 'PATCH services/:id': ADMIN, 'GET products': ADMIN, 'POST products': ADMIN, 'PATCH products/:id': ADMIN, 'GET pros': ADMIN, 'POST pros': ADMIN, 'PATCH pros/:id': ADMIN,

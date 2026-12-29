@@ -6,12 +6,13 @@ import { findOrCreateClient } from './clients.js';
 import { config } from './config.js';
 import { commissionResolver, db, EST, getCategories, getPro, getPros, getService, getSettings, sha256, tx, uid } from './db.js';
 import { broadcast } from './events.js';
-import { busyIntervals } from './google.js';
+import { busyIntervals, isLinked } from './google.js';
 import { HttpError } from './http-error.js';
 import { log } from './log.js';
 import { proScope, requirePerm } from './permissions.js';
 import { formatPhone, normalizePhone } from './phone.js';
 import { limit } from './ratelimit.js';
+import { whyNot } from './schedule.js';
 import { kick, proUser, scheduleDelete, scheduleUpsert } from './sync.js';
 import { addDays, atMinutes, dayKey, fromMin, MIN, overlaps, parseDay, startOfDay, toMin, UNIT_MS, unitsOf } from './time.js';
 import { parse, v } from './validate.js';
@@ -76,12 +77,23 @@ function loadPair(proId, serviceId, { moving = null } = {}) {
 }
 const prosFor = (svc) => getPros(EST).filter((p) => p.services.includes(svc.id));
 
-/** Situação de cada horário: free | busy | held (outra pessoa finalizando) | mine. */
-async function slotMap(pro, svc, from, to, viewerId) {
-  const units = new Map(db.prepare('SELECT unit, kind, owner, expires_at FROM slot_units WHERE pro_id = ? AND unit >= ? AND unit < ?')
-    .all(pro.id, Math.floor(+from / UNIT_MS), Math.ceil(+to / UNIT_MS)).filter((u) => u.kind !== 'hold' || u.expires_at > Date.now()).map((u) => [u.unit, u]));
-  let external = [];
-  try { external = await busyIntervals(proUser(pro.id), +from, +to); } catch (err) { log.warn('google.busy', { message: err.message }); }
+/**
+ * Compromissos no Google do profissional. `unknown`: a agenda está ligada, mas a consulta falhou — ninguém sabe se está livre.
+ * Se a ligação caiu de vez (acesso revogado), ela deixa de valer e a Gestão mostra o aviso para reconectar.
+ */
+async function externalBusy(pro, from, to, opts) {
+  const user = proUser(pro.id);
+  try { return { list: await busyIntervals(user, from, to, opts), unknown: false }; } catch (err) {
+    log.warn('google.busy', { pro: pro.id, message: err.message });
+    return { list: [], unknown: isLinked(proUser(pro.id)) };
+  }
+}
+
+/** Situação de cada horário: free | busy | held (outra pessoa finalizando) | mine | unknown (agenda externa sem resposta). */
+async function slotMap(pro, svc, from, to, viewerId, moving = null) {
+  const { list: external, unknown } = await externalBusy(pro, +from, +to);
+  const units = new Map(db.prepare('SELECT unit, kind, owner, ref, expires_at FROM slot_units WHERE pro_id = ? AND unit >= ? AND unit < ?')
+    .all(pro.id, Math.floor(+from / UNIT_MS), Math.ceil(+to / UNIT_MS)).filter((u) => u.ref !== moving?.id && (u.kind !== 'hold' || u.expires_at > Date.now())).map((u) => [u.unit, u]));
   const minStart = Date.now() + config.minNoticeMin * MIN;
   const days = new Map();
   for (let d = new Date(from); d < to; d = addDays(d, 1)) {
@@ -95,42 +107,58 @@ async function slotMap(pro, svc, from, to, viewerId) {
         if (hit.owner === viewerId) { if (status === 'free') status = 'mine'; } else status = 'held';
       }
       if (status !== 'busy' && external.some((e) => overlaps(s.start, s.end, e.start, e.end))) status = 'busy';
+      if (unknown && status !== 'busy') status = 'unknown';
       return { time: s.time, start: s.start, status };
     }));
   }
-  return days;
+  return { days, unknown };
 }
 
-/** proId 'any' = primeiro profissional disponível: um horário é livre se alguém puder atender. */
+/** Na remarcação valem as condições contratadas, mesmo que o cadastro do serviço tenha mudado. */
+const contracted = (svc, b) => (b ? { ...svc, price: b.price, duration: (b.end - b.start) / MIN } : svc);
+
+/** proId 'any' = primeiro profissional disponível: um horário é livre se alguém puder atender. `move`: remarcação do próprio agendamento. */
 export async function availability(q, viewer) {
-  const f = parse({ pro: q.get('pro') ?? undefined, service: q.get('service') ?? undefined }, { pro: v.id(), service: v.id() }, { required: ['pro', 'service'] });
-  const { pro, svc } = f.pro === 'any' ? loadPair(null, f.service) : loadPair(f.pro, f.service);
+  const f = parse({ pro: q.get('pro') ?? undefined, service: q.get('service') ?? undefined, ...(q.get('move') ? { move: q.get('move') } : {}) }, { pro: v.id(), service: v.id(), move: v.id() }, { required: ['pro', 'service'] });
+  const moving = f.move ? viewer && db.prepare("SELECT * FROM bookings WHERE id = ? AND client_id = ? AND service_id = ? AND status = 'confirmed'").get(f.move, viewer.id, f.service) : null;
+  if (f.move && !moving) throw new HttpError(404, 'Agendamento não encontrado');
+  const pair = f.pro === 'any' ? loadPair(null, f.service) : loadPair(f.pro, f.service), svc = contracted(pair.svc, moving);
   const from = startOfDay(new Date()), to = addDays(from, config.bookingWindowDays);
-  const maps = await Promise.all((pro ? [pro] : prosFor(svc)).map((p) => slotMap(p, svc, from, to, viewer?.id || null)));
-  const rank = { mine: 3, free: 2, held: 1, busy: 0 };
+  const maps = await Promise.all((pair.pro ? [pair.pro] : prosFor(svc)).map((p) => slotMap(p, svc, from, to, viewer?.id || null, moving)));
+  const rank = { mine: 4, free: 3, held: 2, unknown: 1, busy: 0 };
   const days = [];
   for (let d = new Date(from); d < to; d = addDays(d, 1)) {
     const key = dayKey(d);
     const merged = new Map();
     let open = false;
     for (const m of maps) {
-      const slots = m.get(key);
+      const slots = m.days.get(key);
       if (!slots) continue;
       open = true;
       for (const s of slots) if (!merged.has(s.start) || rank[s.status] > rank[merged.get(s.start).status]) merged.set(s.start, s);
     }
     days.push({ date: key, closed: !open, slots: [...merged.values()].sort((a, b) => a.start - b.start) });
   }
-  return { proId: f.pro, serviceId: svc.id, price: svc.price, duration: svc.duration, days };
+  return { proId: f.pro, serviceId: svc.id, price: svc.price, duration: svc.duration, days, unverified: maps.some((m) => m.unknown) };
 }
 
-async function assertNoExternal(pro, start, end) {
-  let ext = [];
-  try {
-    const day = startOfDay(new Date(start));
-    ext = await busyIntervals(proUser(pro.id), +day, +addDays(day, 1), { fresh: true });
-  } catch (err) { log.warn('google.busy', { message: err.message }); }
-  if (ext.some((e) => overlaps(start, end, e.start, e.end))) throw new HttpError(409, TAKEN, { code: 'slot_taken' });
+const EXTERNAL_DOWN = 'Não conseguimos conferir a agenda do profissional agora. Tente de novo em instantes ou escolha outro profissional.';
+/** Consulta o Google na hora, sem usar nada guardado. Sem resposta, não presume que está livre. */
+async function assertNoExternal(pro, start, end, { skipUnknown = false, message = EXTERNAL_DOWN, status = 503 } = {}) {
+  const day = startOfDay(new Date(start));
+  const { list, unknown } = await externalBusy(pro, +day, +addDays(day, 1), { fresh: true });
+  if (list.some((e) => overlaps(start, end, e.start, e.end))) throw new HttpError(409, 'O profissional tem outro compromisso neste horário. Escolha outro, por favor.', { code: 'slot_taken' });
+  if (unknown && !skipUnknown) throw new HttpError(status, message, { code: 'external_unknown' });
+}
+
+/** Relê tudo dentro da transação: o que valia antes de uma espera (Google, cliente digitando) pode ter mudado. */
+function stillValid(proId, serviceId, start, end, { moving = null, staff = false } = {}) {
+  const gone = (message) => new HttpError(409, `${message} Escolha outro horário, por favor.`, { code: 'unavailable' });
+  const pair = loadPair(proId, serviceId, staff ? { moving } : {});
+  if (!moving && pair.svc.duration * MIN !== end - start) throw gone('A duração deste serviço mudou.');
+  const why = whyNot(pair.pro, start, end);
+  if (why) throw gone(why);
+  return pair;
 }
 
 /* ═════════════ Site: reserva temporária → confirmação ═════════════ */
@@ -141,7 +169,7 @@ export async function createHold(user, body) {
   limit(`hold:${user.id}`, 30, 10 * 60_000); // ninguém segura horários indefinidamente renovando a reserva
   const old = f.rescheduleOf ? ownBookingForChange(user, f.rescheduleOf) : null;
   if (old && (f.serviceId !== old.service_id)) throw new HttpError(400, 'Para trocar de serviço, cancele e agende de novo');
-  const { pro, svc } = f.proId === 'any' ? loadPair(null, f.serviceId) : loadPair(f.proId, f.serviceId);
+  const pair = f.proId === 'any' ? loadPair(null, f.serviceId) : loadPair(f.proId, f.serviceId), { pro } = pair, svc = contracted(pair.svc, old);
   if (!old && f.expectedPrice !== undefined && f.expectedPrice !== svc.price) throw new HttpError(409, 'O preço deste serviço mudou. Confira o novo valor antes de continuar.', { code: 'price_changed', price: svc.price });
   const day = startOfDay(new Date(f.start));
   if (day >= addDays(startOfDay(new Date()), config.bookingWindowDays)) throw new HttpError(400, 'Data fora do período de agendamento');
@@ -158,7 +186,7 @@ export async function createHold(user, body) {
       await assertNoExternal(p, slot.start, slot.end);
       return insertHold(user, p, svc, slot, { old, ref: f.ref });
     } catch (err) {
-      if (!(err instanceof HttpError) || err.code !== 'slot_taken') throw err;
+      if (!(err instanceof HttpError) || !['slot_taken', 'external_unknown', 'unavailable'].includes(err.code)) throw err;
       error = err;
     }
   }
@@ -171,7 +199,7 @@ function insertHold(user, pro, svc, slot, { old, ref }) {
   const released = [];
   try {
     tx(() => {
-      loadPair(pro.id, svc.id); // relê dentro da transação: pode ter sido desativado durante a consulta ao Google
+      stillValid(pro.id, svc.id, slot.start, slot.end, { moving: old });
       released.push(...releaseExpired(now), ...db.prepare('SELECT DISTINCT pro_id FROM holds WHERE user_id = ?').all(user.id).map((r) => r.pro_id));
       db.prepare("DELETE FROM slot_units WHERE kind = 'hold' AND owner = ?").run(user.id);
       db.prepare('DELETE FROM holds WHERE user_id = ?').run(user.id);
@@ -207,8 +235,23 @@ const resolveRef = (ref) => (ref ? db.prepare('SELECT * FROM tracking_links WHER
  * Converte a reserva em agendamento (ou move o agendamento, na remarcação).
  * Idempotente: repetir a mesma confirmação devolve o mesmo agendamento, sem criar outro.
  */
-export function confirmHold(user, body) {
+export async function confirmHold(user, body) {
   const f = parse(body, { holdId: v.id(), name: v.text(120, { min: 2, label: 'Nome' }), phone: phone(), notes: v.text(1000), consent: v.bool() }, { required: ['holdId', 'phone'] });
+  const release = (hold) => { tx(() => dropHold(hold.id)); broadcast({ type: 'slots', proId: hold.pro_id }); };
+
+  // 1) Agenda externa, o mais perto possível da gravação. O Google e o banco são sistemas separados: isto reduz a janela, não a elimina.
+  const pending = db.prepare('SELECT * FROM holds WHERE id = ? AND user_id = ? AND expires_at > ?').get(f.holdId, user.id, Date.now());
+  if (pending) {
+    const until = Date.now() + 60_000; // a consulta não pode consumir o tempo do cliente
+    if (pending.expires_at < until) tx(() => { db.prepare('UPDATE holds SET expires_at = ? WHERE id = ?').run(until, pending.id); db.prepare('UPDATE slot_units SET expires_at = ? WHERE ref = ?').run(until, pending.id); });
+    const pro = getPro(EST, pending.pro_id);
+    try { if (pro) await assertNoExternal(pro, pending.start, pending.end, { message: 'Não conseguimos conferir a agenda do profissional agora. Seu horário continua reservado: tente confirmar de novo em instantes.' }); } catch (err) {
+      if (err.code === 'slot_taken') release(pending);
+      throw err;
+    }
+  }
+
+  // 2) Condições do estabelecimento e gravação, na mesma transação
   const now = Date.now();
   const convert = () => tx(() => {
     const used = db.prepare('SELECT * FROM used_holds WHERE hold_id = ?').get(f.holdId);
@@ -219,10 +262,12 @@ export function confirmHold(user, body) {
     releaseExpired(now);
     const hold = db.prepare('SELECT * FROM holds WHERE id = ? AND user_id = ?').get(f.holdId, user.id);
     if (!hold) throw new HttpError(410, 'O tempo da reserva acabou. Escolha o horário de novo.', { code: 'hold_expired' });
-    let pair;
-    try { pair = loadPair(hold.pro_id, hold.service_id); } catch (err) { return { gone: err, hold }; }
+    let pair, b = null;
+    try {
+      if (hold.reschedule_of) b = ownBookingForChange(user, hold.reschedule_of);
+      pair = stillValid(hold.pro_id, hold.service_id, hold.start, hold.end, { moving: b });
+    } catch (err) { return { gone: err, hold }; }
     const { pro, svc } = pair;
-    if (timeOffOf(pro.id, dayKey(new Date(hold.start)), dayKey(new Date(hold.start))).length) return { gone: new HttpError(409, 'O profissional ficou indisponível neste dia. Escolha outra data.', { code: 'unavailable' }), hold };
 
     db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(formatPhone(f.phone), user.id);
     const client = findOrCreateClient({ userId: user.id, name: f.name || user.name, phone: f.phone, email: user.demo ? null : user.email, source: 'site', consent: f.consent === true ? 'granted' : null });
@@ -231,8 +276,7 @@ export function confirmHold(user, body) {
       db.prepare('INSERT INTO used_holds (hold_id, user_id, booking_id, used_at) VALUES (?,?,?,?)').run(hold.id, user.id, bookingId, now);
     };
 
-    if (hold.reschedule_of) {
-      const b = ownBookingForChange(user, hold.reschedule_of);
+    if (b) {
       db.prepare('DELETE FROM slot_units WHERE ref IN (?, ?)').run(b.id, hold.id);
       occupy(pro.id, hold.start, hold.end, b.id, user.id);
       db.prepare(`UPDATE bookings SET pro_id = ?, start = ?, end = ?, rescheduled_from = ?, reschedule_count = reschedule_count + 1, ${KEEP_COMMISSION} WHERE id = ?`).run(pro.id, hold.start, hold.end, b.start, pro.id, pro.id, b.id);
@@ -264,11 +308,7 @@ export function confirmHold(user, body) {
     if (isConflict(err)) throw new HttpError(409, TAKEN, { code: 'slot_taken' });
     throw err;
   }
-  if (result.gone) { // o serviço ou o profissional saiu do ar durante a reserva: libera e avisa
-    tx(() => dropHold(result.hold.id));
-    broadcast({ type: 'slots', proId: result.hold.pro_id });
-    throw result.gone;
-  }
+  if (result.gone) { release(result.hold); throw result.gone; } // algo mudou durante a reserva: solta o horário e explica
   if (!result.repeated) {
     announce(result.proId, ...(result.previous ? [result.previous.pro_id] : []));
     if (result.previous) onSlotFreed(result.previous);
@@ -366,28 +406,34 @@ function staffSlot(pro, svc, start) {
   return slot;
 }
 
+/** A equipe pode seguir sem a resposta do Google, mas só decidindo isso de forma explícita. O que já passou não depende dele. */
+const staffExternal = (pro, slot, skip) => (slot.end < Date.now() ? null : assertNoExternal(pro, slot.start, slot.end, {
+  skipUnknown: skip === true, status: 409, message: `O Google não respondeu, e não dá para saber se ${pro.name.split(' ')[0]} tem outro compromisso neste horário.`,
+}));
+
 export async function staffCreateBooking(ctx, body) {
   requirePerm(ctx, 'clients.edit');
   const f = parse(body, {
     proId: v.id(), serviceId: v.id(), start: timestamp(), clientId: v.nullable(v.id()), name: v.text(120, { min: 2, label: 'Nome' }), phone: phone(), consent: v.bool(),
-    channel: v.oneOf(['telefone', 'presencial', 'painel']), notes: v.text(1000), interactionId: v.nullable(v.id()), offerId: v.nullable(v.id()),
+    channel: v.oneOf(['telefone', 'presencial', 'painel']), notes: v.text(1000), interactionId: v.nullable(v.id()), offerId: v.nullable(v.id()), skipExternal: v.bool(), newClient: v.bool(),
   }, { required: ['proId', 'serviceId', 'start', ...(body?.clientId ? [] : ['name', 'phone'])] });
   const { pro, svc } = loadPair(f.proId, f.serviceId);
   checkPro(ctx, pro.id);
   const slot = staffSlot(pro, svc, f.start);
-  await assertNoExternal(pro, slot.start, slot.end);
+  await staffExternal(pro, slot, f.skipExternal);
   const id = uid('b_'), now = Date.now(), channel = f.channel || 'painel';
   try {
     tx(() => {
       releaseExpired();
+      const { svc: current } = stillValid(pro.id, svc.id, slot.start, slot.end);
       const client = f.clientId ? db.prepare('SELECT * FROM clients WHERE id = ? AND establishment_id = ?').get(f.clientId, EST)
-        : findOrCreateClient({ name: f.name, phone: f.phone, source: channel === 'presencial' ? 'presencial' : 'telefone', consent: f.consent ? 'granted' : null });
+        : findOrCreateClient({ name: f.name, phone: f.phone, source: channel === 'presencial' ? 'presencial' : 'telefone', consent: f.consent ? 'granted' : null, createNew: f.newClient });
       if (!client) throw new HttpError(404, 'Cliente não encontrado');
       const link = f.interactionId && db.prepare('SELECT id FROM crm_interactions WHERE id = ? AND establishment_id = ? AND client_id = ?').get(f.interactionId, EST, client.id);
       db.prepare(`INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, client_id, customer_id, client_name, client_phone, client_email, notes, start, end, price,
         channel, created_by, created_at, attribution_interaction, attribution_kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(id, EST, pro.id, svc.id, svc.name, client.user_id || null, client.id, client.name, formatPhone(client.phone_e164) || client.phone_raw, client.email,
-          f.notes || '', slot.start, slot.end, svc.price, channel, ctx.user.id, now, link ? link.id : null, link ? 'staff' : null);
+          f.notes || '', slot.start, slot.end, current.price, channel, ctx.user.id, now, link ? link.id : null, link ? 'staff' : null);
       occupy(pro.id, slot.start, slot.end, id, ctx.user.id);
       if (link) db.prepare("UPDATE crm_interactions SET status = 'booked', booking_id = ?, updated_at = ? WHERE id = ?").run(id, now, link.id);
       if (f.offerId) db.prepare("UPDATE waitlist_offers SET status = 'booked' WHERE id = ? AND establishment_id = ?").run(f.offerId, EST);
@@ -407,16 +453,18 @@ export async function staffCreateBooking(ctx, body) {
 /** Remarcação pela equipe (pode trocar o profissional). Atômica: ou move tudo ou nada. */
 export async function staffReschedule(ctx, id, body) {
   requirePerm(ctx, 'clients.edit');
-  const f = parse(body, { proId: v.id(), start: timestamp() }, { required: ['start'] });
+  const f = parse(body, { proId: v.id(), start: timestamp(), skipExternal: v.bool() }, { required: ['start'] });
   const b = staffBooking(ctx, id);
   if (b.status !== 'confirmed') throw new HttpError(400, 'Só atendimentos confirmados podem ser remarcados');
   const { pro, svc } = loadPair(f.proId || b.pro_id, b.service_id, { moving: b });
   checkPro(ctx, pro.id);
   const slot = staffSlot(pro, svc, f.start);
-  await assertNoExternal(pro, slot.start, slot.end);
+  await staffExternal(pro, slot, f.skipExternal);
   try {
     tx(() => {
-      if (db.prepare('SELECT status FROM bookings WHERE id = ?').get(b.id).status !== 'confirmed') throw new HttpError(409, 'O atendimento mudou enquanto você remarcava. Atualize a agenda.');
+      const now = db.prepare('SELECT status, start, pro_id FROM bookings WHERE id = ?').get(b.id);
+      if (now.status !== 'confirmed' || now.start !== b.start || now.pro_id !== b.pro_id) throw new HttpError(409, 'O atendimento mudou enquanto você remarcava. Atualize a agenda.');
+      stillValid(pro.id, svc.id, slot.start, slot.end, { moving: b, staff: true });
       releaseExpired();
       db.prepare('DELETE FROM slot_units WHERE ref = ?').run(b.id);
       occupy(pro.id, slot.start, slot.end, b.id, ctx.user.id);
@@ -541,10 +589,9 @@ export async function staffSlots(ctx, q) {
   const slots = candidateSlots(pro, svc, day, { minStart: Date.now() - 7 * 86400_000 });
   const taken = new Set(db.prepare("SELECT unit FROM slot_units WHERE pro_id = ? AND unit >= ? AND unit < ? AND ref <> ? AND (kind <> 'hold' OR expires_at > ?)")
     .all(pro.id, Math.floor(+day / UNIT_MS), Math.ceil(+addDays(day, 1) / UNIT_MS), q.get('ignore') || '', Date.now()).map((u) => u.unit));
-  let ext = [];
-  try { ext = await busyIntervals(proUser(pro.id), +day, +addDays(day, 1)); } catch (err) { log.warn('google.busy', { message: err.message }); }
+  const { list: ext, unknown } = await externalBusy(pro, +day, +addDays(day, 1));
   return {
-    date: dayKey(day), closed: !slots,
+    date: dayKey(day), closed: !slots, unverified: unknown,
     slots: (slots || []).map((s) => ({ time: s.time, start: s.start, free: !unitsOf(s.start, s.end).some((u) => taken.has(u)) && !ext.some((e) => overlaps(s.start, s.end, e.start, e.end)) })),
   };
 }

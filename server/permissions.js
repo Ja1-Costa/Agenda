@@ -8,7 +8,7 @@ export const ROLES = {
   professional: { rank: 1, label: 'Colaborador' },
 };
 
-const ALL = ['dashboard.view', 'finance.view', 'agenda.all', 'agenda.manage', 'clients.view', 'clients.edit', 'crm.use', 'crm.templates',
+const ALL = ['dashboard.view', 'finance.view', 'agenda.all', 'agenda.manage', 'clients.view', 'clients.edit', 'clients.merge', 'crm.use', 'crm.templates',
   'catalog.manage', 'commissions.manage', 'settings.manage', 'audit.view', 'staff.manage'];
 const ROLE_PERMS = {
   owner: ALL,

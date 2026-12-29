@@ -26,18 +26,21 @@ test('quem só digitou o telefone de outra pessoa não vê nem muda a preferênc
   let c = await client(victim);
   assert.deepEqual([c.consent, c.doNotContact], ['granted', false]);
   assert.equal(ok(await other.get('/api/catalog')).me.consent, 'denied', 'a própria escolha fica guardada');
-  assert.ok(c.history.some((h) => h.id === b.id), 'o histórico continua no cadastro do telefone');
+  assert.ok(!c.history.some((h) => h.id === b.id), 'e nada é anexado ao cadastro dela');
 });
 
-test('depois de ser atendida, a pessoa controla o cadastro feito pela recepção', async () => {
+test('ser atendida não basta para assumir um cadastro da recepção; só depois que a gestão junta', async () => {
   const tel = phone(), id = ok(await owner.post('/api/staff/clients', { name: 'Maria', phone: tel, consent: 'granted' })).id;
   const maria = await enter(server, google, 'maria@exemplo.com');
   const start = (await laterSlots(maria, r.leo, r.curto))[0], b = await bookOnSite(maria, r.leo, r.curto, start, { phone: tel });
   server.db((d) => d.prepare('UPDATE bookings SET start = start - 864000000, end = end - 864000000 WHERE id = ?').run(b.id));
   ok(await owner.patch(`/api/staff/bookings/${b.id}`, { status: 'completed' }));
+  ok(await maria.put('/api/me/consent', { consent: 'granted' }));
+  assert.equal((await client(id)).history.length, 0);
+  ok(await owner.post(`/api/staff/clients/${id}/merge`, { otherId: (await client(id)).duplicates[0].id }));
   ok(await maria.put('/api/me/consent', { consent: 'denied' }));
   const c = await client(id);
-  assert.deepEqual([c.consent, c.doNotContact], ['denied', true]);
+  assert.deepEqual([c.consent, c.doNotContact, c.history.length], ['denied', true, 1]);
 });
 
 test('baixa desfeita e remarcada para outro colaborador usa a comissão de quem atendeu', async () => {

@@ -84,7 +84,7 @@ test('trocar de colaborador leva o evento para a agenda do novo e tira da antiga
 });
 
 test('trocar de colaborador com o Google fora do ar não deixa evento na agenda de quem não vai atender', async () => {
-  google.fail = { calendar: 503 };
+  google.fail = { write: 503 };
   const start = await slot(owner);
   const bk = (await owner.post('/api/staff/bookings', { proId: r.rafa, serviceId: r.curto, start, name: 'Troca Offline', phone: phone() })).data;
   await until(() => jobs(`booking_id = '${bk.id}' AND attempts = 1`).length === 1, { what: 'primeira tentativa' });
@@ -96,7 +96,7 @@ test('trocar de colaborador com o Google fora do ar não deixa evento na agenda 
 });
 
 test('Google fora do ar: o agendamento vale na hora e o evento chega depois, sem duplicar', async () => {
-  google.fail = { calendar: 503 };
+  google.fail = { write: 503 };
   const b = await enter(server, google, 'cliente@exemplo.com');
   const bk = await bookOnSite(b, r.rafa, r.curto, await slot(b));
   assert.equal(bk.status, 'confirmed');
@@ -125,7 +125,7 @@ test('resposta perdida depois de gravar: a nova tentativa não cria um segundo e
 });
 
 test('desiste depois de várias tentativas e avisa a gestão', async () => {
-  google.fail = { calendar: 500 };
+  google.fail = { write: 500 };
   const start = await slot(owner), before = (await owner.get('/api/staff/dashboard')).data.syncProblems;
   const bk = (await owner.post('/api/staff/bookings', { proId: r.rafa, serviceId: r.curto, start, name: 'Desistência', phone: phone() })).data;
   await until(() => jobs(`booking_id = '${bk.id}' AND attempts = 1`).length, { what: 'primeira tentativa' });
@@ -208,19 +208,20 @@ test('compromisso pessoal do colaborador bloqueia o horário; "disponível" e ca
   assert.equal(ids.length, 4);
 });
 
-test('Google lento ou fora do ar não esconde os horários nem trava a confirmação', async () => {
+test('gravação lenta no Google não atrasa a confirmação; consulta sem resposta não vira horário livre', async () => {
   const b = await enter(server, google, 'olheiro@exemplo.com'), start = await slot(b, r.leo);
   const h = (await b.post('/api/holds', { proId: r.leo, serviceId: r.curto, start })).data;
-  google.fail = { delay: 3000 };
+  google.fail = { slowWrite: 3000 };
   const t = performance.now();
   assert.equal((await b.post('/api/bookings', { holdId: h.holdId, phone: phone() })).status, 200);
-  assert.ok(performance.now() - t < 1500, 'a confirmação não espera o Google');
+  assert.ok(performance.now() - t < 1500, 'a confirmação não espera o envio do evento');
   google.fail = { calendar: 500 };
   server.db((d) => d.exec("UPDATE sync_jobs SET status = 'pending', next_at = 1"));
   await server.restart(); // esvazia a lista guardada de compromissos
-  assert.equal(await slotStatus(b, r.leo, r.curto, start), 'busy');
-  assert.ok((await laterSlots(b, r.leo, r.curto)).length > 0);
+  assert.equal(await slotStatus(b, r.leo, r.curto, start), 'busy', 'a reserva local continua valendo');
+  assert.equal((await laterSlots(b, r.leo, r.curto)).length, 0, 'sem resposta, nada é oferecido como livre');
   google.reset();
+  assert.ok((await laterSlots(b, r.leo, r.curto)).length > 0, 'voltou a responder: os horários voltam, sem lista velha no caminho');
   await retryNow();
   await settled();
 });

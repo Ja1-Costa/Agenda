@@ -7,6 +7,7 @@ import { broadcast } from './events.js';
 import { HttpError } from './http-error.js';
 import { requirePerm } from './permissions.js';
 import { normalizePhone } from './phone.js';
+import { whyNot } from './schedule.js';
 import { dayKey, minutesOfDay, toMin, unitsOf } from './time.js';
 import { parse, v } from './validate.js';
 
@@ -15,13 +16,7 @@ function isFree(proId, start, end) {
   return !db.prepare(`SELECT 1 FROM slot_units WHERE pro_id = ? AND unit IN (${units.map(() => '?').join(',')}) AND (kind <> 'hold' OR expires_at > ?) LIMIT 1`).get(proId, ...units, Date.now());
 }
 
-/** Dentro do expediente, fora de intervalo e ausência, e ainda livre. */
-function works(pro, start, end) {
-  const at = new Date(start), date = dayKey(at), from = minutesOfDay(at), to = from + (end - start) / 60000, h = pro.hours[at.getDay()];
-  if (!h || from < toMin(h[0]) || to > toMin(h[1]) || pro.breaks.some(([a, b]) => from < toMin(b) && to > toMin(a))) return false;
-  if (db.prepare('SELECT 1 FROM time_off WHERE pro_id = ? AND date_from <= ? AND date_to >= ?').get(pro.id, date, date)) return false;
-  return isFree(pro.id, start, end);
-}
+const works = (pro, start, end) => !whyNot(pro, start, end) && isFree(pro.id, start, end);
 
 /** Chamado depois de cancelar ou remarcar. Devolve as oportunidades criadas. */
 export function onSlotFreed(booking) {

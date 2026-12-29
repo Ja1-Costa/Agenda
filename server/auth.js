@@ -1,7 +1,7 @@
 // Sessão do CONSUMIDOR no site público. Nunca concede acesso à área da equipe.
 import { config } from './config.js';
 import { db, EST, uid } from './db.js';
-import { ownClients } from './clients.js';
+import { ownClient } from './clients.js';
 import { HttpError } from './http-error.js';
 import { clientIp, limit } from './ratelimit.js';
 import { createSession, destroySession, readSession } from './sessions.js';
@@ -26,7 +26,7 @@ export function publicMe(user) {
   if (!user) return null;
   return {
     id: user.id, name: user.name, email: user.demo ? null : user.email, picture: user.picture,
-    phone: user.phone || '', consent: ownClients(user)[0]?.consent || 'unknown', demo: Boolean(user.demo), calendar: calendarOf(user),
+    phone: user.phone || '', consent: ownClient(user)?.consent || 'unknown', demo: Boolean(user.demo), calendar: calendarOf(user),
   };
 }
 

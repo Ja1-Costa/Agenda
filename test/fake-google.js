@@ -12,7 +12,7 @@ export async function startFakeGoogle() {
   const key = newKey('k1'), impostor = newKey('k1'); // mesmo kid, outra chave: assinatura não confere
   const g = {
     codes: new Map(), refresh: new Map(), access: new Map(), calendars: new Map(), requests: [], issued: [],
-    /** Falhas simuladas. token/refresh: código de erro OAuth · calendar: status HTTP · delay: ms · lose: grava e responde erro · claims: troca campos do id_token */
+    /** Falhas simuladas. token/refresh: código de erro OAuth · calendar: status HTTP em tudo · write: status só ao gravar (a consulta funciona) · slowWrite: ms só ao gravar · delay: ms · lose: grava e responde erro · claims: troca campos do id_token */
     fail: {},
     reset() { g.fail = {}; },
 
@@ -66,6 +66,7 @@ export async function startFakeGoogle() {
   }
 
   function calendar(req, path, body) {
+    if (g.fail.write && req.method !== 'GET') return [g.fail.write, { error: { code: g.fail.write, errors: [{ reason: 'backendError' }] } }];
     if (g.fail.calendar) return [g.fail.calendar, { error: { code: g.fail.calendar, errors: [{ reason: g.fail.reason || 'backendError' }] } }];
     const grant = g.access.get(String(req.headers.authorization || '').replace('Bearer ', ''));
     if (!grant) return [401, { error: { code: 401, errors: [{ reason: 'authError' }] } }];
@@ -91,6 +92,7 @@ export async function startFakeGoogle() {
     for await (const c of req) chunks.push(c);
     const text = Buffer.concat(chunks).toString('utf8'), { pathname: path } = new URL(req.url, 'http://fake');
     g.requests.push({ method: req.method, path, text });
+    if (g.fail.slowWrite && path.startsWith('/calendar') && req.method !== 'GET') await new Promise((r) => { setTimeout(r, g.fail.slowWrite); });
     if (g.fail.delay) await new Promise((r) => { setTimeout(r, g.fail.delay); });
     // Navegador de verdade (test/ui): a pessoa responde na hora o que estiver em g.answer
     if (path === '/auth' && g.answer) { const b = g.approve(`${g.url}${req.url}`, g.answer); return res.writeHead(302, { Location: b.origin + b.path }).end(); }

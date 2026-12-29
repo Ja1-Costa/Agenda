@@ -104,6 +104,9 @@ T('DELETE', 'blocks/:id', ({ ctx, params }) => booking.staffDeleteBlock(ctx, par
 
 T('GET', 'clients', ({ ctx, query }) => clients.listClients(ctx, query));
 T('POST', 'clients', ({ ctx, body }) => clients.createClient(ctx, body));
+T('GET', 'clients/duplicates', ({ ctx }) => clients.listDuplicates(ctx));
+T('POST', 'clients/:id/merge', ({ ctx, params, body }) => clients.mergeClients(ctx, params.id, body));
+T('POST', 'clients/:id/distinct', ({ ctx, params, body }) => clients.markDistinct(ctx, params.id, body));
 T('GET', 'clients/:id', ({ ctx, params }) => clients.getClient(ctx, params.id));
 T('PATCH', 'clients/:id', ({ ctx, params, body }) => clients.updateClient(ctx, params.id, body));
 

@@ -27,9 +27,9 @@ export function authUrl({ state, nonce, verifier, redirectUri, calendar = false,
   return `${config.google.auth}?${p}`;
 }
 
-async function request(url, init = {}) {
+async function request(url, { timeout = TIMEOUT, ...init } = {}) {
   let resp;
-  try { resp = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT) }); } catch (err) {
+  try { resp = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) }); } catch (err) {
     throw new GoogleError(`Sem resposta do Google (${err.name})`, { code: 'network' });
   }
   const data = resp.status === 204 ? null : await resp.json().catch(() => ({}));
@@ -124,12 +124,12 @@ async function accessToken(user) {
   }
 }
 
-async function calendar(user, method, path, { query, body } = {}) {
+async function calendar(user, method, path, { query, body, timeout } = {}) {
   const url = `${config.google.calendar}${path}${query ? `?${new URLSearchParams(query)}` : ''}`;
   for (let attempt = 0; ; attempt++) {
     const { resp, data } = await request(url, {
       method, headers: { Authorization: `Bearer ${await accessToken(user)}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      body: body ? JSON.stringify(body) : undefined, timeout,
     });
     if (resp.ok) return data;
     if (resp.status === 401 && attempt === 0) { db.prepare('UPDATE users SET access_token = NULL WHERE id = ?').run(user.id); continue; }
@@ -156,22 +156,29 @@ export async function deleteEvent(user, id) {
   }
 }
 
-/* Compromissos pessoais do colaborador bloqueiam horários. Cache curto para não estourar a cota. */
+/* Compromissos pessoais do colaborador bloqueiam horários. Cache curto para não estourar a cota.
+   Leitura fresca ou com falha descarta o que estava guardado da pessoa: lista velha não passa por atual. */
 const busyCache = new Map();
+const forget = (userId) => { for (const k of busyCache.keys()) if (k.startsWith(`${userId}:`)) busyCache.delete(k); };
+const BUSY_TIMEOUT = 5000;
 export async function busyIntervals(user, from, to, { fresh = false } = {}) {
   if (!isLinked(user)) return [];
   const key = `${user.id}:${from}:${to}`;
   const hit = busyCache.get(key);
   if (!fresh && hit && hit.at > Date.now() - 60_000) return hit.list;
+  if (fresh) forget(user.id);
   const items = [];
   let pageToken;
+  try {
   do {
     const data = await calendar(user, 'GET', EVENTS, {
+      timeout: BUSY_TIMEOUT,
       query: { timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), singleEvents: 'true', maxResults: '250', ...(pageToken ? { pageToken } : {}) },
     });
     items.push(...(data?.items || []));
     pageToken = data?.nextPageToken;
   } while (pageToken);
+  } catch (err) { forget(user.id); throw err; }
   const list = items
     .filter((ev) => ev.status !== 'cancelled' && ev.transparency !== 'transparent' && ev.start && ev.end)
     .filter((ev) => !['navalha-tinta', 'agenda'].includes(ev.extendedProperties?.private?.app)) // os do próprio app já estão no banco

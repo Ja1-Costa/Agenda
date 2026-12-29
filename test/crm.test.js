@@ -199,12 +199,43 @@ test('cadastro sem duplicidade: o mesmo telefone em outra grafia é o mesmo clie
   for (const bad of [{ name: '' }, { name: null }, { phone: '123' }, { email: 'x' }, { consent: 'sim' }, { doNotContact: 'x' }]) assert.equal((await rec.patch(`/api/staff/clients/${a}`, bad)).status, 400, JSON.stringify(bad));
 });
 
-test('reserva do site com telefone já cadastrado cai na ficha certa', async () => {
+test('reserva do site com telefone já cadastrado: ninguém é associado sozinho; a gestão junta e nada se perde', async () => {
   const tel = phone(), id = await newClient({ name: 'Conhecido da Casa', phone: tel }), b = await visitor(server, 'Conhecido');
+  visit(id, 40);
   const [start] = await laterSlots(b, 'rafael', 'manutencao', 6);
-  const bk = await bookOnSite(b, 'rafael', 'manutencao', start, { phone: tel });
-  assert.ok((await card(id)).history.some((h) => h.id === bk.id));
-  assert.equal((await card(id)).name, 'Conhecido da Casa', 'o nome do cadastro não é trocado pelo digitado no site');
+  const bk = await bookOnSite(b, 'rafael', 'manutencao', start, { phone: tel, consent: true });
+  assert.ok(!(await card(id)).history.some((h) => h.id === bk.id), 'telefone digitado não é prova de identidade');
+  const [dup] = (await card(id)).duplicates;
+  assert.deepEqual([dup.name, dup.hasAccount, dup.bookings], ['Conhecido', true, 1]);
+  assert.equal((await rec.post(`/api/staff/clients/${id}/merge`, { otherId: dup.id })).status, 403, 'juntar cadastros é de quem administra');
+  ok(await owner.post(`/api/staff/clients/${id}/merge`, { otherId: dup.id }));
+  const c = await card(id);
+  assert.deepEqual([c.history.length, c.history.some((h) => h.id === bk.id), c.visits, c.consent, c.name, c.duplicates.length], [2, true, 1, 'granted', 'Conhecido da Casa', 0]);
+  assert.equal((await rec.get(`/api/staff/clients/${dup.id}`)).status, 404);
+  assert.equal(ok(await b.get('/api/bookings')).bookings.length, 1, 'no aplicativo a pessoa vê só o que ela mesma marcou');
+});
+
+test('número compartilhado: marcar como pessoas diferentes, juntar sem perder a recusa, e nunca juntar duas contas', async () => {
+  const tel = phone(), mae = await newClient({ name: 'Rosa Mãe', phone: tel });
+  assert.equal((await rec.post('/api/staff/clients', { name: 'Caio Filho', phone: tel })).data.code, 'duplicate');
+  const caio = ok(await rec.post('/api/staff/clients', { name: 'Caio Filho', phone: tel, shared: true })).id;
+  const start = (await laterSlots(server.browser(), 'leo', 'manutencao', 7)), book = (body) => rec.post('/api/staff/bookings', { proId: 'leo', serviceId: 'manutencao', phone: tel, channel: 'telefone', ...body });
+  const ask = await book({ start: start[0], name: 'Pedro Outro' });
+  assert.deepEqual([ask.status, ask.data.code, ask.data.clients.map((x) => x.id).sort()], [409, 'phone_exists', [mae, caio].sort()], 'nome diferente: pergunta em vez de escolher');
+  assert.equal(ok(await book({ start: start[0], name: 'Caio' })).customerId, caio);
+  assert.ok(![mae, caio].includes(ok(await book({ start: start[1], name: 'Pedro Outro', newClient: true })).customerId));
+  const count = async () => ok(await owner.get('/api/staff/clients/duplicates')).pairs.filter((p) => p.clients.some((c) => [mae, caio].includes(c.id))).length;
+  assert.equal(await count(), 3);
+  ok(await owner.post(`/api/staff/clients/${mae}/distinct`, { otherId: caio }));
+  assert.equal(await count(), 2, 'conferido, não pergunta de novo');
+  ok(await rec.patch(`/api/staff/clients/${caio}`, { consent: 'denied', doNotContact: true }));
+  assert.match((await card(mae)).contact.warning || '', /não quer receber/);
+  ok(await owner.post(`/api/staff/clients/${mae}/merge`, { otherId: caio }));
+  assert.deepEqual([(await card(mae)).consent, (await card(mae)).doNotContact], ['denied', true], 'a recusa prevalece');
+  const [x, y] = [await visitor(server, 'Conta Um'), await visitor(server, 'Conta Dois')];
+  const other = phone(), free = await laterSlots(x, 'rafael', 'rapido', 8), b1 = await bookOnSite(x, 'rafael', 'rapido', free[0], { phone: other }), b2 = await bookOnSite(y, 'rafael', 'rapido', free[1], { phone: other });
+  const [c1, c2] = [b1, b2].map((b) => server.db((d) => d.prepare('SELECT customer_id AS c FROM bookings WHERE id = ?').get(b.id).c));
+  assert.equal((await owner.post(`/api/staff/clients/${c1}/merge`, { otherId: c2 })).data.code, 'two_accounts');
 });
 
 /* ── Lista de espera ── */

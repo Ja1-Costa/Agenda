@@ -83,6 +83,19 @@ export const MIGRATIONS = [
     sql: V4_SQL(),
     run: v4Backfill,
   },
+  {
+    version: 4,
+    name: '1.1: telefone deixa de identificar cliente',
+    sql: `
+  -- O mesmo número pode estar em mais de um cadastro (família, conta do aplicativo, cadastro da recepção)
+  DROP INDEX IF EXISTS clients_phone;
+  CREATE INDEX clients_phone ON clients (establishment_id, phone_e164) WHERE phone_e164 IS NOT NULL;
+  -- Pares que alguém autorizado conferiu: mesmo telefone ou e-mail, pessoas diferentes
+  CREATE TABLE client_distinct (
+    a TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE, b TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    created_by TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (a, b)
+  ) WITHOUT ROWID;`,
+  },
 ];
 
 function V4_SQL() {

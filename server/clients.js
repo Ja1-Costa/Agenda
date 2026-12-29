@@ -12,31 +12,38 @@ const FIELDS = {
   name: v.text(120, { min: 2, label: 'Nome' }), phone: phoneRule(), email: v.nullable(v.email()), consent: v.oneOf(['granted', 'unknown', 'denied']),
   doNotContact: v.bool(), notes: v.text(2000), source: v.oneOf(['telefone', 'presencial', 'painel']),
 };
-const byPhone = (e164) => e164 && db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND phone_e164 = ?').get(EST, e164);
+const fold = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim();
+/** "Maria" e "Maria Silva" são a mesma pessoa para quem atende o telefone; "Maria" e "Pedro", não. */
+const sameName = (a, b) => { const [x, y] = [a, b].map((n) => fold(n).split(' ')).sort((p, q) => p.length - q.length); return x[0] === y[0] && x.every((w) => y.includes(w)); };
+/** Pode haver mais de um: família que divide o número, conta do aplicativo e cadastro da recepção. */
+const withPhone = (e164) => (e164 ? db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND phone_e164 = ? ORDER BY created_at, rowid').all(EST, e164) : []);
+
+/** O cadastro desta conta do aplicativo. Só o vínculo com a conta conta: telefone igual não dá acesso a nada. */
+export const ownClient = (user) => db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id = ?').get(EST, user.id);
 
 /**
- * Cadastros que pertencem a esta conta do site: o vinculado e, se ainda não for de outra conta, aquele em que a pessoa
- * já foi ATENDIDA. Só ter digitado o telefone num agendamento não basta: senão qualquer um mudaria a preferência alheia.
+ * Pelo APLICATIVO (userId): o cadastro ligado à conta ou, na primeira vez, um cadastro sem conta com o mesmo e-mail
+ * VERIFICADO pelo Google. O telefone digitado nunca associa: se já existir em outro cadastro, a Gestão recebe o aviso de
+ * possível repetido e uma pessoa autorizada decide.
+ * Pela EQUIPE (sem userId): mesmo telefone e mesmo nome reaproveita; nome diferente pede uma decisão.
  */
-export const ownClients = (user) => db.prepare(`SELECT * FROM clients WHERE establishment_id = ? AND (user_id = ? OR (user_id IS NULL AND id IN (SELECT customer_id FROM bookings WHERE client_id = ? AND status = 'completed')))
-  ORDER BY user_id IS NULL, updated_at DESC`).all(EST, user.id, user.id);
-
-/**
- * Encontra pelo vínculo com a conta, pelo telefone normalizado ou pelo e-mail; cria se não existir.
- * O telefone digitado no site não é prova de identidade: ele associa o agendamento ao cadastro,
- * mas só um e-mail verificado liga a conta a um cadastro que já existia.
- */
-export function findOrCreateClient({ userId = null, name, phone: e164 = null, email = null, source = 'site', consent = null }) {
+export function findOrCreateClient({ userId = null, name, phone: e164 = null, email = null, source = 'site', consent = null, createNew = false }) {
   const now = Date.now();
-  let c = userId && db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id = ?').get(EST, userId);
-  // Conta sem telefone (só mudou a preferência no Perfil): o histórico continua no cadastro que tem o telefone
-  if (!c || !c.phone_e164) c = byPhone(e164) || c;
-  if (!c && email) c = db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND email = ? AND (user_id IS NULL OR user_id = ?)').get(EST, email, userId || '');
+  let c = null;
+  if (userId) {
+    c = db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id = ?').get(EST, userId)
+      || (email && db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id IS NULL AND lower(email) = ? ORDER BY created_at LIMIT 1').get(EST, email.toLowerCase()));
+  } else if (!createNew) {
+    const same = withPhone(e164);
+    const near = same.filter((x) => sameName(x.name, name));
+    c = near.length === 1 ? near[0] : same.find((x) => fold(x.name) === fold(name));
+    if (!c && same.length) throw new HttpError(409, `Este WhatsApp já é de ${same.map((x) => x.name).join(' e ')}.`, { code: 'phone_exists', clients: same.map((x) => ({ id: x.id, name: x.name })) });
+  }
   if (c) {
     const patch = {};
-    if (userId && !c.user_id && email && c.email?.toLowerCase() === email.toLowerCase()) patch.user_id = userId;
-    if (e164 && !c.phone_e164 && !byPhone(e164)) Object.assign(patch, { phone_e164: e164, phone_raw: formatPhone(e164) });
-    if (email && !c.email && c.user_id === userId) patch.email = email;
+    if (userId && !c.user_id) patch.user_id = userId;
+    if (userId && e164 && e164 !== c.phone_e164) Object.assign(patch, { phone_e164: e164, phone_raw: formatPhone(e164) }); // a própria pessoa corrigiu o número
+    if (userId && email && !c.email) patch.email = email;
     if (consent && c.consent === 'unknown') Object.assign(patch, { consent, consent_at: now });
     const keys = Object.keys(patch);
     if (keys.length) db.prepare(`UPDATE clients SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => patch[k]), now, c.id);
@@ -48,12 +55,61 @@ export function findOrCreateClient({ userId = null, name, phone: e164 = null, em
   return db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
 }
 
+/* ───────────── Cadastros possivelmente repetidos ───────────── */
+/** Pares com o mesmo telefone ou e-mail que ninguém marcou como "pessoas diferentes". */
+const pairs = (id = null) => db.prepare(`SELECT a.id AS a, b.id AS b, a.phone_e164 IS NOT NULL AND a.phone_e164 = b.phone_e164 AS samePhone FROM clients a JOIN clients b ON b.establishment_id = a.establishment_id AND a.id < b.id
+    AND ((a.phone_e164 IS NOT NULL AND a.phone_e164 = b.phone_e164) OR (a.email IS NOT NULL AND a.email <> '' AND lower(a.email) = lower(b.email)))
+  WHERE a.establishment_id = ? ${id ? 'AND ? IN (a.id, b.id)' : ''} AND NOT EXISTS (SELECT 1 FROM client_distinct d WHERE d.a = a.id AND d.b = b.id) ORDER BY a.created_at LIMIT 200`).all(...[EST, ...(id ? [id] : [])]);
+const brief = (id) => {
+  const c = db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
+  return { id, name: c.name, phone: formatPhone(c.phone_e164) || c.phone_raw || '', email: c.email, hasAccount: Boolean(c.user_id), bookings: db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE customer_id = ?').get(id).n };
+};
+export function listDuplicates(ctx) {
+  requirePerm(ctx, 'clients.merge');
+  return { pairs: pairs().map((p) => ({ clients: [brief(p.a), brief(p.b)], samePhone: Boolean(p.samePhone) })) };
+}
+const both = (id, other) => {
+  const get = (x) => db.prepare('SELECT * FROM clients WHERE id = ? AND establishment_id = ?').get(x, EST), a = get(id), b = get(other);
+  if (!a || !b || a.id === b.id) throw new HttpError(404, 'Cliente não encontrado');
+  return [a, b];
+};
+/** Junta `otherId` em `id`. Nada do histórico se perde, e a preferência de contato mais restritiva prevalece. */
+export function mergeClients(ctx, id, body) {
+  requirePerm(ctx, 'clients.merge');
+  const { otherId } = parse(body, { otherId: v.id() }, { required: ['otherId'] });
+  tx(() => {
+    const [keep, gone] = both(id, otherId);
+    if (keep.user_id && gone.user_id) throw new HttpError(409, 'Os dois cadastros têm conta própria no aplicativo: são pessoas ou contas diferentes e não podem ser juntados.', { code: 'two_accounts' });
+    for (const [table, col] of [['bookings', 'customer_id'], ['crm_interactions', 'client_id'], ['tracking_links', 'client_id'], ['waitlist', 'client_id']]) db.prepare(`UPDATE ${table} SET ${col} = ? WHERE ${col} = ?`).run(keep.id, gone.id);
+    const no = [keep, gone].some((c) => c.do_not_contact), denied = [keep, gone].some((c) => c.consent === 'denied');
+    const consent = denied ? 'denied' : keep.consent !== 'unknown' ? keep.consent : gone.consent;
+    db.prepare('DELETE FROM client_distinct WHERE a = ? OR b = ?').run(gone.id, gone.id);
+    db.prepare('DELETE FROM clients WHERE id = ?').run(gone.id);
+    db.prepare('UPDATE clients SET user_id = ?, email = ?, phone_e164 = ?, phone_raw = ?, consent = ?, consent_at = ?, do_not_contact = ?, notes = ?, created_at = ?, updated_at = ? WHERE id = ?')
+      .run(keep.user_id || gone.user_id, keep.email || gone.email, keep.phone_e164 || gone.phone_e164, keep.phone_raw || gone.phone_raw, consent, keep.consent === consent ? keep.consent_at : gone.consent_at, no || denied ? 1 : 0,
+        [keep.notes, gone.notes].filter(Boolean).join('\n'), Math.min(keep.created_at, gone.created_at), Date.now(), keep.id);
+    audit(ctx, 'client.merged', keep.id, { from: gone.id, name: gone.name });
+  });
+  return { ok: true, id };
+}
+export function markDistinct(ctx, id, body) {
+  requirePerm(ctx, 'clients.merge');
+  const { otherId } = parse(body, { otherId: v.id() }, { required: ['otherId'] });
+  const [a, b] = both(id, otherId).map((c) => c.id).sort();
+  db.prepare('INSERT OR IGNORE INTO client_distinct (a, b, created_by, created_at) VALUES (?,?,?,?)').run(a, b, ctx.user.id, Date.now());
+  audit(ctx, 'client.distinct', id, { other: otherId });
+  return { ok: true };
+}
+
 /** Análise de todos os clientes de uma vez (uma leitura por tabela). */
 export function clientIndex(now = Date.now()) {
   const rules = getSettings(EST).crm;
   const services = new Map(getServices(EST, true).map((s) => [s.id, s]));
   const by = new Map(db.prepare('SELECT * FROM clients WHERE establishment_id = ?').all(EST).map((c) => [c.id, { client: c, list: [] }]));
   for (const b of db.prepare('SELECT id, customer_id, pro_id, service_id, start, end, price, status FROM bookings WHERE establishment_id = ? AND customer_id IS NOT NULL ORDER BY start').all(EST)) by.get(b.customer_id)?.list.push(b);
+  // O mesmo número em outro cadastro que recusou mensagens: não bloqueia (seria mexer na escolha de outra pessoa), mas avisa
+  const refused = new Map();
+  for (const { client: c } of by.values()) if (c.phone_e164 && (c.do_not_contact || c.consent === 'denied')) refused.set(c.phone_e164, c.id);
   const lastContact = new Map(db.prepare("SELECT client_id, MAX(created_at) AS at FROM crm_interactions WHERE establishment_id = ? AND status NOT IN ('pending', 'whatsapp_opened') GROUP BY client_id").all(EST).map((r) => [r.client_id, r.at]));
   for (const row of by.values()) {
     const { list } = row;
@@ -64,6 +120,7 @@ export function clientIndex(now = Date.now()) {
     row.cancellations = list.filter((b) => b.status === 'cancelled').length;
     row.noShows = list.filter((b) => b.status === 'no_show').length;
     row.lastContact = lastContact.get(row.client.id) || null;
+    row.refusedElsewhere = refused.has(row.client.phone_e164) && refused.get(row.client.phone_e164) !== row.client.id;
   }
   return { rows: by, rules, services };
 }
@@ -76,6 +133,7 @@ export function contactState(row, rules, { marketing = true, now = Date.now() } 
   if (marketing && rules.requireConsent && c.consent !== 'granted') return { ok: false, code: 'no_consent', why: 'Falta registrar a autorização de contato' };
   const days = row.lastContact && Math.floor((now - row.lastContact) / 86400_000);
   if (marketing && row.lastContact && days < rules.contactCooldownDays) return { ok: true, warning: days ? `Contato feito há ${days} dia${days > 1 ? 's' : ''}` : 'Contato feito hoje' };
+  if (row.refusedElsewhere) return { ok: true, warning: 'Outro cadastro com este número não quer receber mensagens' };
   return { ok: true };
 }
 
@@ -94,7 +152,6 @@ export function summarize(row, rules, money = true) {
 export function listClients(ctx, q) {
   requirePerm(ctx, 'clients.view');
   const { rows: index, rules } = clientIndex();
-  const fold = (s) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
   const term = fold((q.get('q') || '').trim().slice(0, 80)), digits = term.replace(/\D/g, '');
   let rows = [...index.values()];
   const counts = Object.fromEntries(Object.keys(CLASSES).map((k) => [k, rows.filter((r) => r.a.cls === k).length]));
@@ -103,7 +160,7 @@ export function listClients(ctx, q) {
   if (q.get('sort') === 'name') rows.sort((a, b) => a.client.name.localeCompare(b.client.name, 'pt-BR'));
   else rows.sort((a, b) => (b.a.lastVisit || b.client.created_at) - (a.a.lastVisit || a.client.created_at));
   const limit = Math.min(Math.max(Number(q.get('limit')) || 30, 1), 200), offset = Math.max(0, Number(q.get('offset')) || 0);
-  return { total: rows.length, counts, classes: CLASSES, clients: rows.slice(offset, offset + limit).map((r) => summarize(r, rules, ctx.perms.has('finance.view'))) };
+  return { total: rows.length, counts, classes: CLASSES, duplicates: ctx.perms.has('clients.merge') ? pairs().length : 0, clients: rows.slice(offset, offset + limit).map((r) => summarize(r, rules, ctx.perms.has('finance.view'))) };
 }
 
 export function getClient(ctx, id) {
@@ -113,7 +170,7 @@ export function getClient(ctx, id) {
   if (!row) throw new HttpError(404, 'Cliente não encontrado');
   const money = ctx.perms.has('finance.view');
   return {
-    ...summarize(row, rules, money), notes: row.client.notes, createdAt: row.client.created_at, minVisits: rules.minVisitsForHabit,
+    ...summarize(row, rules, money), notes: row.client.notes, createdAt: row.client.created_at, minVisits: rules.minVisitsForHabit, duplicates: pairs(id).map((p) => brief(p.a === id ? p.b : p.a)),
     history: db.prepare('SELECT * FROM bookings WHERE customer_id = ? AND establishment_id = ? ORDER BY start DESC LIMIT 100').all(id, EST)
       .map((b) => ({ id: b.id, start: b.start, status: b.status, serviceName: b.service_name, proId: b.pro_id, ...(money ? { price: b.price } : {}) })),
     contacts: db.prepare(`SELECT i.id, i.reason, i.status, i.result_note AS note, i.created_at AS createdAt, u.name AS by FROM crm_interactions i LEFT JOIN users u ON u.id = i.user_id
@@ -125,9 +182,10 @@ const duplicate = (c) => new HttpError(409, `Já existe um cliente com este tele
 
 export function createClient(ctx, body) {
   requirePerm(ctx, 'clients.edit');
-  const f = parse(body, FIELDS, { required: ['name'] });
-  const same = byPhone(f.phone);
-  if (same) throw duplicate(same);
+  const { shared, ...rest } = body || {};
+  const f = parse(rest, FIELDS, { required: ['name'] });
+  const [same] = withPhone(f.phone);
+  if (same && shared !== true) throw duplicate(same); // `shared`: duas pessoas usam mesmo o mesmo número
   const id = uid('c_'), now = Date.now();
   db.prepare('INSERT INTO clients (id, establishment_id, name, phone_e164, phone_raw, email, consent, consent_at, do_not_contact, notes, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(id, EST, f.name, f.phone || null, formatPhone(f.phone) || null, f.email || null, f.consent || 'unknown', f.consent && f.consent !== 'unknown' ? now : null, f.doNotContact ? 1 : 0, f.notes || '', f.source || 'painel', now, now);
@@ -142,8 +200,8 @@ export function updateClient(ctx, id, body) {
   if (!c) throw new HttpError(404, 'Cliente não encontrado');
   const patch = {};
   if ('phone' in f) {
-    const same = byPhone(f.phone);
-    if (same && same.id !== id) throw duplicate(same);
+    const same = f.phone !== c.phone_e164 && withPhone(f.phone).find((x) => x.id !== id);
+    if (same) throw duplicate(same);
     Object.assign(patch, { phone_e164: f.phone, phone_raw: formatPhone(f.phone) || null });
   }
   for (const k of ['name', 'email', 'notes']) if (k in f) patch[k] = f[k];
@@ -161,9 +219,8 @@ export function updateClient(ctx, id, body) {
 export function setOwnConsent(user, body) {
   const { consent } = parse(body, { consent: v.oneOf(['granted', 'denied']) }, { required: ['consent'] });
   tx(() => {
-    const own = ownClients(user);
-    const targets = own.length ? own : [findOrCreateClient({ userId: user.id, name: user.name, email: user.demo ? null : user.email })];
-    for (const c of targets) db.prepare('UPDATE clients SET consent = ?, consent_at = ?, do_not_contact = ?, updated_at = ? WHERE id = ?').run(consent, Date.now(), consent === 'denied' ? 1 : 0, Date.now(), c.id);
+    const c = findOrCreateClient({ userId: user.id, name: user.name, email: user.demo ? null : user.email });
+    db.prepare('UPDATE clients SET consent = ?, consent_at = ?, do_not_contact = ?, updated_at = ? WHERE id = ?').run(consent, Date.now(), consent === 'denied' ? 1 : 0, Date.now(), c.id);
   });
   return { ok: true, consent };
 }
