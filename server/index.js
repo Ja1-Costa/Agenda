@@ -90,6 +90,12 @@ P('POST', '/api/painel/auth/logout', ({ req, res }) => staff.logout(req, res));
 P('GET', '/api/painel/invite/:token', ({ params }) => staff.invitePreview(params.token));
 
 P('GET', '/api/painel/me', ({ ctx }) => staff.me(ctx), { auth: 'staff-pending' });
+P('PUT', '/api/painel/me/prefs', ({ ctx, body }) => {
+  const prefs = JSON.stringify(body?.prefs ?? {});
+  if (prefs.length > 4000) throw new HttpError(400, 'Preferências muito grandes');
+  db.prepare('UPDATE users SET prefs = ? WHERE id = ?').run(prefs, ctx.user.id);
+  return { ok: true };
+}, { auth: 'staff' });
 P('POST', '/api/painel/session/establishment', ({ req, ctx, body }) => staff.chooseEstablishment(req, ctx, body.establishmentId), { auth: 'staff-pending' });
 P('POST', '/api/painel/mfa/setup', ({ ctx }) => staff.mfaSetup(ctx), { auth: 'staff-pending' });
 P('POST', '/api/painel/mfa/enable', ({ req, ctx, body }) => staff.mfaEnable(req, ctx, body.code), { auth: 'staff-pending' });

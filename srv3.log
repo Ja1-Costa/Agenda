@@ -1,0 +1,5 @@
+[db] migration 1 aplicada: v2 baseline (agenda única, sessões únicas)
+[db] migration 2 aplicada: v3: estabelecimentos, sessões separadas, papéis, auditoria, CRM
+[db] dados de demonstração criados
+Agenda em http://localhost:5181  (painel: http://localhost:5181/painel)
+  Google: não configurado · demonstração: ligada · fuso: America/Sao_Paulo

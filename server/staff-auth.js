@@ -57,6 +57,7 @@ export function me(ctx) {
   const out = {
     user: { id: u.id, name: u.name, email: u.email, picture: u.picture, mfa: Boolean(u.totp_enabled), calendarLinked: Boolean(u.refresh_token) && config.googleEnabled, demo: Boolean(u.demo) },
     pending: ctx.pending || null,
+    prefs: JSON.parse(u.prefs || '{}'),
     memberships: activeMemberships(u.id).map((m) => ({ establishmentId: m.establishment_id, name: m.est_name, slug: m.est_slug, role: m.role })),
   };
   if (ctx.est) {

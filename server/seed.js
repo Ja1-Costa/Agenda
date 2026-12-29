@@ -173,6 +173,7 @@ export function seedDemo(db) {
   const visitStatus = () => { const r = rand(); return r < 0.04 ? 'no_show' : r < 0.08 ? 'cancelled' : 'completed'; };
   const PATTERNS = ['regular', 'regular', 'regular', 'regular', 'regular', 'regular', 'lapsed', 'lapsed', 'late', 'late', 'new', 'recovered'];
   const recoveredClients = [];
+  const regularPool = [];
   const lateClients = [];
 
   function barberHistory(e, c, pattern, interval, pros, habitual) {
@@ -204,6 +205,7 @@ export function seedDemo(db) {
         if (slot) book(e, c, pros[0], habitual, slot, { status: 'confirmed' });
       }
     }
+    if (pattern === 'regular' || pattern === 'recovered') regularPool.push({ c, habitual, pros });
     if (pattern === 'recovered') recoveredClients.push(c);
     if (pattern === 'late' || pattern === 'lapsed') lateClients.push(c);
   }
@@ -217,6 +219,22 @@ export function seedDemo(db) {
     const pros = rand() < 0.55 ? ['rafael', 'leo'] : ['leo', 'rafael'];
     barberHistory(est, newClient(est), pattern, interval, pros, pick(['corte', 'corte', 'combo', 'combo', 'barba']));
   }
+  // Próximos dias com a agenda razoavelmente cheia (clientes regulares que já marcaram)
+  const hasFuture = new Set(db.prepare('SELECT DISTINCT customer_id FROM bookings WHERE start > ?').all(now).map((r) => r.customer_id));
+  const pool = regularPool.filter((x) => !hasFuture.has(x.c.id));
+  for (let d = 0; d <= 8 && pool.length; d++) {
+    for (const proId of ['rafael', 'leo']) {
+      const h = proOf[proId].hours[addDays(today, d).getDay()];
+      if (!h) continue;
+      const want = Math.round(((toMin(h[1]) - toMin(h[0])) / 60) * (d <= 3 ? 0.5 : 0.3));
+      for (let k = 0; k < want && pool.length; k++) {
+        const x = pool.splice(Math.floor(rand() * pool.length), 1)[0];
+        const slot = place(proId, x.habitual, addDays(today, d), 1);
+        if (slot && slot.start > now) book(est, x.c, proId, x.habitual, slot, { status: 'confirmed', channel: pick(['site', 'site', 'telefone']) });
+      }
+    }
+  }
+
   // Tatuagem: esporádica (consulta → sessão), alguns projetos longos com sessões mensais
   const bruno = newClient(est, { name: 'Bruno Almeida', phone: '(11) 97654-3210', email: 'bruno@demo.local', userId: users.bruno, consent: 'granted', source: 'site' });
   const tattooClients = [bruno, ...Array.from({ length: 40 }, () => newClient(est))];

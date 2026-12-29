@@ -1,11 +1,12 @@
 // Painel da equipe: métricas que reagem aos dados, projeção pela semana anterior,
 // agenda semanal, próximos atendimentos e comissões. Os blocos são personalizáveis por usuário.
-import { api } from '../api.js';
-import { icon } from '../icons.js';
-import { $, app, avatar, closeModal, debounce, delta, isAdmin, openModal, pct, proById, serviceById, state, toast } from '../ui.js';
+import { icon } from '../../shared/icons.js';
+import { $, avatar, closeSheet as closeModal, debounce, delta, openSheet as openModal, pct, toast } from '../../shared/ui.js';
+import { api, can, P as state, proById, serviceById, shell } from '../state.js';
+const isAdmin = () => can('agenda.all');
 import {
   addDays, dayKey, duration, esc, longDate, minutesOfDay, money, monthYear, sameDay, shortDate, startOfWeek, timeOf, toMin, weekdayLong, weekdayShort, zdate, znow,
-} from '../utils.js';
+} from '../../shared/utils.js';
 
 const WIDGETS = {
   kpis: 'Indicadores',
@@ -28,22 +29,21 @@ const prefs = () => {
 
 export function render(el) {
   view = el;
-  if (state.me.role === 'professional') D.scope = state.me.proId;
+  if (!can('agenda.all')) D.scope = state.me.proId;
   else if (!D.scope) D.scope = 'all';
   const single = D.scope !== 'all' && proById(D.scope);
-  if (single) { state.mode = single.category; app.applyTheme(); }
+  if (single) { state.mode = single.category; shell.applyTheme(); }
 
   el.innerHTML = `
     <section class="dash-head">
       <div>
-        <span class="eyebrow">${icon('grid')} Painel ${state.me.role === 'admin' ? 'do estúdio' : 'do profissional'}</span>
-        <h1>Olá, ${esc(state.me.name.split(' ')[0])}</h1>
+        <h1>Financeiro</h1>
         <p class="muted" id="dash-sub">${single ? esc(single.name) : 'Todos os profissionais'} · semana de ${shortDate(D.weekStart)} a ${shortDate(addDays(D.weekStart, 6))}</p>
       </div>
       <div class="dash-tools">
         ${isAdmin() ? `<div class="pro-switch" role="tablist">
           <button class="pro-chip ${D.scope === 'all' ? 'active' : ''}" data-action="dash-scope" data-id="all">${icon('users')}<span>Todos</span></button>
-          ${state.catalog.professionals.map((p) => `
+          ${state.catalog.professionals.filter((p) => p.active).map((p) => `
             <button class="pro-chip ${p.id === D.scope ? 'active' : ''}" data-action="dash-scope" data-id="${esc(p.id)}" title="${esc(p.name)}">
               ${avatar(p, 'xs')}<span>${esc(p.name.split(' ')[0])}</span><span class="cat-dot ${p.category}"></span>
             </button>`).join('')}
@@ -60,14 +60,14 @@ export function render(el) {
   load();
 }
 
-export const refresh = debounce(() => { if (state.route === 'painel') load(true); }, 300);
+export const refresh = debounce(() => { if (state.route === 'financeiro') load(true); }, 300);
 
 async function load(silent = false) {
   const seq = ++D.seq;
   D.loading = true;
   try {
     const q = new URLSearchParams({ week: dayKey(D.weekStart), pro: D.scope });
-    const data = await api(`/api/dashboard?${q}`);
+    const data = await api(`/dashboard?${q}`);
     if (seq !== D.seq || state.route !== 'painel') return;
     D.data = data;
     $('#dash-body').innerHTML = widgets();
@@ -110,7 +110,7 @@ function block(k, alone = false) {
 /* ───────────── Indicadores ───────────── */
 function kpis() {
   const t = D.data.totals;
-  const own = state.me.role === 'professional';
+  const own = !can('agenda.all');
   const card = (ico, label, value, sub) => `<div class="card kpi"><span class="kpi-label">${icon(ico)} ${label}</span><span class="kpi-value">${value}</span><span class="kpi-sub">${sub}</span></div>`;
   return `<section class="kpis">
     ${card('wallet', 'Receita agendada', money0(t.revenue), `${delta(t.revenueDelta)} vs ${money0(t.prevRevenue)} na anterior`)}
@@ -181,7 +181,7 @@ function teamGrid() {
   return `<div class="scroll"><table class="team-grid">
     <thead><tr><th>Profissional</th>${days.map((d) => `<th class="${sameDay(d, now) ? 'today' : ''}">${weekdayShort(d)} <b>${d.getDate()}</b></th>`).join('')}<th>Semana</th></tr></thead>
     <tbody>
-      ${state.catalog.professionals.map((p) => {
+      ${state.catalog.professionals.filter((p) => p.active).map((p) => {
         const mine = appts.filter((a) => a.proId === p.id);
         return `<tr>
           <td><button class="linklike plain" data-action="dash-scope" data-id="${esc(p.id)}">${avatar(p, 'xs')} ${esc(p.name)}</button></td>
@@ -284,7 +284,7 @@ function commissions() {
   return `<section class="card table-card">
     <header class="card-head">
       <div><h2>Comissões da semana</h2><p class="muted">Calculadas sobre o valor de cada atendimento, pela tabela definida pelo administrador.</p></div>
-      ${isAdmin() ? `<a class="btn btn--ghost sm" href="#admin" data-action="goto-commissions">${icon('percent')} Editar tabela</a>` : ''}
+      ${isAdmin() ? `<a class="btn btn--ghost sm" href="#comissoes">${icon('percent')} Editar tabela</a>` : ''}
     </header>
     <div class="scroll"><table class="data">
       <thead><tr><th>Profissional</th><th class="num">Atend.</th><th class="num">Receita</th><th class="num">% efetivo</th><th class="num">Comissão</th><th class="num">Casa</th></tr></thead>
@@ -341,7 +341,7 @@ function customizeModal() {
 
 async function savePrefs(dashboard) {
   state.me.prefs = { ...(state.me.prefs || {}), dashboard };
-  try { await api('/api/me/prefs', { method: 'PUT', body: { prefs: state.me.prefs } }); } catch (err) { toast(err.message, 'err'); }
+  try { await api('/me/prefs', { method: 'PUT', body: { prefs: state.me.prefs } }); } catch (err) { toast(err.message, 'err'); }
 }
 
 export const actions = {
@@ -359,7 +359,7 @@ export const actions = {
     if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.innerHTML = `${icon('trash')} Toque de novo para confirmar`; return; }
     el.disabled = true;
     try {
-      await api(`/api/bookings/${el.dataset.id}`, { method: 'DELETE' });
+      await api(`/bookings/${el.dataset.id}/cancel`, { method: 'POST', body: {} });
       closeModal();
       toast('Agendamento cancelado. O horário voltou a ficar livre.');
       load(true);
@@ -381,5 +381,4 @@ export const actions = {
     scrollWeekToNow();
     toast('Painel personalizado.');
   },
-  'goto-commissions'() { sessionStorage.setItem('nt.adminTab', 'commissions'); },
 };
