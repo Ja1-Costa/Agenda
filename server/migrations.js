@@ -85,11 +85,16 @@ export const MIGRATIONS = [
   },
   {
     version: 4,
-    name: '1.1: telefone deixa de identificar cliente',
+    name: '1.2: telefone deixa de identificar cliente; reservas com prazo fixo',
     sql: `
   -- O mesmo número pode estar em mais de um cadastro (família, conta do aplicativo, cadastro da recepção)
   DROP INDEX IF EXISTS clients_phone;
   CREATE INDEX clients_phone ON clients (establishment_id, phone_e164) WHERE phone_e164 IS NOT NULL;
+  CREATE INDEX clients_email ON clients (establishment_id, email) WHERE email IS NOT NULL;
+  -- Prazo que não muda e situação do atendimento original (remarcação), para conferir na confirmação
+  ALTER TABLE holds ADD COLUMN deadline INTEGER;
+  ALTER TABLE holds ADD COLUMN old_start INTEGER;
+  ALTER TABLE holds ADD COLUMN old_pro TEXT;
   -- Pares que alguém autorizado conferiu: mesmo telefone ou e-mail, pessoas diferentes
   CREATE TABLE client_distinct (
     a TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE, b TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,

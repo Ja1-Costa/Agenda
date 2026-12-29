@@ -6,7 +6,7 @@ import { findOrCreateClient } from './clients.js';
 import { config } from './config.js';
 import { commissionOf, commissionResolver, db, EST, getCategories, getPro, getPros, getService, getSettings, sha256, tx, uid } from './db.js';
 import { broadcast } from './events.js';
-import { busyIntervals, isLinked } from './google.js';
+import { busyIntervals } from './google.js';
 import { HttpError } from './http-error.js';
 import { log } from './log.js';
 import { proScope, requirePerm } from './permissions.js';
@@ -79,13 +79,14 @@ const prosFor = (svc) => getPros(EST).filter((p) => p.services.includes(svc.id))
 
 /**
  * Compromissos no Google do profissional. `unknown`: a agenda está ligada, mas a consulta falhou — ninguém sabe se está livre.
- * Se a ligação caiu de vez (acesso revogado), ela deixa de valer e a Gestão mostra o aviso para reconectar.
+ * Se o acesso foi revogado, quem descobre recebe o aviso de falha; daí em diante a agenda deixa de estar ligada e a Gestão mostra
+ * o aviso para reconectar.
  */
 async function externalBusy(pro, from, to, opts) {
   const user = proUser(pro.id);
   try { return { list: await busyIntervals(user, from, to, opts), unknown: false }; } catch (err) {
     log.warn('google.busy', { pro: pro.id, message: err.message });
-    return { list: [], unknown: isLinked(proUser(pro.id)) };
+    return { list: [], unknown: true };
   }
 }
 
@@ -176,7 +177,7 @@ function stillValid(proId, serviceId, start, end, { moving = null, staff = false
 /** Trava o horário durante a confirmação. Atômico: o primeiro que chegar leva. O preço mostrado fica combinado. */
 export async function createHold(user, body) {
   const f = parse(body, { proId: v.id(), serviceId: v.id(), start: timestamp(), expectedPrice: v.number(0, 1e6), rescheduleOf: v.nullable(v.id()), ref: v.nullable(v.text(100)) }, { required: ['proId', 'serviceId', 'start'] });
-  limit(`hold:${user.id}`, 30, 10 * 60_000); // ninguém segura horários indefinidamente renovando a reserva
+  limit(`hold:${user.id}`, 30, 10 * 60_000);
   const old = f.rescheduleOf ? ownBookingForChange(user, f.rescheduleOf) : null;
   if (old && (f.serviceId !== old.service_id)) throw new HttpError(400, 'Para trocar de serviço, cancele e agende de novo');
   const pair = f.proId === 'any' ? loadPair(null, f.serviceId) : loadPair(f.proId, f.serviceId), { pro } = pair, svc = contracted(pair.svc, old);
@@ -210,11 +211,12 @@ function insertHold(user, pro, svc, slot, { old, ref }) {
   try {
     tx(() => {
       stillValid(pro.id, svc.id, slot.start, slot.end, { moving: old });
+      limit(`hold:${user.id}:${pro.id}:${slot.start}`, 6, 60 * 60_000); // renovar a mesma reserva sem parar não segura o horário o dia todo
       released.push(...releaseExpired(now), ...db.prepare('SELECT DISTINCT pro_id FROM holds WHERE user_id = ?').all(user.id).map((r) => r.pro_id));
       db.prepare("DELETE FROM slot_units WHERE kind = 'hold' AND owner = ?").run(user.id);
       db.prepare('DELETE FROM holds WHERE user_id = ?').run(user.id);
-      db.prepare('INSERT INTO holds (id, user_id, pro_id, service_id, start, end, expires_at, establishment_id, ref_token, reschedule_of, price) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-        .run(hold.id, user.id, pro.id, svc.id, slot.start, slot.end, hold.expiresAt, EST, ref || null, old?.id || null, old ? old.price : svc.price);
+      db.prepare('INSERT INTO holds (id, user_id, pro_id, service_id, start, end, expires_at, establishment_id, ref_token, reschedule_of, price, deadline, old_start, old_pro) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(hold.id, user.id, pro.id, svc.id, slot.start, slot.end, hold.expiresAt, EST, ref || null, old?.id || null, old ? old.price : svc.price, hold.expiresAt, old?.start ?? null, old?.pro_id ?? null);
       const ins = db.prepare("INSERT INTO slot_units (pro_id, unit, kind, ref, owner, expires_at) VALUES (?,?, 'hold', ?,?,?)");
       for (const u of unitsOf(slot.start, slot.end)) {
         // Na remarcação, os blocos do próprio atendimento original podem ser reaproveitados
@@ -247,16 +249,19 @@ const resolveRef = (ref) => (ref ? db.prepare('SELECT * FROM tracking_links WHER
  */
 export async function confirmHold(user, body) {
   const f = parse(body, { holdId: v.id(), name: v.text(120, { min: 2, label: 'Nome' }), phone: phone(), notes: v.text(1000), consent: v.bool() }, { required: ['holdId', 'phone'] });
+  limit(`confirm:${user.id}`, 60, 10 * 60_000);
   const release = (hold) => { tx(() => dropHold(hold.id)); broadcast({ type: 'slots', proId: hold.pro_id }); };
 
   // 1) Agenda externa, o mais perto possível da gravação. O Google e o banco são sistemas separados: isto reduz a janela, não a elimina.
   const pending = db.prepare('SELECT * FROM holds WHERE id = ? AND user_id = ? AND expires_at > ?').get(f.holdId, user.id, Date.now());
   if (pending) {
-    const until = Date.now() + 60_000; // a consulta não pode consumir o tempo do cliente
-    if (pending.expires_at < until) tx(() => { db.prepare('UPDATE holds SET expires_at = ? WHERE id = ?').run(until, pending.id); db.prepare('UPDATE slot_units SET expires_at = ? WHERE ref = ?').run(until, pending.id); });
+    // A consulta não pode consumir o tempo do cliente; se falhar, volta ao prazo original, que fica à parte: insistir não segura o horário para sempre
+    const setExpiry = (at) => tx(() => { db.prepare('UPDATE holds SET expires_at = ? WHERE id = ?').run(at, pending.id); db.prepare("UPDATE slot_units SET expires_at = ? WHERE ref = ? AND kind = 'hold'").run(at, pending.id); });
+    const stretch = pending.deadline < Date.now() + 60_000;
+    if (stretch) setExpiry(Math.min(Date.now(), pending.deadline) + 60_000);
     const pro = getPro(EST, pending.pro_id);
     try { if (pro) await assertNoExternal(pro, pending.start, pending.end, { message: 'Não conseguimos conferir a agenda do profissional agora. Seu horário continua reservado: tente confirmar de novo em instantes.' }); } catch (err) {
-      if (err.code === 'slot_taken') release(pending);
+      if (err.code === 'slot_taken') release(pending); else if (stretch) setExpiry(pending.deadline);
       throw err;
     }
   }
@@ -275,6 +280,7 @@ export async function confirmHold(user, body) {
     let pair, b = null;
     try {
       if (hold.reschedule_of) b = ownBookingForChange(user, hold.reschedule_of);
+      if (b && (b.start !== hold.old_start || b.pro_id !== hold.old_pro)) throw new HttpError(409, 'O estabelecimento mudou este agendamento enquanto você remarcava. Confira em Meus horários.', { code: 'moved' });
       pair = stillValid(hold.pro_id, hold.service_id, hold.start, hold.end, { moving: b });
     } catch (err) { return { gone: err, hold }; }
     const { pro, svc } = pair;

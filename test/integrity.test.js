@@ -135,3 +135,48 @@ test('consulta ao Google falhou: horário não é oferecido como livre, nem rese
   assert.equal(ok(await owner.post('/api/staff/bookings', { ...staff, skipExternal: true })).status, 'confirmed', 'a equipe pode decidir, sabendo do risco');
   google.reset();
 });
+
+test('insistir na confirmação com o Google fora do ar não prorroga a reserva', async () => {
+  const b = await person(), h = ok(await hold(b, r.leo, r.curto, at(12, '10:00'))), end = Date.now() + 20_000;
+  server.db((d) => { d.prepare('UPDATE holds SET expires_at = ?, deadline = ? WHERE id = ?').run(end, end, h.holdId); d.prepare('UPDATE slot_units SET expires_at = ? WHERE ref = ?').run(end, h.holdId); });
+  google.fail = { calendar: 500 };
+  for (let i = 0; i < 4; i++) for (const x of await Promise.all([confirm(b, h.holdId), confirm(b, h.holdId)])) assert.equal(x.data.code, 'external_unknown'); // aos pares, ao mesmo tempo
+  assert.deepEqual(server.db((d) => [d.prepare('SELECT expires_at AS e FROM holds WHERE id = ?').get(h.holdId).e, d.prepare('SELECT MAX(expires_at) AS e FROM slot_units WHERE ref = ?').get(h.holdId).e]), [end, end]);
+  google.reset();
+  assert.equal((await confirm(b, h.holdId)).status, 200, 'o Google voltou dentro do prazo: confirma');
+});
+
+/* ═════ Achados da revisão independente ═════ */
+test('recepção agenda por telefone: conta do aplicativo com o mesmo número nunca recebe o horário sozinha', async () => {
+  const tel = phone(), maria = await enter(server, google, 'maria.curiosa@exemplo.com'), [s0, s1] = await laterSlots(maria, r.rafa, r.curto, 13);
+  await bookOnSite(maria, r.rafa, r.curto, s0, { phone: tel, name: 'Maria' });
+  const name = server.db((d) => d.prepare('SELECT name FROM clients WHERE phone_e164 = ?').get(`+55${tel.replace(/\D/g, '')}`)).name;
+  const book = (x) => owner.post('/api/staff/bookings', { proId: r.rafa, serviceId: r.curto, start: s1, name, phone: tel, ...x });
+  const ask = await book();
+  assert.deepEqual([ask.status, ask.data.code, ask.data.clients.map((c) => c.hasAccount)], [409, 'phone_exists', [true]]);
+  ok(await book({ newClient: true }));
+  assert.equal(ok(await maria.get('/api/bookings')).bookings.length, 1, 'não vê o horário marcado para outra pessoa');
+});
+
+test('a equipe mudou o horário enquanto o cliente remarcava: não passa por cima, e nada se perde', async () => {
+  const b = await person(), free = await laterSlots(b, r.rafa, r.curto, 14), bk = await bookOnSite(b, r.rafa, r.curto, free[0]);
+  const h = ok(await hold(b, r.rafa, r.curto, free[4], { rescheduleOf: bk.id }));
+  ok(await owner.post(`/api/staff/bookings/${bk.id}/reschedule`, { start: free[8] }));
+  assert.equal((await confirm(b, h.holdId)).data.code, 'moved');
+  assert.equal(ok(await b.get('/api/bookings')).bookings[0].start, free[8]);
+  assert.equal(units(h.holdId), 0);
+});
+
+test('renovar a mesma reserva sem parar tem limite', async () => {
+  const b = await person(), start = (await laterSlots(b, r.rafa, r.curto, 15))[0], got = [];
+  for (let i = 0; i < 8; i++) got.push((await hold(b, r.rafa, r.curto, start)).status);
+  assert.deepEqual([got[0], got.at(-1)], [200, 429]);
+});
+
+test('cinco mil clientes: a lista e a ficha não travam o servidor', async () => {
+  server.db((d) => { d.exec('BEGIN'); const add = d.prepare("INSERT INTO clients (id, establishment_id, name, phone_e164, email, consent, source, created_at, updated_at) VALUES (?, 'est', ?, ?, ?, 'unknown', 'painel', 1, 1)"); for (let i = 0; i < 5000; i++) add.run(`m_${i}`, `Massa ${i}`, `+55119${String(10_000_000 + (i % 4990))}`, `m${i % 4995}@exemplo.com`); d.exec('COMMIT'); });
+  const t = performance.now(), list = ok(await owner.get('/api/staff/clients?q=massa&limit=30'));
+  assert.ok(performance.now() - t < 1000, `lista em ${Math.round(performance.now() - t)} ms`);
+  assert.ok(list.duplicates >= 15, `10 pares por telefone e 5 por e-mail (${list.duplicates})`);
+  assert.equal(ok(await owner.get('/api/staff/clients/m_1')).duplicates.length, 2, 'um pelo telefone, outro pelo e-mail');
+});

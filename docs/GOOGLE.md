@@ -48,7 +48,7 @@ São duas situações diferentes:
 |---|---|---|
 | Quando | Ao mostrar horários, ao reservar e de novo ao confirmar | Depois da confirmação, em segundo plano |
 | Se falhar | O horário **não** é tratado como livre. O cliente é avisado e pode tentar de novo; a reserva temporária continua. A equipe pode seguir, confirmando que entendeu | A reserva continua valendo. O envio tenta de novo em 30 s, 2 min, 10 min, 1 h e 6 h, sem duplicar o evento |
-| Se a autorização caiu | A agenda deixa de ser consultada, e o Início da Gestão avisa de quem é | O mesmo aviso; ao reconectar, o que faltou é enviado |
+| Se a autorização caiu | Quem descobre recebe o aviso de falha. Depois disso a agenda deixa de ser consultada, e o Início da Gestão avisa de quem é | O mesmo aviso; ao reconectar, o que faltou é enviado |
 
 **Limite da garantia.** Entre reservas feitas no sistema, dois clientes nunca ficam com o mesmo horário: o banco impede. Com compromissos criados direto no Google não há essa garantia, porque são dois sistemas sem transação em comum. O sistema consulta o Google na hora da confirmação, sem usar resposta guardada, mas um compromisso criado naquele mesmo segundo pode passar.
 

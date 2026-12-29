@@ -5,6 +5,7 @@
 import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import './env.js';
 
 const TABLES = ['clients', 'bookings', 'services', 'products', 'professionals', 'media'];
 class Problem extends Error {}
@@ -48,17 +49,22 @@ export function backup(file, dest) {
 function running(file) {
   const pid = existsSync(`${file}.pid`) && Number(readFileSync(`${file}.pid`, 'utf8'));
   if (!pid) return false;
+  // O número pode ter sido reaproveitado por outro programa depois de uma queda: no Linux dá para conferir quem é
+  if (existsSync('/proc/self/cmdline')) { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('server/index.js'); } catch { return false; } }
   try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
 }
 
 export function restore(from, file) {
   if (resolve(from) === resolve(file)) throw new Problem('A origem e o destino são o mesmo arquivo');
-  const info = inspect(from);
-  if (running(file)) throw new Problem('O servidor está usando este banco. Pare o servidor antes de restaurar.');
+  inspect(from);
+  if (running(file)) throw new Problem(`O servidor está usando este banco. Pare o servidor antes de restaurar. (Se ele já estiver parado, apague ${file}.pid.)`);
   mkdirSync(dirname(file), { recursive: true });
   const ready = `${file}.restaurando-${process.pid}`;
-  copyFileSync(from, ready); chmodSync(ready, 0o600); sync(ready);
-  inspect(ready); // a cópia também precisa abrir, antes de mexer no banco atual
+  // Lê pelo SQLite, e não copiando o arquivo: se a origem ainda tiver um diário (-wal) ao lado, o que está nele vem junto
+  const src = new DatabaseSync(from, { readOnly: true });
+  try { src.prepare('VACUUM INTO ?').run(ready); } finally { src.close(); }
+  chmodSync(ready, 0o600); sync(ready);
+  const info = inspect(ready); // confere a cópia pronta, antes de mexer no banco atual
   const old = `${file}.antes-da-restauracao-${stamp()}`;
   let kept = null;
   // O diário (-wal) pertence ao banco antigo: vai junto com ele, senão contaminaria o restaurado
@@ -76,7 +82,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
   try {
     if (action === 'backup') {
       const dest = resolve(path || join(dirname(file), 'backups', `agenda-${stamp()}.db`)), i = backup(file, dest);
-      console.log(`Backup conferido: ${dest} (${(statSync(dest).size / 1048576).toFixed(1)} MB)\n  ${i.name}: ${i.clients} clientes, ${i.bookings} agendamentos, ${i.services} serviços, ${i.professionals} colaboradores, ${i.media} imagens`);
+      console.log(`Origem: ${file}\nBackup conferido: ${dest} (${(statSync(dest).size / 1048576).toFixed(1)} MB)\n  ${i.name}: ${i.clients} clientes, ${i.bookings} agendamentos, ${i.services} serviços, ${i.professionals} colaboradores, ${i.media} imagens`);
       console.log(existsSync(`${dest}.key`) ? '  A chave de cifra foi copiada para o arquivo .key ao lado. Guarde os dois.' : '  Guarde também a TOKEN_ENCRYPTION_KEY, em outro lugar: sem ela, as agendas Google precisam ser reconectadas.');
     } else if (action === 'restore' && path) {
       const i = restore(resolve(path), file);

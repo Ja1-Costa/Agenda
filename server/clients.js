@@ -25,7 +25,8 @@ export const ownClient = (user) => db.prepare('SELECT * FROM clients WHERE estab
  * Pelo APLICATIVO (userId): o cadastro ligado à conta ou, na primeira vez, um cadastro sem conta com o mesmo e-mail
  * VERIFICADO pelo Google. O telefone digitado nunca associa: se já existir em outro cadastro, a Gestão recebe o aviso de
  * possível repetido e uma pessoa autorizada decide.
- * Pela EQUIPE (sem userId): mesmo telefone e mesmo nome reaproveita; nome diferente pede uma decisão.
+ * Pela EQUIPE (sem userId): mesmo telefone e mesmo nome reaproveita; nome diferente pede uma decisão. Cadastro ligado a uma
+ * conta nunca é escolhido sozinho: o telefone dele foi digitado pela própria pessoa, e o agendamento apareceria para ela.
  */
 export function findOrCreateClient({ userId = null, name, phone: e164 = null, email = null, source = 'site', consent = null, createNew = false }) {
   const now = Date.now();
@@ -34,10 +35,9 @@ export function findOrCreateClient({ userId = null, name, phone: e164 = null, em
     c = db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id = ?').get(EST, userId)
       || (email && db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id IS NULL AND lower(email) = ? ORDER BY created_at LIMIT 1').get(EST, email.toLowerCase()));
   } else if (!createNew) {
-    const same = withPhone(e164);
-    const near = same.filter((x) => sameName(x.name, name));
-    c = near.length === 1 ? near[0] : same.find((x) => fold(x.name) === fold(name));
-    if (!c && same.length) throw new HttpError(409, `Este WhatsApp já é de ${same.map((x) => x.name).join(' e ')}.`, { code: 'phone_exists', clients: same.map((x) => ({ id: x.id, name: x.name })) });
+    const same = withPhone(e164), ours = same.filter((x) => !x.user_id), near = ours.filter((x) => sameName(x.name, name));
+    c = near.length === 1 ? near[0] : ours.find((x) => fold(x.name) === fold(name));
+    if (!c && same.length) throw new HttpError(409, `Este WhatsApp já é de ${same.map((x) => x.name).join(' e ')}.`, { code: 'phone_exists', clients: same.map((x) => ({ id: x.id, name: x.name, hasAccount: Boolean(x.user_id) })) });
   }
   if (c) {
     const patch = {};
@@ -57,16 +57,21 @@ export function findOrCreateClient({ userId = null, name, phone: e164 = null, em
 
 /* ───────────── Cadastros possivelmente repetidos ───────────── */
 /** Pares com o mesmo telefone ou e-mail que ninguém marcou como "pessoas diferentes". */
-const pairs = (id = null) => db.prepare(`SELECT a.id AS a, b.id AS b, a.phone_e164 IS NOT NULL AND a.phone_e164 = b.phone_e164 AS samePhone FROM clients a JOIN clients b ON b.establishment_id = a.establishment_id AND a.id < b.id
-    AND ((a.phone_e164 IS NOT NULL AND a.phone_e164 = b.phone_e164) OR (a.email IS NOT NULL AND a.email <> '' AND lower(a.email) = lower(b.email)))
-  WHERE a.establishment_id = ? ${id ? 'AND ? IN (a.id, b.id)' : ''} AND NOT EXISTS (SELECT 1 FROM client_distinct d WHERE d.a = a.id AND d.b = b.id) ORDER BY a.created_at LIMIT 200`).all(...[EST, ...(id ? [id] : [])]);
+const pairs = (id = null) => {
+  // Uma busca por índice para cada contato; um OR aqui compararia todos com todos
+  const by = (col, extra) => `SELECT a.id AS a, b.id AS b, a.created_at AS at FROM clients a JOIN clients b ON b.establishment_id = a.establishment_id AND b.${col} = a.${col} AND b.${col} IS NOT NULL AND ${id ? 'b.id <> a.id' : 'a.id < b.id'}
+    WHERE a.establishment_id = ?${id ? ' AND a.id = ?' : ''} AND a.${col} IS NOT NULL${extra}`;
+  const args = [EST, ...(id ? [id] : [])];
+  return db.prepare(`SELECT * FROM (${by('phone_e164', '')} UNION ${by('email', " AND a.email <> ''")}) p
+    WHERE NOT EXISTS (SELECT 1 FROM client_distinct d WHERE d.a = min(p.a, p.b) AND d.b = max(p.a, p.b)) ORDER BY at LIMIT 200`).all(...args, ...args);
+};
 const brief = (id) => {
   const c = db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
   return { id, name: c.name, phone: formatPhone(c.phone_e164) || c.phone_raw || '', email: c.email, hasAccount: Boolean(c.user_id), bookings: db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE customer_id = ?').get(id).n };
 };
 export function listDuplicates(ctx) {
   requirePerm(ctx, 'clients.merge');
-  return { pairs: pairs().map((p) => ({ clients: [brief(p.a), brief(p.b)], samePhone: Boolean(p.samePhone) })) };
+  return { pairs: pairs().map((p) => ({ clients: [brief(p.a), brief(p.b)] })) };
 }
 const both = (id, other) => {
   const get = (x) => db.prepare('SELECT * FROM clients WHERE id = ? AND establishment_id = ?').get(x, EST), a = get(id), b = get(other);
@@ -197,13 +202,13 @@ export function createClient(ctx, body) {
 
 export function updateClient(ctx, id, body) {
   requirePerm(ctx, 'clients.edit');
-  const f = parse(body, FIELDS);
+  const { shared, ...rest } = body || {}, f = parse(rest, FIELDS);
   const c = db.prepare('SELECT * FROM clients WHERE id = ? AND establishment_id = ?').get(id, EST);
   if (!c) throw new HttpError(404, 'Cliente não encontrado');
   const patch = {};
   if ('phone' in f) {
     const same = f.phone !== c.phone_e164 && withPhone(f.phone).find((x) => x.id !== id);
-    if (same) throw duplicate(same);
+    if (same && shared !== true) throw duplicate(same);
     Object.assign(patch, { phone_e164: f.phone, phone_raw: formatPhone(f.phone) || null });
   }
   for (const k of ['name', 'email', 'notes']) if (k in f) patch[k] = f[k];

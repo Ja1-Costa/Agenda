@@ -1,14 +1,6 @@
 // Configuração da instância (variáveis de ambiente ou .env na raiz).
 // Uma instância = um estabelecimento, com o próprio banco e o próprio par de endereços.
-import { existsSync, readFileSync } from 'node:fs';
-
-const envFile = new URL('../.env', import.meta.url);
-if (!process.env.NT_IGNORE_DOTENV && existsSync(envFile)) {
-  for (const line of readFileSync(envFile, 'utf8').split(/\r?\n/)) {
-    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
-  }
-}
+import './env.js';
 
 const env = process.env;
 const list = (v) => (v || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);

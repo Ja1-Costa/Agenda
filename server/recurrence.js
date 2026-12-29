@@ -61,7 +61,7 @@ function analyzeService(serviceId, visits, expected, rules, now, booked) {
 /**
  * Cada serviço com retorno periódico tem a própria frequência; o resumo do cliente mostra o serviço que mais pede atenção.
  * @param visits    [{ start, serviceId, proId, price }] — atendimentos realizados
- * @param services  Map serviceId → { expected_days }  (null = serviço sem retorno periódico)
+ * @param services  Map serviceId → { expected_days, active }  (null = sem retorno periódico; desativado não gera convite)
  * @param rules     { minVisitsForHabit, toleranceDays, dueSoonDays, inactiveDays }
  * @param booked    Set com os serviços que o cliente já tem marcados daqui para a frente
  */
@@ -77,7 +77,7 @@ export function analyze(visits, services, rules, now = Date.now(), booked = new 
   const calm = list.length === 1 ? 'new' : 'recurring';
 
   const byService = new Map();
-  for (const x of list) if (services.get(x.serviceId)?.expected_days) byService.set(x.serviceId, [...(byService.get(x.serviceId) || []), x]);
+  for (const x of list) if (services.get(x.serviceId)?.expected_days && services.get(x.serviceId).active !== false) byService.set(x.serviceId, [...(byService.get(x.serviceId) || []), x]);
   if (!byService.size) return { ...base, cls: calm };
   const all = [...byService].map(([id, own]) => analyzeService(id, own, services.get(id).expected_days, rules, now, booked.has(id)))
     .sort((a, b) => b.visits - a.visits || b.lastVisit - a.lastVisit || (a.serviceId < b.serviceId ? -1 : 1));

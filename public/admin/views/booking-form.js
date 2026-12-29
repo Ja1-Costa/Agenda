@@ -34,9 +34,9 @@ function picker(root, { service, pro, day, ignore = '' }) {
 export function newBooking({ client = null, serviceId = null, proId = null, day = null, offerId = null, onDone = () => {} } = {}) {
   const services = T.cat.services.filter((s) => s.active && T.cat.categories.find((c) => c.id === s.category_id)?.active);
   const pros = (sid) => T.cat.pros.filter((p) => p.active && p.services.includes(sid));
-  const state = { client, mode: 'search', extra: {} };
+  const state = { client, mode: 'search', ok: {} };
   const s = sheet({
-    title: 'Novo agendamento', size: 'full', form: true,
+    title: 'Novo agendamento', size: 'full wide', form: true,
     body: `<div class="field" data-field="client"><span class="label">Cliente</span><div id="who"></div></div>
       <div class="cols">${field('serviceId', 'Serviço', { type: 'select', options: [['', 'Escolha…'], ...services.map((x) => [x.id, `${x.name} · ${priceLabel(x.price)}`])], value: services.some((x) => x.id === serviceId) ? serviceId : '' })}${field('proId', 'Colaborador', { type: 'select', options: [['', 'Escolha o serviço primeiro']], value: '' })}</div>
       ${field('day', 'Data', { type: 'date', value: day || todayKey(), attrs: `min="${addDays(todayKey(), -7)}"` })}
@@ -88,14 +88,15 @@ export function newBooking({ client = null, serviceId = null, proId = null, day 
     const body = { proId: x.proId.value, serviceId: x.serviceId.value, start: times.get(), notes: x.notes.value, channel: 'painel', offerId };
     if (state.client) body.clientId = state.client.id; else Object.assign(body, { name: x.name.value, phone: x.phone.value, consent: x.consent.checked });
     let b;
-    Object.assign(body, state.extra);
-    const add = (x) => { if (x.clientId) { state.client = err0.find((c) => c.id === x.clientId); drawClient(); } else state.extra = { ...state.extra, ...x }; };
+    // Cada "mesmo assim" vale só para o que foi mostrado: outro horário ou outra pessoa pergunta de novo
+    const about = { skipExternal: [body.proId, body.serviceId, body.start].join('|'), newClient: [body.name, body.phone].join('|') };
+    for (const k of Object.keys(about)) if (state.ok[k] === about[k]) body[k] = true;
+    const add = (x) => { if (x.clientId) { state.client = err0.find((c) => c.id === x.clientId); drawClient(); } else for (const k of Object.keys(x)) state.ok[k] = about[k]; };
     let err0 = [];
     try { b = await api('bookings', { method: 'POST', body }); } catch (err) {
       if (['slot_taken', 'unavailable'].includes(err.code)) times.load();
       if (err.code === 'external_unknown') { decide(s.form, err.message, [['Agendar mesmo assim', { skipExternal: true }]], add); return; }
-      if (err.code === 'phone_exists') { err0 = err.data.clients.map((c) => ({ ...c, phone: x.phone.value })); decide(s.form, `${err.message} Para quem é o horário?`, [...err0.map((c) => [c.name, { clientId: c.id }]), [`${x.name.value.trim()} (outra pessoa)`, { newClient: true }]], add); return; }
-      state.extra = {};
+      if (err.code === 'phone_exists') { err0 = err.data.clients.map((c) => ({ ...c, phone: x.phone.value })); decide(s.form, `${err.message} Para quem é o horário?`, [...err0.map((c) => [`${c.name}${c.hasAccount ? ' (verá no aplicativo)' : ''}`, { clientId: c.id }]), [`${x.name.value.trim()} (outra pessoa)`, { newClient: true }]], add); return; }
       throw err;
     }
     s.close(true); toast(`Agendado: ${b.clientName}, ${date.near(dayOf(b.start))} às ${timeOf(b.start)}.`); onDone(b);

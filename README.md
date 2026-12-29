@@ -5,6 +5,7 @@ Plataforma de agendamento e gestão para qualquer estabelecimento que presta ser
 | Agendamento, para os clientes | Gestão, para a equipe |
 |---|---|
 | ![](docs/screens/agendamento-inicio.png) | ![](docs/screens/gestao-inicio.png) |
+| ![](docs/screens/agendamento-horario-escuro.png) | ![](docs/screens/gestao-crm-escuro.png) |
 
 Categorias, serviços, produtos, preços, colaboradores, nome, logotipo, cor e textos são cadastrados pelo próprio estabelecimento, na Gestão. O sistema não traz nada pronto de um segmento.
 

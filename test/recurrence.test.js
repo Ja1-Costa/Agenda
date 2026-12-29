@@ -98,3 +98,8 @@ test('pouco histórico é estimativa por serviço, mesmo com muitas visitas em o
   const a = analyze([v('a', '2026-09-01'), v('a', '2026-09-19'), v('a', '2026-10-07'), v('b', '2026-10-07')], s, rules, D('2026-10-10'));
   assert.deepEqual(a.services.map((x) => [x.serviceId, x.interval, x.intervalSource, x.visits]), [['a', 18, 'historico', 3], ['b', 45, 'servico', 1]]);
 });
+
+test('serviço desativado não gera convite para voltar', () => {
+  const v = (id, d) => ({ start: D(d), serviceId: id, proId: 'p', price: 10 }), a = analyze([v('velho', '2026-09-01'), v('novo', '2026-10-28')], new Map([['velho', { expected_days: 30, active: false }], ['novo', { expected_days: 30, active: true }]]), rules, D('2026-11-01'));
+  assert.deepEqual([a.cls, a.service, a.services.length], ['recurring', 'novo', 1]);
+});

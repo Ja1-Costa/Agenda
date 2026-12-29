@@ -231,6 +231,7 @@ async function confirm(form) {
   let b;
   try { b = await send(body); } catch (err) {
     if (err.fields && Object.keys(err.fields).length) { $('details', form).open = true; throw err; }
+    if (err.code === 'moved') { B = blank(); store.del('draft'); go('horarios'); throw err; }
     if (['hold_expired', 'unavailable', 'slot_taken'].includes(err.code)) {
       if (err.code === 'unavailable') await loadCatalog().catch(() => {});
       // Serviço ou profissional saiu do ar: recomeça de onde ainda faz sentido

@@ -153,7 +153,10 @@ test('acesso revogado no Google: avisa, segue agendando e, ao reconectar, a agen
   const make = async (name) => (await owner.post('/api/staff/bookings', { proId: r.rafa, serviceId: r.curto, start: await slot(owner), name, phone: phone() })).data;
   const moved = await make('Remarcado'), cancelled = await make('Cancelado');
   await settled();
+  const free = await slot(owner);
   google.revoke(RAFA);
+  const blind = await owner.post('/api/staff/bookings', { proId: r.rafa, serviceId: r.curto, start: free, name: 'Descobriu', phone: phone() });
+  assert.equal(blind.data.code, 'external_unknown', 'quem descobre a queda é avisado, em vez de marcar às cegas');
   const during = await make('Durante a Queda');
   assert.equal(during.status, 'confirmed');
   const status = async () => (await rafa.get('/api/staff/me')).data.calendar;
@@ -175,6 +178,8 @@ test('acesso revogado no Google: avisa, segue agendando e, ao reconectar, a agen
 test('API da agenda desligada no projeto Google: mensagem que ajuda a resolver', async () => {
   const b = await enter(server, google, 'cliente@exemplo.com');
   google.fail = { calendar: 403, reason: 'accessNotConfigured' };
+  const look = async () => (await b.get(`/api/availability?pro=${r.leo}&service=${r.curto}`)).data.unverified;
+  assert.deepEqual([await look(), await look()], [true, false], 'a primeira consulta avisa; depois a agenda fica marcada com problema e deixa de valer');
   await bookOnSite(b, r.leo, r.curto, await slot(b, r.leo));
   await until(async () => (await calendarOf(b)).status === 'error', { what: 'aviso' });
   assert.match((await calendarOf(b)).error, /Calendar API não está ativada/);

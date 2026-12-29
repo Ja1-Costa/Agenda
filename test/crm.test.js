@@ -191,6 +191,7 @@ test('cadastro sem duplicidade: o mesmo telefone em outra grafia é o mesmo clie
   assert.deepEqual([dup.status, dup.data.code, dup.data.clientId], [409, 'duplicate', a]);
   const other = await newClient();
   assert.equal((await rec.patch(`/api/staff/clients/${other}`, { phone: '011 98888-7777' })).status, 409);
+  const family = await newClient(); ok(await rec.patch(`/api/staff/clients/${family}`, { phone: '011 98888-7777', shared: true })); ok(await rec.patch(`/api/staff/clients/${family}`, { phone: null }));
   const [start] = await laterSlots(server.browser(), 'leo', 'manutencao', 5);
   const bk = ok(await rec.post('/api/staff/bookings', { proId: 'leo', serviceId: 'manutencao', start, name: 'Fulano', phone: '11988887777', channel: 'telefone' }));
   assert.equal(bk.customerId, a, 'agendamento por telefone reaproveita o cadastro');

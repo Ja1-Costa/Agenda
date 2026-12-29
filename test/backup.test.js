@@ -77,3 +77,16 @@ test('encerramento brusco: o que foi respondido como confirmado continua lá, e 
   assert.ok(done.length >= 3 && done.every((id) => ids.has(id)));
   assert.deepEqual(server.db((d) => d.prepare('SELECT COUNT(*) AS n FROM slot_units WHERE pro_id = ? AND kind = ?').get(r.leo, 'booking').n), ids.size * 2, 'nem horário sem dono, nem agendamento sem horário');
 });
+
+test('desfazer uma restauração: o banco guardado traz também o que só estava no diário', async () => {
+  const id = ok(await owner.post('/api/staff/clients', { name: 'Só no Diário' })).id;
+  server.run.proc.kill('SIGKILL'); await server.run.exit;
+  assert.ok(existsSync(`${server.dbFile}-wal`), 'queda com dados no -wal');
+  writeFileSync(`${server.dbFile}.pid`, String(process.pid)); // o número do processo morto foi reaproveitado por outro programa
+  assert.equal((await cli('restore', join(server.dir, 'copia.db'))).code, 0);
+  const kept = readdirSync(server.dir).filter((f) => /antes-da-restauracao.*\d$/.test(f)).sort().at(-1);
+  assert.equal((await cli('restore', join(server.dir, kept))).code, 0);
+  assert.ok(!readdirSync(server.dir).some((f) => /restaurando/.test(f)), 'não deixa sobras');
+  await server.start(server.port);
+  assert.equal(ok(await owner.get(`/api/staff/clients/${id}`)).name, 'Só no Diário');
+});

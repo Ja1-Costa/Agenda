@@ -18,12 +18,13 @@ export function clientForm(c, onDone) {
   let shared = false;
   onSubmit(s.el, async (f) => {
     // Na edição vai só o que mudou: um campo que a tela não carregou nunca apaga o que está salvo
-    const now = read(f), body = c ? Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== before[k])) : { ...now, ...(shared ? { shared } : {}) };
+    const now = read(f), body = c ? Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== before[k])) : now;
+    if (shared) body.shared = true;
     shared = false;
     let r;
     try { r = await api(c ? `clients/${c.id}` : 'clients', { method: c ? 'PATCH' : 'POST', body }); } catch (err) {
-      if (c || err.code !== 'duplicate') throw err;
-      decide(s.form, `${err.message} Se duas pessoas usam o mesmo número, cadastre mesmo assim.`, [['Cadastrar mesmo assim', true]], (x) => { shared = x; });
+      if (err.code !== 'duplicate') throw err;
+      decide(s.form, `${err.message} Se duas pessoas usam o mesmo número, pode ${c ? 'salvar' : 'cadastrar'} mesmo assim.`, [[c ? 'Salvar mesmo assim' : 'Cadastrar mesmo assim', true]], (x) => { shared = x; });
       return;
     }
     s.close(true); toast(c ? 'Cliente salvo.' : 'Cliente cadastrado.'); onDone(r.id || c.id);
