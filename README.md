@@ -69,7 +69,7 @@ docs/
 ```bash
 npm test                                   # backend
 npm i && npx playwright install chromium   # uma vez
-npm run test:ui                            # 320, 360, 390, 430, 768, 1280 e 1920 px
+npm run test:ui                            # 320 a 1920 px e o primeiro dia de um estabelecimento novo
 ```
 
 O teste de interface percorre os fluxos das três áreas conferindo o conteúdo e, em cada tela, rolagem horizontal, texto cortado, área de toque, contraste, janelas maiores que a tela e erros no console. Capturas em `test-results/ui/`.

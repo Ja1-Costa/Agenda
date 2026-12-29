@@ -24,11 +24,11 @@ export function returns(ctx, q) {
   const rank = (c) => (c.contact.ok ? (c.contact.warning ? 1 : 0) : 2);
   list.sort((a, b) => rank(a) - rank(b) || a.daysLate - b.daysLate || b.visits - a.visits);
   const limit = Math.min(Math.max(Number(q.get('limit')) || 30, 1), 200);
-  return { cls, total: list.length, counts: Object.fromEntries(['overdue', 'due_soon', 'inactive'].map((k) => [k, pool.filter((r) => r.a.cls === k).length])), classes: CLASSES, items: list.slice(0, limit), results: results(rules) };
+  return { cls, total: list.length, counts: Object.fromEntries(['overdue', 'due_soon', 'inactive'].map((k) => [k, pool.filter((r) => r.a.cls === k).length])), classes: CLASSES, items: list.slice(0, limit), results: results(rules, ctx.perms.has('finance.view')) };
 }
 
 /** Quanto os contatos dos últimos 30 dias renderam (agendou até N dias depois do contato). */
-function results(rules, now = Date.now()) {
+function results(rules, money, now = Date.now()) {
   const contacts = db.prepare(`SELECT client_id, MIN(COALESCE(contacted_at, created_at)) AS at FROM crm_interactions
     WHERE establishment_id = ? AND created_at >= ? AND reason IN ('recovery','slot_freed') AND status NOT IN ('pending','whatsapp_opened') GROUP BY client_id`).all(EST, now - 30 * DAY);
   let booked = 0, revenue = 0;
@@ -36,7 +36,7 @@ function results(rules, now = Date.now()) {
     const b = db.prepare("SELECT status, price FROM bookings WHERE customer_id = ? AND created_at BETWEEN ? AND ? AND status <> 'cancelled' ORDER BY created_at LIMIT 1").get(c.client_id, c.at, c.at + rules.attributionWindowDays * DAY);
     if (b) { booked++; if (b.status === 'completed') revenue += b.price; }
   }
-  return { contacted: contacts.length, booked, revenue };
+  return { contacted: contacts.length, booked, ...(money ? { revenue } : {}) };
 }
 
 /** Taxa de retorno e atrasados, para o dashboard. */

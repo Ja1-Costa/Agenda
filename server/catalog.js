@@ -218,7 +218,9 @@ function linkEmail(ctx, proId, email) {
     if (current.role === 'professional') { db.prepare('DELETE FROM staff WHERE id = ?').run(current.id); revoked = current.user_id; }
     else db.prepare('UPDATE staff SET pro_id = NULL WHERE id = ?').run(current.id);
   }
-  if (target) db.prepare('UPDATE staff SET pro_id = ? WHERE id = ?').run(proId, target.id);
+  // Acesso administrativo desligado antes: volta só como colaborador
+  if (target && !target.active && target.role !== 'owner') db.prepare("UPDATE staff SET pro_id = ?, role = 'professional', active = 1 WHERE id = ?").run(proId, target.id);
+  else if (target) db.prepare('UPDATE staff SET pro_id = ? WHERE id = ?').run(proId, target.id);
   else if (email) db.prepare("INSERT INTO staff (id, establishment_id, email, role, pro_id, created_at, created_by) VALUES (?,?,?, 'professional', ?,?,?)").run(uid('st_'), EST, email, proId, Date.now(), ctx.user.id);
   audit(ctx, 'staff.email_changed', proId, { email });
   return revoked;
@@ -236,13 +238,13 @@ function conflicts(proId) {
 /* ───────────── Acessos administrativos (gerente, recepção) ───────────── */
 export function listAccess(ctx) {
   requirePerm(ctx, 'staff.manage');
-  return db.prepare(`SELECT s.id, s.email, s.role, s.active, u.name, u.last_login_at AS lastLoginAt, s.user_id = ? AS self FROM staff s LEFT JOIN users u ON u.id = s.user_id
+  return db.prepare(`SELECT s.id, s.email, s.role, s.active, u.name, u.last_login_at AS lastLoginAt, s.pro_id AS proId, s.user_id = ? AS self FROM staff s LEFT JOIN users u ON u.id = s.user_id
     WHERE s.establishment_id = ? AND s.role <> 'professional' ORDER BY s.active DESC, s.created_at`).all(ctx.user.id, EST).map((r) => ({ ...r, roleLabel: ROLES[r.role].label, active: !!r.active, self: !!r.self }));
 }
 /** Só o proprietário libera acessos; ninguém altera o próprio nem cria outro proprietário por aqui. */
 export function saveAccess(ctx, id, body) {
   requirePerm(ctx, 'staff.manage');
-  const f = parse(body, { email: v.email(), role: v.oneOf(['manager', 'receptionist'], 'Escolha Gerente ou Recepção'), active: v.bool() }, { required: id ? [] : ['email', 'role'] });
+  const f = parse(body, { email: v.email(), role: v.oneOf(['manager', 'receptionist', ...(id ? ['professional'] : [])], 'Escolha Gerente ou Recepção'), active: v.bool() }, { required: id ? [] : ['email', 'role'] });
   if (!id) {
     const same = db.prepare('SELECT * FROM staff WHERE establishment_id = ? AND email = ?').get(EST, f.email);
     if (same?.role === 'owner') throw fieldError('email', 'Este e-mail já é do proprietário', 409);
@@ -255,6 +257,7 @@ export function saveAccess(ctx, id, body) {
   const row = mustExist('staff', id, 'Acesso não encontrado');
   if (row.user_id === ctx.user.id) throw new HttpError(403, 'Você não pode alterar o seu próprio acesso');
   if (row.role === 'owner') throw new HttpError(403, 'O acesso do proprietário não pode ser alterado aqui');
+  if (f.role === 'professional' && !row.pro_id) throw fieldError('role', 'Este e-mail não está ligado a um colaborador');
   if (f.role) db.prepare('UPDATE staff SET role = ? WHERE id = ?').run(f.role, id);
   if ('active' in f) db.prepare('UPDATE staff SET active = ? WHERE id = ?').run(f.active ? 1 : 0, id);
   if (row.user_id) revokeSessions({ userId: row.user_id, kind: 'staff' });

@@ -7,7 +7,7 @@ import { categoriesSheet } from './categories.js';
 
 const L = { q: '', cat: '', off: false };
 export async function render(el) {
-  el.innerHTML = `<div class="page" style="gap:16px"><div class="page-head" style="margin:0"><h1>Serviços</h1><div class="cluster"><button class="btn" id="cats">Categorias</button><button class="btn primary" id="new">${icon('plus')} Novo<span class="hide-sm">serviço</span></button></div></div>
+  el.innerHTML = `<div class="page" style="gap:16px"><div class="page-head" style="margin:0"><h1>Serviços</h1><div class="cluster"><button class="btn" id="cats">Categorias</button><button class="btn primary" id="new">${icon('plus')} <span>Novo<span class="hide-sm"> serviço</span></span></button></div></div>
     <div class="search">${icon('search')}<input class="input" type="search" id="q" value="${esc(L.q)}" placeholder="Buscar serviço" aria-label="Buscar serviço" /></div><div class="chips" id="chips"></div><div id="list">${loading(4)}</div></div>`;
   $('#new', el).onclick = () => form(null);
   $('#cats', el).onclick = () => categoriesSheet('service', reload);
@@ -32,11 +32,11 @@ function draw() {
 }
 
 function form(x) {
-  if (!T.cat.categories.length) { toast('Crie uma categoria primeiro.', 'bad'); categoriesSheet('service', reload); return; }
+  const firstOne = !T.cat.categories.length;
   const lens = []; for (let m = 15; m <= 600; m += 15) lens.push([m, duration(m)]);
   const s = sheet({
     title: x ? 'Editar serviço' : 'Novo serviço', size: 'full', form: true,
-    body: `${field('name', 'Nome', { value: x?.name, attrs: 'maxlength="80" autocomplete="off"' })}${field('categoryId', 'Categoria', { type: 'select', options: T.cat.categories.map((c) => [c.id, c.name]), value: x?.category_id || L.cat })}
+    body: `${field('name', 'Nome', { value: x?.name, attrs: 'maxlength="80" autocomplete="off"' })}${firstOne ? field('category', 'Categoria', { attrs: 'maxlength="40" autocomplete="off" placeholder="Ex.: Cabelo"', hint: 'Agrupa os serviços na página do cliente.' }) : field('categoryId', 'Categoria', { type: 'select', options: T.cat.categories.map((c) => [c.id, c.name]), value: x?.category_id || L.cat })}
       <div class="cols" style="grid-template-columns:1fr 1fr">${field('price', 'Preço', { type: 'money', value: x ? x.price : '', attrs: 'placeholder="0,00"' })}${field('duration', 'Duração', { type: 'select', options: lens, value: x?.duration || 30 })}</div>
       ${field('description', 'Descrição', { type: 'textarea', value: x?.description, optional: true, attrs: 'maxlength="300" rows="2" style="min-height:72px"' })}
       ${field('expectedDays', 'Cliente costuma voltar em', { value: x?.expected_days ?? '', optional: true, suffix: 'dias', attrs: 'inputmode="numeric" autocomplete="off"', hint: 'Usado no CRM. Deixe em branco se não tem retorno periódico, como tatuagem.' })}
@@ -48,9 +48,11 @@ function form(x) {
     const price = parseMoney(f.price.value), days = parseNumber(f.expectedDays.value), bad = {};
     if (f.name.value.trim().length < 2) bad.name = 'Informe o nome';
     if (price === null) bad.price = 'Informe o preço, ex.: 60,00';
+    if (firstOne && f.category.value.trim().length < 2) bad.category = 'Dê um nome à categoria';
     if (days !== null && !Number.isInteger(days)) bad.expectedDays = 'Use um número de dias';
     if (Object.keys(bad).length) throw invalid(bad);
-    await api(x ? `services/${x.id}` : 'services', { method: x ? 'PATCH' : 'POST', body: { name: f.name.value, categoryId: f.categoryId.value, price, duration: Number(f.duration.value), description: f.description.value, expectedDays: days, pros: [...el.querySelectorAll('[name=pro]:checked')].map((i) => i.value), ...(x ? { active: f.active.checked } : {}) } });
+    if (firstOne && !T.cat.categories.length) { await api('categories', { method: 'POST', body: { kind: 'service', name: f.category.value } }); await loadCatalog(); }
+    await api(x ? `services/${x.id}` : 'services', { method: x ? 'PATCH' : 'POST', body: { name: f.name.value, categoryId: firstOne ? T.cat.categories[0].id : f.categoryId.value, price, duration: Number(f.duration.value), description: f.description.value, expectedDays: days, pros: [...el.querySelectorAll('[name=pro]:checked')].map((i) => i.value), ...(x ? { active: f.active.checked } : {}) } });
     s.close(true); toast('Serviço salvo.'); await reload();
   });
 }

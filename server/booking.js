@@ -235,7 +235,7 @@ export function confirmHold(user, body) {
       const b = ownBookingForChange(user, hold.reschedule_of);
       db.prepare('DELETE FROM slot_units WHERE ref IN (?, ?)').run(b.id, hold.id);
       occupy(pro.id, hold.start, hold.end, b.id, user.id);
-      db.prepare('UPDATE bookings SET pro_id = ?, start = ?, end = ?, rescheduled_from = ?, reschedule_count = reschedule_count + 1 WHERE id = ?').run(pro.id, hold.start, hold.end, b.start, b.id);
+      db.prepare(`UPDATE bookings SET pro_id = ?, start = ?, end = ?, rescheduled_from = ?, reschedule_count = reschedule_count + 1, ${KEEP_COMMISSION} WHERE id = ?`).run(pro.id, hold.start, hold.end, b.start, pro.id, pro.id, b.id);
       consume(b.id);
       scheduleUpsert({ ...b, pro_id: pro.id }, b);
       return { id: b.id, previous: b, proId: pro.id };
@@ -274,10 +274,13 @@ export function confirmHold(user, body) {
     if (result.previous) onSlotFreed(result.previous);
     kick();
   }
-  // Repetir a confirmação depois do atendimento não pode mostrar a comissão nem dados do CRM ao cliente
-  const { commissionPct, commissionValue, customerId, attributed, ...own } = getBooking(result.id);
+  // Dados do CRM não vão para o cliente
+  const { customerId, attributed, ...own } = getBooking(result.id);
   return own;
 }
+
+// Baixa desfeita guarda a comissão original; se o atendimento muda de profissional, ela deixa de valer
+const KEEP_COMMISSION = 'commission_pct = CASE WHEN pro_id = ? THEN commission_pct END, commission_value = CASE WHEN pro_id = ? THEN commission_value END';
 
 function occupy(proId, start, end, ref, owner, kind = 'booking') {
   const ins = db.prepare('INSERT INTO slot_units (pro_id, unit, kind, ref, owner) VALUES (?,?,?,?,?)');
@@ -306,10 +309,14 @@ export function toPublicBooking(b, full) {
   };
   if (full) Object.assign(out, {
     clientName: b.client_name, clientPhone: b.client_phone, customerId: b.customer_id, notes: b.notes, placement: b.placement, size: b.size,
-    channel: b.channel, rescheduleCount: b.reschedule_count, attributed: Boolean(b.attribution_interaction), commissionPct: b.commission_pct, commissionValue: b.commission_value,
+    channel: b.channel, rescheduleCount: b.reschedule_count, attributed: Boolean(b.attribution_interaction),
   });
   return out;
 }
+
+/** Para a equipe. Comissão só para quem vê o financeiro (o colaborador consulta as dele em Minhas comissões). */
+const staffView = (ctx, b) => ({ ...toPublicBooking(b, true), ...(ctx.perms.has('finance.view') ? { commissionPct: b.commission_pct, commissionValue: b.commission_value } : {}) });
+const staffRead = (ctx, id) => staffView(ctx, db.prepare('SELECT * FROM bookings WHERE id = ? AND establishment_id = ?').get(id, EST));
 
 export function myBookings(user) {
   const hours = getSettings(EST).cancelNoticeHours;
@@ -383,6 +390,7 @@ export async function staffCreateBooking(ctx, body) {
       occupy(pro.id, slot.start, slot.end, id, ctx.user.id);
       if (link) db.prepare("UPDATE crm_interactions SET status = 'booked', booking_id = ?, updated_at = ? WHERE id = ?").run(id, now, link.id);
       if (f.offerId) db.prepare("UPDATE waitlist_offers SET status = 'booked' WHERE id = ? AND establishment_id = ?").run(f.offerId, EST);
+      db.prepare("UPDATE waitlist SET status = 'booked' WHERE client_id = ? AND status = 'active' AND service_id = ?").run(client.id, svc.id);
       scheduleUpsert({ id, pro_id: pro.id, client_id: client.user_id });
     });
   } catch (err) {
@@ -392,7 +400,7 @@ export async function staffCreateBooking(ctx, body) {
   audit(ctx, 'booking.created', id, { channel, proId: pro.id, start: slot.start });
   announce(pro.id);
   kick();
-  return getBooking(id);
+  return staffRead(ctx, id);
 }
 
 /** Remarcação pela equipe (pode trocar o profissional). Atômica: ou move tudo ou nada. */
@@ -411,7 +419,7 @@ export async function staffReschedule(ctx, id, body) {
       releaseExpired();
       db.prepare('DELETE FROM slot_units WHERE ref = ?').run(b.id);
       occupy(pro.id, slot.start, slot.end, b.id, ctx.user.id);
-      db.prepare('UPDATE bookings SET pro_id = ?, start = ?, end = ?, rescheduled_from = ?, reschedule_count = reschedule_count + 1 WHERE id = ?').run(pro.id, slot.start, slot.end, b.start, b.id);
+      db.prepare(`UPDATE bookings SET pro_id = ?, start = ?, end = ?, rescheduled_from = ?, reschedule_count = reschedule_count + 1, ${KEEP_COMMISSION} WHERE id = ?`).run(pro.id, slot.start, slot.end, b.start, pro.id, pro.id, b.id);
       scheduleUpsert({ ...b, pro_id: pro.id }, b);
     });
   } catch (err) {
@@ -422,7 +430,7 @@ export async function staffReschedule(ctx, id, body) {
   announce(b.pro_id, pro.id);
   onSlotFreed(b);
   kick();
-  return getBooking(b.id);
+  return staffRead(ctx, b.id);
 }
 
 export function staffCancel(ctx, id, body) {
@@ -443,7 +451,7 @@ export function staffSetStatus(ctx, id, body) {
   setStatus(b, f.status);
   audit(ctx, `booking.${f.status}`, b.id);
   announce(b.pro_id);
-  return getBooking(b.id);
+  return staffRead(ctx, b.id);
 }
 
 function setStatus(b, status) {
@@ -512,7 +520,7 @@ export function staffAgenda(ctx, q) {
   const ids = want.map((p) => p.id);
   const service = q.get('service');
   const bookings = db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND pro_id IN (${marks}) AND start < ? AND end > ? ORDER BY start`).all(EST, ...ids, to, from)
-    .filter((b) => !service || b.service_id === service).map((b) => toPublicBooking(b, true));
+    .filter((b) => !service || b.service_id === service).map((b) => staffView(ctx, b));
   const blocks = db.prepare(`SELECT * FROM blocks WHERE establishment_id = ? AND pro_id IN (${marks}) AND start < ? AND end > ? ORDER BY start`).all(EST, ...ids, to, from)
     .map((x) => ({ id: x.id, proId: x.pro_id, start: x.start, end: x.end, reason: x.reason }));
   const timeOff = want.flatMap((p) => timeOffOf(p.id, dayKey(day), dayKey(addDays(day, days - 1))).map((t) => ({ proId: p.id, from: t.date_from, to: t.date_to, reason: t.reason })));

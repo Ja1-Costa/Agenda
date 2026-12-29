@@ -3,7 +3,7 @@
 import { api, date, dayOf, debounce, duration, esc, first, maskPhone, priceLabel, timeOf, toMin } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, $$, avatar, busy, checkbox, empty, fail, failed, field, go, invalid, loading, onSubmit, seg, onSeg, sheet, toast } from '../../shared/ui.js';
-import { hooks, pro, S, service, store } from '../state.js';
+import { hooks, loadCatalog, pro, S, service, store } from '../state.js';
 import { serviceMenu } from './home.js';
 
 const blank = () => ({ step: 1, serviceId: null, proId: null, day: null, start: null, move: null, avail: null, hold: null, done: null, form: null });
@@ -203,7 +203,13 @@ async function confirm(form) {
   let b;
   try { b = await send(body); } catch (err) {
     if (err.fields && Object.keys(err.fields).length) throw err;
-    if (['hold_expired', 'unavailable', 'slot_taken'].includes(err.code)) { Object.assign(B, { hold: null, step: 3, start: null, avail: null }); save(); draw(); }
+    if (['hold_expired', 'unavailable', 'slot_taken'].includes(err.code)) {
+      if (err.code === 'unavailable') await loadCatalog().catch(() => {});
+      // Serviço ou profissional saiu do ar: recomeça de onde ainda faz sentido
+      if (!service(B.serviceId)) B = blank();
+      else Object.assign(B, { hold: null, step: 3, start: null, avail: null }, B.proId !== 'any' && !pro(B.proId) ? { proId: 'any' } : {});
+      save(); draw();
+    }
     throw err;
   }
   const moved = Boolean(B.move);

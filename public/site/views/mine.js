@@ -2,7 +2,7 @@
 import { api, date, dayOf, esc, priceLabel, timeOf, waUrl } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { ask, empty, fail, failed, loading, toast } from '../../shared/ui.js';
-import { hooks, pro, S } from '../state.js';
+import { hooks, pro, S, service } from '../state.js';
 import { reschedule } from './booking.js';
 
 let list = null;
@@ -16,13 +16,14 @@ export async function render(el) {
   }
   const page = (inner) => { el.innerHTML = `<div class="narrow stack" style="gap:var(--s4)"><h1>Meus agendamentos</h1>${inner}</div>`; };
   page(loading(2));
-  try { list = (await api('/api/bookings')).bookings; } catch (err) { if (err.code === 'login_required') { S.me = null; hooks.render(); return; } page(failed(err)); return; }
-  if (!el.querySelector('.narrow')) return;
+  const nav = S.nav; // resposta que chega depois de trocar de tela é descartada
+  try { list = (await api('/api/bookings')).bookings; } catch (err) { if (nav !== S.nav) return; if (err.code === 'login_required') { S.me = null; hooks.render(); return; } page(failed(err)); return; }
+  if (nav !== S.nav) return;
   const now = Date.now(), next = list.filter((b) => b.status === 'confirmed' && b.end > now).reverse(), past = list.filter((b) => !next.includes(b));
   const card = (b, active) => {
     const day = dayOf(b.start), p = pro(b.proId), [cls, label] = STATUS[b.status];
     return `<li class="card pad stack"><div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${timeOf(b.start)} · ${esc(b.serviceName)}</p><p class="small soft">${p ? `${esc(p.name)} · ` : ''}${priceLabel(b.price)}</p>${active ? '' : `<span class="tag ${cls}">${label}</span>`}</div></div>
-      ${active ? (b.canChange ? `<div class="cols" style="grid-template-columns:1fr 1fr"><button class="btn" data-move="${esc(b.id)}">Remarcar</button><button class="btn" data-cancel="${esc(b.id)}">Cancelar</button></div>`
+      ${active ? (b.canChange ? `<div class="cols" style="grid-template-columns:${service(b.serviceId) ? '1fr 1fr' : '1fr'}">${service(b.serviceId) ? `<button class="btn" data-move="${esc(b.id)}">Remarcar</button>` : ''}<button class="btn" data-cancel="${esc(b.id)}">Cancelar</button></div>`
         : `<p class="small muted">Para mudar este horário, fale com o estabelecimento.${S.cat.settings.whatsapp ? ` <a href="${esc(waUrl(S.cat.settings.whatsapp))}" target="_blank" rel="noopener">Abrir WhatsApp</a>` : ''}</p>`) : ''}</li>`;
   };
   page(`${next.length ? `<ul class="stack">${next.map((b) => card(b, true)).join('')}</ul>` : `<div class="card">${empty('calendar', 'Você não tem horários marcados.', '<a class="btn primary" href="#/agendar">Agendar horário</a>')}</div>`}
@@ -33,6 +34,6 @@ export async function render(el) {
     if (!c) return;
     const b = list.find((x) => x.id === c.dataset.cancel);
     if (!await ask({ title: 'Cancelar este horário?', text: `${b.serviceName}, ${date.near(dayOf(b.start))} às ${timeOf(b.start)}.`, yes: 'Cancelar horário', danger: true })) return;
-    try { await api(`/api/bookings/${b.id}`, { method: 'DELETE' }); toast('Horário cancelado.'); render(el); } catch (err) { fail(err); }
+    try { await api(`/api/bookings/${b.id}`, { method: 'DELETE' }); toast('Horário cancelado.'); if (nav === S.nav) render(el); } catch (err) { fail(err); }
   };
 }

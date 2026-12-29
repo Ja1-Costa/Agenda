@@ -13,8 +13,11 @@ export function clientForm(c, onDone) {
   });
   const p = $('[name=phone]', s.el);
   p.addEventListener('input', () => { p.value = maskPhone(p.value); });
+  const read = (f) => ({ name: f.name.value, phone: f.phone.value, email: f.email.value, notes: f.notes.value, consent: f.consent.value, doNotContact: f.consent.value === 'denied' });
+  const before = read((s.el.matches('form') ? s.el : $('form', s.el)).elements);
   onSubmit(s.el, async (f) => {
-    const body = { name: f.name.value, phone: f.phone.value, email: f.email.value, notes: f.notes.value, consent: f.consent.value, doNotContact: f.consent.value === 'denied' };
+    // Na edição vai só o que mudou: um campo que a tela não carregou nunca apaga o que está salvo
+    const now = read(f), body = c ? Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== before[k])) : now;
     const r = await api(c ? `clients/${c.id}` : 'clients', { method: c ? 'PATCH' : 'POST', body });
     s.close(true); toast(c ? 'Cliente salvo.' : 'Cliente cadastrado.'); onDone(r.id || c.id);
   });

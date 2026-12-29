@@ -92,6 +92,8 @@ export async function startFakeGoogle() {
     const text = Buffer.concat(chunks).toString('utf8'), { pathname: path } = new URL(req.url, 'http://fake');
     g.requests.push({ method: req.method, path, text });
     if (g.fail.delay) await new Promise((r) => { setTimeout(r, g.fail.delay); });
+    // Navegador de verdade (test/ui): a pessoa responde na hora o que estiver em g.answer
+    if (path === '/auth' && g.answer) { const b = g.approve(`${g.url}${req.url}`, g.answer); return res.writeHead(302, { Location: b.origin + b.path }).end(); }
     let out = [404, {}];
     if (path === '/token') out = token(new URLSearchParams(text));
     else if (path === '/certs') out = [200, { keys: [key.jwk] }];

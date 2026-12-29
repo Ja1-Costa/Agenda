@@ -88,7 +88,7 @@ Todos são HttpOnly, Secure em HTTPS e sem `Domain`, então um subdomínio não 
 |---|---|---|---|---|
 | `ag_site` | Cliente | `/` | Lax | 30 dias |
 | `ag_staff` | Equipe | `/api/staff` | Strict | 14 dias, ou 3 sem uso |
-| `ag_oauth_*` | Uma tentativa de login | `/auth/google` | Lax | Minutos |
+| `ag_oauth_*` | Uma tentativa de login | `/auth` | Lax | Minutos |
 
 O endereço administrativo é organização, não segurança: cada rota confere sessão e permissão no servidor.
 

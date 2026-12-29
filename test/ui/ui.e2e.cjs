@@ -76,7 +76,7 @@ function audit([touch, W]) {
 async function run(W, browser) {
   const H = SIZES[W] || 800, server = await startServer(), B = server.base, dir = join(OUT, String(W)), phone = W < 768, touch = W <= 768;
   mkdirSync(dir, { recursive: true });
-  let n = 0;
+  let n = 0, quiet = false; // quiet: recusa do servidor esperada pelo teste
   const say = (where, what) => problems.push(`[${W}] ${where}: ${what}`);
   const open = async () => {
     const c = await browser.newContext({ viewport: { width: W, height: H }, isMobile: phone, hasTouch: touch, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
@@ -84,7 +84,7 @@ async function run(W, browser) {
     const p = await c.newPage();
     p.setDefaultTimeout(9000);
     p.on('pageerror', (e) => say(p.url(), `erro JS: ${e.message}`));
-    p.on('console', (m) => m.type() === 'error' && say(p.url(), `console: ${m.text()} ${m.location().url}`));
+    p.on('console', (m) => m.type() === 'error' && !quiet && say(p.url(), `console: ${m.text()} ${m.location().url}`));
     return p;
   };
   const check = async (p, name) => { await p.waitForTimeout(260); for (const x of await p.evaluate(audit, [touch, W])) say(name, x); await p.screenshot({ path: join(dir, `${String(++n).padStart(2, '0')}-${name}.png`) }); };
@@ -151,9 +151,37 @@ async function run(W, browser) {
       const st = (await p.context().request.get(`${B}/api/staff/finance`)).status(); if (st !== 403) say('colaborador', `financeiro respondeu ${st}`);
       await p.context().close();
     },
+    /** Situações de borda achadas na revisão. */
+    async bordas() {
+      const p = await open(), slow = (re, ms) => p.route(re, async (r) => { await new Promise((ok) => setTimeout(ok, ms)); await r.continue().catch(() => {}); });
+      await goto(p, '/admin/', '[data-id]'); await p.click('[data-id]:has-text("Marina")'); await expect(p, '.stats', 'entrou');
+      // Resposta atrasada da tela anterior não pode desenhar sobre a atual
+      await slow(/api\/staff\/(products|dashboard)$/, 700);
+      await p.goto(`${B}/admin/#/produtos`); await p.waitForTimeout(150); await p.goto(`${B}/admin/#/servicos`); await p.waitForTimeout(1000);
+      if (!(await p.innerText('#list')).includes('Corte de cabelo')) say('troca de tela', 'Serviços mostrou o conteúdo de Produtos');
+      await p.goto(`${B}/admin/#/inicio`); await p.waitForTimeout(150); await p.goto(`${B}/admin/#/agenda`); await p.waitForTimeout(1000);
+      if (await p.locator('.stats').count()) say('troca de tela', 'Agenda mostrou o Dashboard');
+      await p.unroute(/api\/staff\/(products|dashboard)$/);
+      for (const h of ['clientes/%E0', 'colaboradores/naoexiste', 'configuracoes/xyz', 'lixo/%']) { await p.goto(`${B}/admin/#/${h}`); await p.waitForTimeout(350); if ((await p.innerText('#view')).trim().length < 5) say(h, 'tela em branco'); }
+      await goto(p, '/admin/#/colaboradores/naoexiste', ':text("Colaborador não encontrado")');
+      // Registrar autorização pelo CRM não apaga as observações
+      const S = p.context().request, all = (await (await S.get(`${B}/api/staff/crm/returns?cls=overdue&limit=200`)).json()).items.concat((await (await S.get(`${B}/api/staff/crm/returns?cls=inactive&limit=200`)).json()).items), c = all.find((x) => x.contact.code === 'no_consent');
+      await S.patch(`${B}/api/staff/clients/${c.id}`, { data: { notes: 'ALERGIA' }, headers: { Origin: B } });
+      await goto(p, '/admin/#/crm', '[data-v=inactive]'); if (c.cls === 'inactive') await p.click('[data-v=inactive]'); while (!await p.locator(`[data-auth="${c.id}"]`).count() && await p.locator('[data-more]').count()) await p.click('[data-more]');
+      await p.click(`[data-auth="${c.id}"]`); await expect(p, 'dialog [name=consent]', 'autorização'); await p.selectOption('dialog [name=consent]', 'granted'); await p.click('dialog [type=submit]'); await toast(p, 'Cliente salvo');
+      const now = await (await S.get(`${B}/api/staff/clients/${c.id}`)).json(); if (now.notes !== 'ALERGIA' || now.consent !== 'granted') say('crm', `observações perdidas ou autorização não salva (${now.notes}, ${now.consent})`);
+      // Serviço desativado enquanto o cliente confirma
+      const v = await open(); await goto(v, '/#/agendar/%', '[data-service]'); await v.click('[data-service=barba]'); await v.click('[data-pro=any]'); await v.click('.day:not(:disabled):not(:has-text("Lotado")) >> nth=3'); await v.click('.time >> nth=0'); await v.click('[data-take]:visible'); await v.fill('#dn', 'Vera'); await v.click('dialog [type=submit]'); await expect(v, '#count b', 'reserva'); await v.fill('[name=phone]', '11900005555');
+      await S.patch(`${B}/api/staff/services/barba`, { data: { active: false }, headers: { Origin: B } }); quiet = true; await v.click('[form=confirm]:visible'); await toast(v, 'disponível'); quiet = false; await expect(v, '[data-service=corte]', 'volta à escolha do serviço'); await check(v, 'cliente-servico-saiu');
+      // Dois clientes, o mesmo horário: só um passa
+      const a = await open(), b = await open(); for (const [x, n] of [[a, 'Um'], [b, 'Dois']]) { await goto(x, '/', '[data-login]'); await x.context().request.post(`${B}/api/auth/demo`, { data: { name: `Cliente ${n}` }, headers: { Origin: B } }); await goto(x, '/#/agendar', '[data-service]'); await x.reload(); await x.click('[data-service=corte]'); await x.click('[data-pro=rafael]'); await x.click('.day:not(:disabled):not(:has-text("Lotado")) >> nth=4'); await expect(x, '.time', 'horários'); }
+      const start = await a.getAttribute('.time >> nth=0', 'data-start'); await a.click(`[data-start="${start}"]`); await a.click('[data-take]:visible'); await expect(a, '#count b', 'primeiro reservou');
+      try { await b.waitForFunction((t) => !document.querySelector(`[data-start="${t}"]`), start, { timeout: 5000 }); } catch { say('trava', 'o horário reservado continuou aparecendo para o segundo cliente'); }
+      for (const x of [p, v, a, b]) await x.context().close();
+    },
   };
   // Em sequência: cada fluxo usa os dados do servidor desta largura
-  for (const [name, f] of Object.entries(flows)) try { await f(); } catch (e) { say(name, `fluxo interrompido: ${e.message.replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 12).join(' | ').slice(0, 700)} em ${e.stack.match(/ui\.e2e\.cjs:(\d+)/)?.[1]}`); for (const c of browser.contexts()) if (c.pages().some((x) => x.url().startsWith(B))) { await c.pages()[0].screenshot({ path: join(dir, `falha-${name}.png`) }).catch(() => {}); await c.close(); } }
+  for (const [name, f] of Object.entries(flows)) if (name !== 'bordas' || [390, 1280].includes(W)) try { await f(); } catch (e) { say(name, `fluxo interrompido: ${e.message.replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 12).join(' | ').slice(0, 700)} em ${e.stack.match(/ui\.e2e\.cjs:(\d+)/)?.[1]}`); for (const c of browser.contexts()) if (c.pages().some((x) => x.url().startsWith(B))) { await c.pages()[0].screenshot({ path: join(dir, `falha-${name}.png`) }).catch(() => {}); await c.close(); } }
   server.stop();
   console.log(`${W} px: ${n} telas`);
 }

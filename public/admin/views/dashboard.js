@@ -3,7 +3,7 @@ import { date, esc, money, percent, plural, todayKey } from '../../shared/core.j
 import { icon } from '../../shared/icons.js';
 import { $, busy, empty, fail, loading, sheet, toast } from '../../shared/ui.js';
 import { row, setStatus } from '../../shared/staff/appointments.js';
-import { api, can } from '../../shared/staff/session.js';
+import { api, can, T } from '../../shared/staff/session.js';
 import { openAppt } from './agenda.js';
 import { newBooking } from './booking-form.js';
 
@@ -21,7 +21,7 @@ async function load() {
   if (d.pending) alerts.push(`<button class="row" data-pending>${icon('check-circle')}<span class="grow"><span class="title">${plural(d.pending, 'atendimento')} sem baixa</span><span class="small soft">Marque como realizado para entrar no faturamento</span></span>${icon('right')}</button>`);
   if (d.overdueClients) alerts.push(`<a class="row" href="#/crm">${icon('whatsapp')}<span class="grow"><span class="title">${plural(d.overdueClients, 'cliente')} com retorno atrasado</span><span class="small soft">Convide para voltar pelo WhatsApp</span></span>${icon('right')}</a>`);
   if (d.syncProblems) alerts.push(`<div class="row">${icon('info')}<span class="grow"><span class="title">${plural(d.syncProblems, 'horário')} fora do Google Agenda</span><span class="small soft">A agenda aqui está certa. O colaborador precisa reconectar o Google no perfil dele.</span></span></div>`);
-  box.innerHTML = `<div class="page">
+  box.innerHTML = `<div class="page">${firstSteps()}
     <div class="stats"><a class="stat" href="#/agenda"><span>Atendimentos hoje</span><b>${d.today.total}</b><span class="muted">${d.today.done} realizados, ${d.today.ahead} pela frente</span></a>
       <div class="stat"><span>Ocupação hoje</span><b>${percent(d.today.occupancy)}</b><span class="muted">${f ? `${percent(f.occupancy)} no mês` : 'do tempo disponível'}</span></div>
       <a class="stat" href="#/clientes"><span>Taxa de retorno</span><b>${percent(d.returnRate)}</b><span class="muted">dos ${d.returnBase} atendidos em 90 dias já eram clientes</span></a>
@@ -35,6 +35,14 @@ async function load() {
         <div class="card pad"><dl class="kv"><div><dt>Comissões realizadas</dt><dd class="num">${money(f.commissions)}</dd></div><div><dt>Comissões previstas</dt><dd class="num muted">${money(f.commissionsForecast)}</dd></div></dl></div></section>` : ''}
     </div></div>`;
   box.onclick = (e) => { const a = e.target.closest('[data-appt]'); if (a) openAppt(d.next.find((b) => b.id === a.dataset.appt), refresh); if (e.target.closest('[data-pending]')) pending(refresh); };
+}
+
+/** Estabelecimento novo: o que falta para o cliente conseguir agendar. Some quando estiver pronto. */
+function firstSteps() {
+  const { services, pros, settings: s } = T.cat, ready = [services.some((x) => x.active), pros.some((p) => p.active && p.services.length)];
+  if (!can('catalog.manage') || ready.every(Boolean)) return '';
+  const step = (done, href, title, text) => `<li><a class="row" href="${href}">${icon(done ? 'check-circle' : 'right')}<span class="grow"><span class="title">${title}</span><span class="small soft">${done ? 'Pronto' : text}</span></span></a></li>`;
+  return `<section class="card"><div class="head"><h2>Primeiros passos</h2></div><ul>${step(ready[0], '#/servicos', 'Cadastrar os serviços', 'Nome, preço e duração')}${step(ready[1], '#/colaboradores', 'Cadastrar quem atende', 'Horários e serviços que cada um realiza')}${step(Boolean(s.whatsapp || s.address), '#/configuracoes', 'Completar a página do cliente', 'Marca, contato e endereço')}</ul></section>`;
 }
 
 /** Baixa dos atendimentos cujo horário já passou. */

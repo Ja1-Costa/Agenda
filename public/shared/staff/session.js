@@ -6,14 +6,22 @@ import { googleLogo, icon } from '../icons.js';
 import { $, avatar, busy, closeSheet, fail, failed, field, guardBfcache, onSubmit, registerSW, route, sheetOpen, takeGoogleResult, toast } from '../ui.js';
 
 export const T = { me: null, cat: null, badge: 0 };
-export const api = (path, opts) => call(`/api/staff/${path}`, opts).catch((err) => {
-  if (['login_required', 'access_revoked', 'mfa_required'].includes(err.code) && T.me) { T.me = null; location.reload(); }
-  throw err;
-});
+let nav = 0; // muda a cada troca de tela
+const NEVER = new Promise(() => {});
+/** Leituras pertencem à tela que as pediu: se a pessoa já mudou de tela, a resposta (ou o erro) é descartada.
+ *  `app: true` marca o que é do aplicativo todo. Gravações sempre terminam. */
+export const api = (path, { app = false, ...opts } = {}) => {
+  const mine = nav, read = !app && (opts.method || 'GET') === 'GET', left = () => read && mine !== nav;
+  return call(`/api/staff/${path}`, opts).then((r) => (left() ? NEVER : r), (err) => {
+    if (['login_required', 'access_revoked', 'mfa_required'].includes(err.code) && T.me) { T.me = null; location.reload(); }
+    if (left()) return NEVER;
+    throw err;
+  });
+};
 export const can = (p) => T.me.perms.includes(p);
 export const proOf = (id) => T.cat.pros.find((p) => p.id === id);
 export const svcOf = (id) => T.cat.services.find((s) => s.id === id);
-export const loadCatalog = async () => { T.cat = await api('catalog'); };
+export const loadCatalog = async () => { T.cat = await api('catalog', { app: true }); };
 export async function logout() { try { await api('auth/logout', { method: 'POST' }); } catch (err) { fail(err); return; } location.replace(location.pathname); }
 
 const bare = (inner) => { document.body.innerHTML = `<main class="bare"><div class="card stack">${inner}</div></main>`; };
@@ -70,6 +78,7 @@ export async function start({ area, routes, groups, home, onEvent }) {
   let active;
   const render = () => {
     const { name, param } = route();
+    nav++;
     active = visible(name) ? name : home.route;
     chrome(active);
     const main = $('#main');

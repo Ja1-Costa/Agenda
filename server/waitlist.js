@@ -1,7 +1,7 @@
 // Lista de espera: quando um horário é liberado, aponta os clientes compatíveis para a equipe.
 // Nada é reservado automaticamente: o contato é individual e a reserva passa pela mesma trava.
 import { audit } from './audit.js';
-import { ownClients, findOrCreateClient } from './clients.js';
+import { findOrCreateClient } from './clients.js';
 import { db, EST, getPro, getService, tx, uid } from './db.js';
 import { broadcast } from './events.js';
 import { HttpError } from './http-error.js';
@@ -15,6 +15,14 @@ function isFree(proId, start, end) {
   return !db.prepare(`SELECT 1 FROM slot_units WHERE pro_id = ? AND unit IN (${units.map(() => '?').join(',')}) AND (kind <> 'hold' OR expires_at > ?) LIMIT 1`).get(proId, ...units, Date.now());
 }
 
+/** Dentro do expediente, fora de intervalo e ausência, e ainda livre. */
+function works(pro, start, end) {
+  const at = new Date(start), date = dayKey(at), from = minutesOfDay(at), to = from + (end - start) / 60000, h = pro.hours[at.getDay()];
+  if (!h || from < toMin(h[0]) || to > toMin(h[1]) || pro.breaks.some(([a, b]) => from < toMin(b) && to > toMin(a))) return false;
+  if (db.prepare('SELECT 1 FROM time_off WHERE pro_id = ? AND date_from <= ? AND date_to >= ?').get(pro.id, date, date)) return false;
+  return isFree(pro.id, start, end);
+}
+
 /** Chamado depois de cancelar ou remarcar. Devolve as oportunidades criadas. */
 export function onSlotFreed(booking) {
   if (booking.start < Date.now()) return [];
@@ -26,9 +34,7 @@ export function onSlotFreed(booking) {
     const svc = getService(EST, w.service_id);
     if (!svc?.active || !pro.services.includes(svc.id) || !JSON.parse(w.weekdays).includes(at.getDay())) continue;
     const end = booking.start + svc.duration * 60000;
-    const close = pro.hours[at.getDay()]?.[1];
-    if (!close || startMin + svc.duration > toMin(close)) continue;
-    if (startMin < toMin(w.time_from) || startMin > toMin(w.time_to) || !isFree(pro.id, booking.start, end)) continue;
+    if (startMin < toMin(w.time_from) || startMin > toMin(w.time_to) || !works(pro, booking.start, end)) continue;
     if (db.prepare("SELECT 1 FROM waitlist_offers WHERE waitlist_id = ? AND start = ? AND pro_id = ? AND status IN ('open','contacted')").get(w.id, booking.start, pro.id)) continue;
     const id = uid('wo_');
     db.prepare('INSERT INTO waitlist_offers (id, establishment_id, waitlist_id, pro_id, service_id, start, end, source_booking, created_at) VALUES (?,?,?,?,?,?,?,?,?)').run(id, EST, w.id, pro.id, svc.id, booking.start, end, booking.id, Date.now());
@@ -46,7 +52,7 @@ export function listWaitlist(ctx) {
     WHERE w.establishment_id = ? AND w.status = 'active' AND w.date_to >= ? ORDER BY w.created_at`).all(EST, dayKey(new Date()));
   const offers = db.prepare(`SELECT o.id, o.status, o.start, o.end, o.pro_id AS proId, o.service_id AS serviceId, w.client_id AS clientId, ${base}
     FROM waitlist_offers o JOIN waitlist w ON w.id = o.waitlist_id JOIN clients c ON c.id = w.client_id JOIN services s ON s.id = o.service_id JOIN professionals p ON p.id = o.pro_id
-    WHERE o.establishment_id = ? AND o.status IN ('open','contacted') AND w.status = 'active' AND o.start > ? ORDER BY o.start`).all(EST, Date.now()).filter((o) => isFree(o.proId, o.start, o.end));
+    WHERE o.establishment_id = ? AND o.status IN ('open','contacted') AND w.status = 'active' AND o.start > ? ORDER BY o.start`).all(EST, Date.now()).filter((o) => { const pro = getPro(EST, o.proId); return pro?.active && works(pro, o.start, o.end); });
   const flag = (x) => ({ ...x, contactable: Boolean(x.contactable) });
   return { entries: entries.map(flag), offers: offers.map(flag) };
 }
@@ -76,7 +82,7 @@ export function publicJoin(user, body) {
   const f = parse(body, { ...FIELDS, phone: v.text(30) }, { required: ['serviceId', 'dateFrom', 'dateTo', 'phone'] });
   const e164 = normalizePhone(f.phone);
   if (!e164) throw new HttpError(400, 'Informe um WhatsApp válido, com DDD', { fields: { phone: 'WhatsApp inválido' } });
-  return tx(() => insert((ownClients(user)[0] || findOrCreateClient({ userId: user.id, name: user.name, phone: e164, email: user.demo ? null : user.email })).id, f, 'site', user.id));
+  return tx(() => insert(findOrCreateClient({ userId: user.id, name: user.name, phone: e164, email: user.demo ? null : user.email }).id, f, 'site', user.id));
 }
 
 export function removeFromWaitlist(ctx, id) {

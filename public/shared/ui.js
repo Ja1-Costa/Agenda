@@ -174,7 +174,8 @@ async function shrink(file, max) {
 }
 
 /* ── Rotas por hash: #/rota/param ── */
-export const route = () => { const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/'); return { name, param: rest[0] ? decodeURIComponent(rest[0]) : null, rest }; };
+const decode = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
+export const route = () => { const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/'); return { name, param: rest[0] ? decode(rest[0]) : null, rest }; };
 export const go = (path) => { const h = `#/${path}`; if (location.hash === h) window.dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = h; };
 
 /** Fotos trocadas de conta, volta pelo histórico: nunca mostrar a página guardada de outra sessão. */

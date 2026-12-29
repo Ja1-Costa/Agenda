@@ -33,7 +33,7 @@ async function returns() {
   box.onclick = (e) => {
     const c = e.target.closest('[data-contact]'), a = e.target.closest('[data-auth]');
     if (c) busy(c, () => contact({ clientId: c.dataset.contact, onDone: refresh }));
-    if (a) clientForm({ ...r.items.find((x) => x.id === a.dataset.auth) }, refresh);
+    if (a) busy(a, async () => { try { clientForm(await api(`clients/${a.dataset.auth}`), refresh); } catch (err) { fail(err); } });
     if (e.target.closest('[data-more]')) { C.limit += 30; returns().catch(fail); }
   };
 }

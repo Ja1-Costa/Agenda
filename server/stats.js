@@ -25,16 +25,19 @@ function split(rows, now = Date.now()) {
 /** Minutos de trabalho oferecidos: expediente − intervalos − ausências − bloqueios. */
 function capacity(from, to) {
   let min = 0;
+  const blocks = db.prepare('SELECT pro_id, start, end FROM blocks WHERE establishment_id = ? AND start < ? AND end > ?').all(EST, +to, +from);
   for (const p of getPros(EST)) {
     const off = db.prepare('SELECT date_from, date_to FROM time_off WHERE pro_id = ?').all(p.id);
     for (let d = new Date(from); d < to; d = addDays(d, 1)) {
       const h = p.hours[d.getDay()], k = dayKey(d);
       if (!h || off.some((o) => o.date_from <= k && k <= o.date_to)) continue;
-      min += toMin(h[1]) - toMin(h[0]) - p.breaks.reduce((s, [a, b]) => s + Math.max(0, Math.min(toMin(b), toMin(h[1])) - Math.max(toMin(a), toMin(h[0]))), 0);
+      // Minuto a minuto do expediente em passos de 5: intervalo e bloqueio podem se sobrepor
+      const mine = blocks.filter((b) => b.pro_id === p.id && b.start < +addDays(d, 1) && b.end > +d).map((b) => [(b.start - d) / 60000, (b.end - d) / 60000]);
+      const closed = [...p.breaks.map(([a, b]) => [toMin(a), toMin(b)]), ...mine];
+      for (let m = toMin(h[0]); m < toMin(h[1]); m += 5) if (!closed.some(([a, b]) => m >= a && m < b)) min += 5;
     }
   }
-  for (const b of db.prepare('SELECT start, end FROM blocks WHERE establishment_id = ? AND start < ? AND end > ?').all(EST, +to, +from)) min -= (Math.min(b.end, +to) - Math.max(b.start, +from)) / 60000;
-  return Math.max(0, min);
+  return min;
 }
 const occupancy = (from, to) => { const cap = capacity(from, to); return cap ? Math.min(1, sum(between(from, to), (b) => (b.end - b.start) / 60000) / cap) : null; };
 

@@ -42,6 +42,6 @@ const routes = {
 };
 
 /** Contador do CRM: horários liberados com alguém na lista de espera. */
-const badge = async () => { try { T.badge = (await api('waitlist')).offers.filter((o) => o.status === 'open').length; T.chrome?.(); } catch { /* sem permissão ou sem rede */ } };
+const badge = async () => { try { T.badge = (await api('waitlist', { app: true })).offers.filter((o) => o.status === 'open').length; T.chrome?.(); } catch { /* sem permissão ou sem rede */ } };
 await start({ area: 'admin', routes, groups: ['dia', 'gestao'], home: { route: 'inicio', account: 'conta' }, onEvent: (ev) => { if (['waitlist', 'bookings'].includes(ev.type)) badge(); } });
 if (T.me) badge();

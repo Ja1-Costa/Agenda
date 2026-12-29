@@ -25,6 +25,7 @@ function chrome(name) {
 function render() {
   const { name, param } = route();
   const r = ROUTES[name] ? name : '';
+  S.nav++;
   document.body.classList.toggle('booking', false);
   chrome(r);
   ROUTES[r][0].render(view, param);

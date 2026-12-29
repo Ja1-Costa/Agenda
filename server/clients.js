@@ -14,8 +14,12 @@ const FIELDS = {
 };
 const byPhone = (e164) => e164 && db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND phone_e164 = ?').get(EST, e164);
 
-/** Cadastros que pertencem a esta conta do site: o vinculado e os usados nos próprios agendamentos. */
-export const ownClients = (user) => db.prepare(`SELECT * FROM clients WHERE establishment_id = ? AND (user_id = ? OR id IN (SELECT customer_id FROM bookings WHERE client_id = ?)) ORDER BY user_id IS NULL, updated_at DESC`).all(EST, user.id, user.id);
+/**
+ * Cadastros que pertencem a esta conta do site: o vinculado e, se ainda não for de outra conta, aquele em que a pessoa
+ * já foi ATENDIDA. Só ter digitado o telefone num agendamento não basta: senão qualquer um mudaria a preferência alheia.
+ */
+export const ownClients = (user) => db.prepare(`SELECT * FROM clients WHERE establishment_id = ? AND (user_id = ? OR (user_id IS NULL AND id IN (SELECT customer_id FROM bookings WHERE client_id = ? AND status = 'completed')))
+  ORDER BY user_id IS NULL, updated_at DESC`).all(EST, user.id, user.id);
 
 /**
  * Encontra pelo vínculo com a conta, pelo telefone normalizado ou pelo e-mail; cria se não existir.
@@ -25,7 +29,8 @@ export const ownClients = (user) => db.prepare(`SELECT * FROM clients WHERE esta
 export function findOrCreateClient({ userId = null, name, phone: e164 = null, email = null, source = 'site', consent = null }) {
   const now = Date.now();
   let c = userId && db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id = ?').get(EST, userId);
-  c ||= byPhone(e164);
+  // Conta sem telefone (só mudou a preferência no Perfil): o histórico continua no cadastro que tem o telefone
+  if (!c || !c.phone_e164) c = byPhone(e164) || c;
   if (!c && email) c = db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND email = ? AND (user_id IS NULL OR user_id = ?)').get(EST, email, userId || '');
   if (c) {
     const patch = {};
