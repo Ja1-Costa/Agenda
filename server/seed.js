@@ -119,11 +119,11 @@ export function seedDemo(db) {
   const cBruno = client({ name: 'Bruno Almeida', userId: bruno, consent: 'granted' });
   book(cBruno, 'bia', 'consulta', plus(today, -30), { status: 'completed' });
 
-  const late = [];
-  for (let i = 0; i < 62; i++) {
+  const late = [], regular = [];
+  for (let i = 0; i < 84; i++) {
     const p = rand() < 0.55 ? 'rafael' : 'leo', sid = pick(['corte', 'corte', 'combo', 'barba']), interval = sid === 'barba' ? int(12, 18) : int(24, 34);
     const c = client(), kind = i % 10;
-    if (kind < 6) visits(c, p, sid, interval, int(1, Math.max(2, interval - 9)), int(3, 6));      // em dia
+    if (kind < 6) { visits(c, p, sid, interval, int(1, Math.max(2, interval - 9)), int(3, 6)); regular.push(c); } // em dia
     else if (kind === 6) visits(c, p, sid, interval, interval - int(1, 4), 4);                       // retorno próximo
     else if (kind === 7) { visits(c, p, sid, interval, interval + int(6, 24), 4); late.push(c); }    // atrasado
     else if (kind === 8) visits(c, p, sid, interval, int(110, 150), 3);                              // inativo
@@ -134,7 +134,7 @@ export function seedDemo(db) {
   // Hoje e próximos dias com movimento, sem lotar
   for (let d = 0; d <= 9; d++) for (const [p, menu, size] of [['rafael', ['corte', 'combo', 'barba'], 6], ['leo', ['corte', 'combo', 'sobrancelha'], 5], ['bia', ['flash', 'consulta', 'media'], 2]]) {
     const goal = Math.max(1, Math.round(size * (d < 3 ? 1 : d < 6 ? 0.6 : 0.3)));
-    for (let k = 0; k < goal; k++) book(client(), p, pick(menu), plus(today, d));
+    for (let k = 0; k < goal; k++) book(p !== 'bia' && rand() < 0.75 && regular.length ? regular.shift() : client(), p, pick(menu), plus(today, d));
   }
   // Dois atendimentos de ontem ainda sem baixa, para mostrar o aviso
   for (const b of db.prepare("SELECT id FROM bookings WHERE status = 'completed' AND start >= ? AND start < ? LIMIT 2").all(+plus(today, -1), +today)) run("UPDATE bookings SET status = 'confirmed', completed_at = NULL, commission_pct = NULL, commission_value = NULL WHERE id = ?", b.id);

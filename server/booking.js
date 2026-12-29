@@ -274,7 +274,9 @@ export function confirmHold(user, body) {
     if (result.previous) onSlotFreed(result.previous);
     kick();
   }
-  return getBooking(result.id);
+  // Repetir a confirmação depois do atendimento não pode mostrar a comissão nem dados do CRM ao cliente
+  const { commissionPct, commissionValue, customerId, attributed, ...own } = getBooking(result.id);
+  return own;
 }
 
 function occupy(proId, start, end, ref, owner, kind = 'booking') {

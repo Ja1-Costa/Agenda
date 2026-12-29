@@ -1,152 +1,213 @@
-// Componentes de interface compartilhados pelo site e pelo painel.
-// O "sheet" vira modal centralizado no desktop e bottom sheet no celular.
+// Componentes do design system usados pelos três ambientes.
+import { api, esc, initials } from './core.js';
 import { icon } from './icons.js';
-import { esc, initials } from './utils.js';
 
-export const $ = (sel, root = document) => root.querySelector(sel);
-export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+export const $ = (s, el = document) => el?.querySelector(s) || null;
+export const $$ = (s, el = document) => [...(el?.querySelectorAll(s) || [])];
 
+/* ── Avisos ── */
 export function toast(message, type = 'ok') {
-  const box = $('#toasts');
-  if (!box) return;
+  let box = $('.toasts');
+  if (!box) { box = document.createElement('div'); box.className = 'toasts'; box.setAttribute('popover', 'manual'); document.body.append(box); }
+  // Reabre para ficar acima de uma janela (<dialog>) aberta depois dele
+  try { if (box.matches(':popover-open')) box.hidePopover(); box.showPopover(); } catch { /* navegador sem popover */ }
   const el = document.createElement('div');
-  el.className = `toast toast--${type}`;
-  el.setAttribute('role', type === 'err' ? 'alert' : 'status');
-  el.innerHTML = `${icon(type === 'ok' ? 'check' : type === 'err' ? 'x' : 'info')}<span>${esc(message)}</span>`;
-  box.appendChild(el);
-  requestAnimationFrame(() => el.classList.add('in'));
-  setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 300); }, type === 'err' ? 6000 : 4200);
+  el.className = `toast ${type === 'bad' ? 'bad' : ''}`;
+  el.setAttribute('role', type === 'bad' ? 'alert' : 'status');
+  el.innerHTML = `${icon(type === 'bad' ? 'info' : 'check')}<span>${esc(message)}</span>`;
+  $$('.toast', box).forEach((t) => t.remove()); // um aviso por vez
+  box.append(el);
+  setTimeout(() => { el.remove(); if (!box.children.length) try { box.hidePopover(); } catch { /* idem */ } }, type === 'bad' ? 6000 : 3000);
+}
+export const fail = (err) => toast(err.message, 'bad');
+
+/** Bloqueia o botão enquanto a ação roda: evita toque duplo e mostra andamento. */
+export async function busy(btn, fn) {
+  if (!btn || btn.dataset.busy) return undefined;
+  const html = btn.innerHTML;
+  btn.dataset.busy = '1'; btn.disabled = true; btn.style.minWidth = `${btn.offsetWidth}px`;
+  btn.innerHTML = '<span class="spin" aria-hidden="true"></span><span class="sr">Aguarde</span>';
+  try { return await fn(); } finally { delete btn.dataset.busy; btn.disabled = false; btn.style.minWidth = ''; btn.innerHTML = html; }
 }
 
-let sheetClose = null;
-let lastFocus = null;
-let sheetSeq = 0;
-export function openSheet(html, { onClose, wide = false, label = 'Detalhes' } = {}) {
-  const root = $('#modal-root');
-  if (root.innerHTML) closeSheet({ silent: true });
-  sheetClose = onClose || null;
-  lastFocus = document.activeElement;
-  sheetSeq += 1;
-  root.innerHTML = `
-    <div class="modal-backdrop" data-action="close-modal"></div>
-    <div class="modal ${wide ? 'modal--wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(label)}">
-      <div class="sheet-handle" aria-hidden="true"></div>
-      <button class="icon-btn modal-close" data-action="close-modal" aria-label="Fechar">${icon('x')}</button>
-      <div class="modal-body">${html}</div>
-    </div>`;
-  document.documentElement.classList.add('sheet-open');
-  requestAnimationFrame(() => root.classList.add('open'));
-  setTimeout(() => $('.modal [autofocus]', root)?.focus({ preventScroll: true }), 80);
-  swipeToClose($('.modal', root));
-  return $('.modal-body', root);
+/* ── Janela ── */
+let current = null;
+/** foot: HTML dos botões. form: envolve tudo num <form>. onClose só roda quando a pessoa fecha. */
+export function sheet({ title, sub = '', body = '', foot = '', form = false, size = '', onClose }) {
+  closeSheet(true);
+  const el = document.createElement('dialog');
+  el.className = `sheet ${size}`;
+  el.setAttribute('aria-label', title);
+  const inner = `<header class="sheet-head"><div class="grow"><h2>${esc(title)}</h2>${sub ? `<p class="small muted">${sub}</p>` : ''}</div>
+      <button type="button" class="icon-btn" data-close aria-label="Fechar">${icon('x')}</button></header>
+    <div class="sheet-body">${body}</div>${foot ? `<footer class="sheet-foot">${foot}</footer>` : ''}`;
+  el.innerHTML = form ? `<form novalidate>${inner}</form>` : inner;
+  document.body.append(el);
+  const me = { el, onClose, body: $('.sheet-body', el), close: (silent) => { if (current === me) closeSheet(silent); } };
+  current = me;
+  el.addEventListener('cancel', (e) => { e.preventDefault(); closeSheet(); });
+  let downOutside = false; // só fecha se o toque começou E terminou fora
+  el.addEventListener('pointerdown', (e) => { downOutside = e.target === el; });
+  el.addEventListener('click', (e) => { if ((e.target === el && downOutside && !form) || e.target.closest('[data-close]')) closeSheet(); });
+  el.showModal();
+  document.documentElement.style.overflow = 'hidden';
+  if (!$('[autofocus]', el)) $('.sheet-head h2', el).parentElement.focus?.();
+  return me;
 }
-
-export function closeSheet({ silent = false } = {}) {
-  const root = $('#modal-root');
-  if (!root.innerHTML) return;
-  root.classList.remove('open');
-  document.documentElement.classList.remove('sheet-open');
-  const cb = sheetClose;
-  sheetClose = null;
-  const seq = sheetSeq;
-  setTimeout(() => { if (seq === sheetSeq && !root.classList.contains('open')) root.innerHTML = ''; }, 220);
-  lastFocus?.focus?.({ preventScroll: true });
-  if (!silent) cb?.();
+export function closeSheet(silent = false) {
+  if (!current) return;
+  const { el, onClose } = current;
+  current = null;
+  el.close(); el.remove();
+  document.documentElement.style.overflow = '';
+  if (!silent) onClose?.();
 }
-export const sheetBody = () => $('#modal-root .modal-body');
-export const isSheetOpen = () => Boolean($('#modal-root').innerHTML);
+export const sheetOpen = () => Boolean(current);
 
-/** Arrastar a alça do bottom sheet para baixo fecha (o botão X continua disponível). */
-function swipeToClose(modal) {
-  const handle = $('.sheet-handle', modal);
-  let y0 = null, dy = 0;
-  handle.addEventListener('pointerdown', (e) => { y0 = e.clientY; dy = 0; handle.setPointerCapture(e.pointerId); modal.style.transition = 'none'; });
-  handle.addEventListener('pointermove', (e) => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); modal.style.transform = `translateY(${dy}px)`; });
-  const end = () => {
-    if (y0 === null) return;
-    modal.style.transition = '';
-    modal.style.transform = '';
-    if (dy > 90) closeSheet();
-    y0 = null;
-  };
-  handle.addEventListener('pointerup', end);
-  handle.addEventListener('pointercancel', end);
-}
-
-export function confirmSheet({ title, text = '', confirm = 'Confirmar', danger = false }) {
+export function ask({ title, text = '', yes = 'Confirmar', no = 'Voltar', danger = false }) {
   return new Promise((resolve) => {
-    let done = false;
-    const finish = (v) => { if (done) return; done = true; resolve(v); };
-    const body = openSheet(`
-      <div class="modal-head"><div><h2>${esc(title)}</h2>${text ? `<p class="muted">${esc(text)}</p>` : ''}</div></div>
-      <div class="modal-actions sticky-foot">
-        <button class="btn btn--ghost" data-role="no">Voltar</button>
-        <button class="btn ${danger ? 'btn--danger' : 'btn--primary'}" data-role="yes" autofocus>${esc(confirm)}</button>
-      </div>`, { onClose: () => finish(false), label: title });
-    body.querySelector('[data-role="no"]').onclick = () => { closeSheet({ silent: true }); finish(false); };
-    body.querySelector('[data-role="yes"]').onclick = () => { closeSheet({ silent: true }); finish(true); };
+    const s = sheet({ title, body: text ? `<p class="soft">${esc(text)}</p>` : '', foot: `<button class="btn" data-close>${esc(no)}</button><button class="btn ${danger ? 'danger solid' : 'primary'}" data-yes>${esc(yes)}</button>`, onClose: () => resolve(false) });
+    $('[data-yes]', s.el).onclick = () => { s.close(true); resolve(true); };
   });
 }
 
-/** Desabilita o botão e mostra carregamento enquanto a promessa roda. */
-export async function busy(btn, fn) {
-  if (!btn || btn.dataset.busy === '1') return undefined;
-  btn.dataset.busy = '1';
-  const html = btn.innerHTML;
-  const w = btn.offsetWidth;
-  btn.disabled = true;
-  btn.style.minWidth = `${w}px`;
-  btn.innerHTML = '<span class="spinner" aria-hidden="true"></span><span class="sr-only">Carregando</span>';
-  try { return await fn(); } finally {
-    if (btn.isConnected) { btn.disabled = false; btn.innerHTML = html; btn.style.minWidth = ''; }
-    delete btn.dataset.busy;
+/* ── Peças ── */
+export const avatar = (p, cls = '') => (p?.photo || p?.picture
+  ? `<img class="avatar ${cls}" src="${p.photo ? `/media/${esc(p.photo)}` : esc(p.picture)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
+  : `<span class="avatar ${cls}" aria-hidden="true">${esc(initials(p?.name))}</span>`);
+export const empty = (ico, text, action = '') => `<div class="empty">${icon(ico)}<p>${text}</p>${action}</div>`;
+export const loading = (n = 3) => `<div class="stack tight" aria-busy="true">${'<span class="skeleton"></span>'.repeat(n)}<span class="sr" role="status">Carregando</span></div>`;
+export const failed = (err) => `<div class="card">${empty('info', esc(err.message), '<button class="btn" data-retry>Tentar de novo</button>')}</div>`;
+export const seg = (name, options, value, cls = '') => `<div class="seg ${cls}" role="group" data-seg="${name}">${options.map(([v, l]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${String(v) === String(value)}">${l}</button>`).join('')}</div>`;
+export function onSeg(root, name, fn) {
+  const box = $(`[data-seg="${name}"]`, root);
+  box?.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; $$('button', box).forEach((x) => x.setAttribute('aria-pressed', x === b)); fn(b.dataset.v); });
+}
+
+/* ── Formulários ── */
+let ids = 0;
+/** Campo com rótulo, dica e lugar para o erro. type: text, number, tel, email, date, time, textarea, select, url, color, money. */
+export function field(name, label, { type = 'text', value = '', hint = '', options, attrs = '', optional = false, prefix = '', suffix = '' } = {}) {
+  const id = `f${++ids}`;
+  const base = `class="input" id="${id}" name="${name}" ${attrs}`;
+  const val = esc(value ?? '');
+  let input;
+  if (type === 'textarea') input = `<textarea ${base}>${val}</textarea>`;
+  else if (type === 'select') input = `<select ${base}>${options.map(([v, l]) => `<option value="${esc(v ?? '')}" ${String(v ?? '') === String(value ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  else if (type === 'money') { input = `<input ${base} inputmode="decimal" autocomplete="off" value="${value === '' || value === null ? '' : String(value.toFixed(2)).replace('.', ',')}" />`; prefix = 'R$'; } else input = `<input type="${type}" ${base} value="${val}" />`;
+  if (prefix || suffix) input = `<div class="with-prefix">${prefix ? `<span>${prefix}</span>` : ''}${input}${suffix ? `<span>${suffix}</span>` : ''}</div>`;
+  return `<div class="field" data-field="${name}"><label for="${id}">${label}${optional ? ' <span class="muted">(opcional)</span>' : ''}</label>${input}${hint ? `<p class="hint">${hint}</p>` : ''}</div>`;
+}
+export const toggle = (name, label, on, hint = '') => `<label class="switch" data-field="${name}"><span class="grow"><span class="strong">${label}</span>${hint ? `<br /><span class="small muted">${hint}</span>` : ''}</span><input type="checkbox" role="switch" name="${name}" ${on ? 'checked' : ''} /></label>`;
+export const checkbox = (name, label, on, { value = '1', hint = '' } = {}) => `<label class="check"><input type="checkbox" name="${name}" value="${esc(value)}" ${on ? 'checked' : ''} /><span class="grow"><span>${label}</span>${hint ? `<span class="small muted">${hint}</span>` : ''}</span></label>`;
+
+/** "1.234,50" → 1234.5 · vazio ou texto → null (o servidor recusa null). */
+export const parseMoney = (s) => { const t = String(s).trim().replace(/^R\$\s*/, ''); return /^\d{1,3}(\.\d{3})+(,\d{1,2})?$|^\d+([.,]\d{1,2})?$/.test(t) ? Number(/,/.test(t) || /\.\d{3}/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t) : null; };
+export const parseNumber = (s) => (String(s).trim() === '' ? null : Number(String(s).replace(',', '.')));
+
+export function showErrors(root, fields) {
+  $$('.field .error', root).forEach((e) => e.remove());
+  $$('[aria-invalid]', root).forEach((e) => e.removeAttribute('aria-invalid'));
+  let firstBad = null;
+  for (const [name, message] of Object.entries(fields || {})) {
+    const box = $(`[data-field="${name}"]`, root);
+    if (!box) continue;
+    const input = $('.input', box), id = `e${++ids}`;
+    box.insertAdjacentHTML('beforeend', `<p class="error" id="${id}">${icon('info')}<span>${esc(message)}</span></p>`);
+    if (input) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', id); }
+    firstBad ||= input || box;
   }
+  firstBad?.scrollIntoView({ block: 'center' });
+  firstBad?.focus?.({ preventScroll: true });
+  return Boolean(firstBad);
+}
+/** Envia o formulário: mostra erros junto dos campos e o resto em aviso. */
+export function onSubmit(root, fn) {
+  const form = root.matches?.('form') ? root : $('form', root);
+  // Mexeu no campo, o erro dele some
+  const clear = (e) => { const f = e.target.closest?.('[data-field]'); $('.error', f)?.remove(); $('[aria-invalid]', f)?.removeAttribute('aria-invalid'); };
+  form.addEventListener('input', clear); form.addEventListener('change', clear);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    busy(e.submitter || $('[type=submit]', form), async () => {
+      showErrors(form, {});
+      try { await fn(form.elements, form); } catch (err) {
+        if (!err.status && !(err.fields) && err.name !== 'ApiError') console.error(err);
+        if (!showErrors(form, err.fields)) fail(err);
+      }
+    });
+  });
+}
+export const invalid = (fields) => Object.assign(new Error(Object.values(fields)[0]), { fields });
+
+/* ── Imagens: reduz no aparelho antes de enviar ── */
+export function photoField(name, label, person, { shape = '', hint = 'JPG, PNG ou WebP, até 2 MB.' } = {}) {
+  return `<div class="field" data-field="${name}" data-photo="${name}"><span class="label">${label}</span><div class="photo-field"><span data-preview>${avatar(person, shape)}</span>
+    <div class="stack tight"><div class="cluster"><label class="btn">${icon('camera')} Escolher imagem<input class="sr" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+    <button type="button" class="btn quiet" data-clear ${person?.photo ? '' : 'hidden'}>Remover</button></div><p class="hint">${hint}</p></div></div><input type="hidden" name="${name}" value="${esc(person?.photo || '')}" /></div>`;
+}
+export function bindPhotos(root, name, { max = 800, onChange } = {}) {
+  const box = $(`[data-photo="${name}"]`, root), hidden = $(`input[name="${name}"]`, box), preview = $('[data-preview]', box), blank = preview.innerHTML;
+  const set = (id) => { hidden.value = id || ''; $('[data-clear]', box).hidden = !id; const cls = $('.avatar', preview)?.className || 'avatar'; preview.innerHTML = id ? `<img class="${cls}" src="/media/${esc(id)}" alt="" />` : blank.includes('<img') ? `<span class="${cls}">${icon('camera')}</span>` : blank; onChange?.(id || null); };
+  $('[data-clear]', box).onclick = () => set(null);
+  $('input[type=file]', box).onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const btn = $('label.btn', box);
+    btn.style.opacity = .5;
+    showErrors(root, {});
+    try { set((await api('/api/staff/media', { method: 'POST', raw: await shrink(f, max) })).id); toast('Imagem enviada. Salve para aplicar.'); } catch (err) { showErrors(root, { [name]: err.message }); }
+    btn.style.opacity = '';
+  };
+}
+async function shrink(file, max) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error('Formato não aceito. Envie uma imagem JPG, PNG ou WebP.');
+  if (file.size > 20 * 1048576) throw new Error('Arquivo grande demais. Escolha uma imagem de até 20 MB.');
+  const bmp = await createImageBitmap(file).catch(() => { throw new Error('Não foi possível ler esta imagem.'); });
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg'; // PNG mantém a transparência do logotipo
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('Não foi possível preparar esta imagem.'))), type, 0.86));
 }
 
-export const avatar = (person, size = '') => {
-  if (person?.picture) return `<img class="avatar ${size}" src="${esc(person.picture)}" alt="" referrerpolicy="no-referrer" />`;
-  return `<span class="avatar ${size}" style="--h:${Number(person?.hue ?? 30) || 30}" aria-hidden="true">${initials(person?.name || '?')}</span>`;
+/* ── Rotas por hash: #/rota/param ── */
+export const route = () => { const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/'); return { name, param: rest[0] ? decodeURIComponent(rest[0]) : null, rest }; };
+export const go = (path) => { const h = `#/${path}`; if (location.hash === h) window.dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = h; };
+
+/** Fotos trocadas de conta, volta pelo histórico: nunca mostrar a página guardada de outra sessão. */
+export const guardBfcache = () => window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+
+export function swipe(el, { left, right }) {
+  let x = null, y = 0;
+  el.addEventListener('touchstart', (e) => { x = e.touches.length === 1 && !e.target.closest('.days, .chips, input, select, textarea') ? e.touches[0].clientX : null; y = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener('touchend', (e) => { if (x === null) return; const dx = e.changedTouches[0].clientX - x, dy = Math.abs(e.changedTouches[0].clientY - y); x = null; if (Math.abs(dx) > 70 && dy < Math.abs(dx) * 0.5) (dx < 0 ? left : right)(); }, { passive: true });
+}
+
+/** ?google=código no retorno do login → mensagem clara. */
+export const GOOGLE_MESSAGES = {
+  ok: null,
+  agenda_ok: ['Google Agenda conectado.', 'ok'],
+  cancelado: ['Login cancelado. Nada foi alterado.', 'bad'],
+  expirado: ['O login demorou demais ou foi aberto em outra janela. Tente de novo.', 'bad'],
+  recusado: ['O Google não autorizou o login. Tente de novo.', 'bad'],
+  sem_acesso: ['Esta conta Google não tem acesso à área da equipe. Peça ao administrador para cadastrar o seu e-mail.', 'bad'],
+  config: ['O login com Google está mal configurado neste endereço. Avise o responsável pelo sistema.', 'bad'],
+  sem_resposta: ['O Google não respondeu. Verifique a conexão e tente de novo.', 'bad'],
+  email_nao_verificado: ['O e-mail desta conta Google não é verificado. Use outra conta.', 'bad'],
+  conflito: ['Este e-mail está ligado a outra conta Google. Fale com o estabelecimento.', 'bad'],
+  agenda_negada: ['Você continua conectado, mas a agenda não foi autorizada. Dá para conectar depois, quando quiser.', 'bad'],
+  outra_conta: ['Escolha a mesma conta Google com que você entrou para conectar a agenda.', 'bad'],
+  agenda_erro: ['Não foi possível conectar a agenda. Tente de novo.', 'bad'],
+  falhou: ['Não foi possível entrar com o Google. Tente de novo.', 'bad'],
 };
-
-export function debounce(fn, ms) {
-  let t;
-  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+export function takeGoogleResult() {
+  const q = new URLSearchParams(location.search), code = q.get('google');
+  if (!code) return null;
+  q.delete('google');
+  history.replaceState(null, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
+  return { code, message: GOOGLE_MESSAGES[code] === undefined ? GOOGLE_MESSAGES.falhou : GOOGLE_MESSAGES[code] };
 }
-
-export const pct = (v, digits = 0) => (v === null || v === undefined ? '—' : `${(v * 100).toFixed(digits).replace('.', ',')}%`);
-export const delta = (v) => {
-  if (v === null || v === undefined || !Number.isFinite(v)) return '<span class="delta flat">sem base</span>';
-  const cls = v > 0.005 ? 'up' : v < -0.005 ? 'down' : 'flat';
-  return `<span class="delta ${cls}">${icon(cls === 'down' ? 'trend-down' : 'trend-up')}${v > 0 ? '+' : ''}${(v * 100).toFixed(0)}%</span>`;
-};
-
-export const skeletonCards = (n = 3) => Array.from({ length: n }, () => '<div class="card sk-card"><span class="sk sk-line w60"></span><span class="sk sk-line"></span></div>').join('');
-
-/** Gesto horizontal (troca de dia na agenda). Ignora rolagem vertical e campos. */
-export function onSwipe(el, { left, right }) {
-  let x0 = null, y0 = null, t0 = 0;
-  el.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1 || e.target.closest('input, textarea, select, .no-swipe')) { x0 = null; return; }
-    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
-  }, { passive: true });
-  el.addEventListener('touchend', (e) => {
-    if (x0 === null) return;
-    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
-    x0 = null;
-    if (Date.now() - t0 > 600 || Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
-    (dx < 0 ? left : right)?.();
-  }, { passive: true });
-}
-
-/** Registra o service worker (instalação opcional como app). */
-export function registerSW(url, scope) {
-  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
-  window.addEventListener('load', () => navigator.serviceWorker.register(url, { scope }).catch(() => {}));
-}
-
-/** Botão "Instalar app" quando o navegador oferece (nunca obrigatório). */
-export function setupInstall(button) {
-  let deferred = null;
-  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; if (button) button.hidden = false; });
-  button?.addEventListener('click', async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice.catch(() => {}); deferred = null; button.hidden = true; });
-}
+export const registerSW = () => { if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {}); };

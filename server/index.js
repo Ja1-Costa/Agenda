@@ -24,6 +24,7 @@ import * as staff from './staff-auth.js';
 import * as stats from './stats.js';
 import * as sync from './sync.js';
 import * as waitlist from './waitlist.js';
+import { brandCss } from '../public/shared/brand.js';
 
 /* ───────────── Rotas da API ─────────────
  * site: sessão do consumidor (auth: exige login) · staff: sessão da equipe (auth padrão; 'pending' aceita MFA por concluir; 'none' é pública) */
@@ -71,7 +72,8 @@ S('POST', 'waitlist', ({ user, body }) => waitlist.publicJoin(user, body), true)
 T('GET', 'auth/options', () => ({ google: config.googleEnabled, demo: config.demoMode, demoUsers: staff.demoUsers(), name: getSettings(EST).name, logo: getSettings(EST).logo, brandColor: getSettings(EST).brandColor }), 'none');
 T('POST', 'auth/demo', ({ req, res, body }) => staff.demoLogin(req, res, body), 'none');
 T('POST', 'auth/logout', ({ req, res }) => staff.logout(req, res), 'none');
-T('GET', 'me', ({ ctx }) => staff.me(ctx), 'pending');
+// Sem sessão responde 200 { pending: 'login' }: é a pergunta "quem sou eu?", não um erro
+T('GET', 'me', ({ req }) => { try { return staff.me(staff.staffContext(req, { allowPending: true })); } catch (err) { if (err.status === 401) return { pending: 'login' }; throw err; } }, 'none');
 T('POST', 'mfa/verify', ({ ctx, body }) => staff.mfaVerify(ctx, body), 'pending');
 T('POST', 'mfa/setup', ({ ctx }) => staff.mfaSetup(ctx));
 T('POST', 'mfa/enable', ({ ctx, body }) => staff.mfaEnable(ctx, body));
@@ -186,7 +188,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 async function file(req, res, rel) {
   const path = normalize(join(PUBLIC, rel));
   const info = path.startsWith(PUBLIC) && await stat(path).catch(() => null);
-  if (!info?.isFile()) return text(res, 404, 'Não encontrado');
+  if (!info || !info.isFile()) return text(res, 404, 'Não encontrado');
   const ext = extname(path), etag = `"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}"`;
   const headers = { 'Content-Type': TYPES[ext] || 'application/octet-stream', ETag: etag, 'Cache-Control': ext === '.woff2' ? 'public, max-age=31536000, immutable' : 'no-cache', ...SECURITY, ...(ext === '.html' ? { 'Content-Security-Policy': CSP } : {}) };
   if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
@@ -210,6 +212,7 @@ function serveStatic(req, res, path, host) {
     return res.writeHead(200, { 'Content-Type': img.mime, 'Cache-Control': 'public, max-age=31536000, immutable', ...SECURITY, 'Content-Security-Policy': "default-src 'none'" }).end(img.bytes);
   }
   if (/^\/(shared|icons)\/[\w./-]+$/.test(path) || path === '/sw.js') return file(req, res, path);
+  if (path === '/brand.css') return res.writeHead(200, { 'Content-Type': TYPES['.css'], 'Cache-Control': 'no-cache', ...SECURITY }).end(brandCss(getSettings(EST).brandColor));
   const m = /^\/manifest-(site|admin|equipe)\.webmanifest$/.exec(path);
   if (m) return res.writeHead(200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache', ...SECURITY }).end(JSON.stringify(manifest(m[1])));
 
@@ -286,6 +289,7 @@ const server = createServer((req, res) => {
       const headers = extra.retryAfter ? { 'Retry-After': String(extra.retryAfter) } : {};
       return api ? send(res, status, { error: err.message, ...extra }, headers) : text(res, status, err.message);
     }
+    if (err.code === 'ECONNRESET' && !req.complete) return res.destroy(); // o cliente desistiu no meio do envio
     const id = randomBytes(4).toString('hex');
     log.error('http.error', { id, method: req.method, path: req.url.split('?')[0], message: err.message, stack: err.stack?.split('\n').slice(1, 4).join(' | ') });
     return api ? send(res, 500, { error: `Algo deu errado do nosso lado. Tente de novo. (código ${id})`, code: 'internal' }) : text(res, 500, `Algo deu errado. Tente de novo. (código ${id})`);

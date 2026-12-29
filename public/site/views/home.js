@@ -1,79 +1,49 @@
-// Início: chamada principal para agendar, próximo horário do cliente, profissionais e preços.
-import { api } from '../../shared/api.js';
+// Início: apresentação, próximo horário, serviços e preços, equipe, produtos, contato.
+import { api, date, dayOf, duration, esc, maskPhone, priceLabel, money, timeOf, todayKey, waUrl, WEEK, WEEKDAYS, weekday } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
-import { avatar } from '../../shared/ui.js';
-import { duration, esc, longDate, money, timeOf, zdate } from '../../shared/utils.js';
-import { proById, state } from '../state.js';
+import { $, avatar } from '../../shared/ui.js';
+import { pro, S } from '../state.js';
 
-let next = null;
+const safe = (u) => (/^https:\/\//.test(u || '') ? esc(u) : '');
 
-export async function render(el) {
-  const s = state.catalog.settings;
-  const cats = Object.entries(s.categories).filter(([, on]) => on).map(([k]) => k);
-  const title = esc(s.heroTitle).replace(esc(s.heroHighlight), `<em>${esc(s.heroHighlight)}</em>`);
-  const pros = state.catalog.professionals;
-  el.innerHTML = `
-    <section class="hero home-hero">
-      <div class="hero-copy">
-        <span class="eyebrow">${icon('sparkle')} ${state.me ? `Olá, ${esc(state.me.name.split(' ')[0])}` : 'Agenda online, sem fila'}</span>
-        <h1>${title}</h1>
-        <p class="lead">${esc(s.heroSubtitle)}</p>
-        <div class="hero-cta">
-          <a class="btn btn--primary btn--lg" href="#agendar">${icon('calendar')} Agendar agora</a>
-          <a class="btn btn--ghost btn--lg hide-sm" href="#precos">Ver preços</a>
-        </div>
-      </div>
-      <div id="next-slot">${next ? nextCard(next) : ''}</div>
-    </section>
-
-    ${cats.length > 1 ? `<section class="cat-cards">
-      ${[['barber', 'Barbearia', 'Corte, barba e acabamento.', 'scissors'], ['tattoo', 'Tatuagem', 'Do flash ao fechamento.', 'needle']].filter(([id]) => cats.includes(id)).map(([id, label, tag, ico]) => `
-        <button class="mode-card" data-action="start-cat" data-mode="${id}">
-          <span class="mode-ico">${icon(ico)}</span>
-          <span class="mode-txt"><b>${label}</b><small>${tag}</small></span>
-          ${icon('right')}
-        </button>`).join('')}
-    </section>` : ''}
-
-    <section class="card home-pros">
-      <header class="card-head"><h2>Profissionais</h2></header>
-      <div class="pro-strip no-swipe">
-        ${pros.map((p) => `<button class="pro-mini" data-action="start-pro" data-id="${esc(p.id)}">
-          ${avatar(p, 'lg')}<b>${esc(p.name.split(' ')[0])}</b><small>${esc(p.title)}</small>
-          <span class="rating">${icon('star')} ${p.rating.toFixed(1)}</span></button>`).join('')}
-      </div>
-    </section>
-
-    <section class="card prices" id="precos">
-      <header><h2>Tabela de preços</h2><p class="muted">Sem cadastro, sem compromisso.</p></header>
-      <div class="price-cols">
-        ${cats.map((cat) => `<div class="price-col" data-cat="${cat}">
-          <h3>${icon(cat === 'barber' ? 'scissors' : 'needle')} ${cat === 'barber' ? 'Barbearia' : 'Tatuagem'}</h3>
-          <ul>${state.catalog.services.filter((x) => x.category === cat).map((x) => `<li>
-            <button class="price-row" data-action="start-svc" data-id="${esc(x.id)}"><span>${esc(x.name)}<small>${duration(x.duration)}</small></span><b>${money(x.price)}</b></button>
-          </li>`).join('')}</ul>
-        </div>`).join('')}
-      </div>
-    </section>`;
-
-  if (state.me) {
-    try {
-      const { bookings } = await api('/api/bookings/mine');
-      next = bookings.filter((b) => b.status === 'confirmed' && b.end > Date.now()).sort((a, b) => a.start - b.start)[0] || null;
-      const box = el.querySelector('#next-slot');
-      if (box) box.innerHTML = next ? nextCard(next) : '';
-    } catch { /* sem bloqueio */ }
-  } else next = null;
+export function serviceMenu(selected = null) {
+  return `<div class="menu">${S.cat.categories.map((c) => `<div class="card">${S.cat.categories.length > 1 ? `<h3>${esc(c.name)}</h3>` : ''}<ul>${S.cat.services.filter((x) => x.categoryId === c.id).map((x) => `
+    <li><button type="button" class="row svc" data-service="${esc(x.id)}" ${selected === x.id ? 'aria-pressed="true"' : ''}><span class="grow"><span class="title">${esc(x.name)}</span>${x.description ? `<span class="small soft">${esc(x.description)}</span>` : ''}</span>
+      <span class="price">${priceLabel(x.price)}<small>${duration(x.duration)}</small></span></button></li>`).join('')}</ul></div>`).join('')}</div>`;
 }
 
-function nextCard(b) {
-  const pro = proById(b.proId);
-  const s = zdate(b.start);
-  return `<div class="card next-card">
-    <small class="muted">Seu próximo horário</small>
-    <b>${esc(b.serviceName)}</b>
-    <span>${icon('calendar')} ${longDate(s)} · ${timeOf(s)}</span>
-    ${pro ? `<span class="t-pro">${avatar(pro, 'xs')} ${esc(pro.name)}</span>` : ''}
-    <a class="btn btn--ghost sm" href="#meus">Ver ou remarcar</a>
-  </div>`;
+export function render(el) {
+  const s = S.cat.settings, open = s.hours[weekday(todayKey())];
+  const socials = [['instagram', 'Instagram', 'instagram'], ['facebook', 'Facebook', 'external'], ['tiktok', 'TikTok', 'external'], ['website', 'Site', 'external']].filter(([k]) => safe(s[k]));
+  const place = [s.address, s.city].filter(Boolean).join(', ');
+  el.innerHTML = `<div class="stack">
+    <section class="hero ${s.cover ? 'with-cover' : ''}"><div class="stack"><h1>${esc(s.headline)}</h1><p>${esc(s.about)}</p><div><a class="btn primary" href="#/agendar">${icon('calendar')} Agendar horário</a></div></div>
+      ${s.cover ? `<img src="/media/${esc(s.cover)}" alt="" />` : ''}</section>
+    <div id="next" hidden></div>
+    <section><h2>Serviços e preços</h2>${S.cat.services.length ? serviceMenu() : '<p class="soft">Os serviços ainda não foram publicados.</p>'}</section>
+    ${S.cat.pros.length ? `<section><h2>Equipe</h2><div class="people">${S.cat.pros.map((p) => `<article class="card person">${avatar(p, 'lg')}<div class="grow"><h3>${esc(p.name)}</h3><p class="small muted">${esc(p.title)}</p>${p.bio ? `<p class="small soft" style="margin-top:6px">${esc(p.bio)}</p>` : ''}</div></article>`).join('')}</div></section>` : ''}
+    ${S.cat.products.length ? `<section><h2>Produtos</h2><p class="small muted" style="margin:-8px 0 12px">À venda no local.</p><div class="goods">${S.cat.products.map((p) => `<article class="card good">${p.photo ? `<img class="pic" src="/media/${esc(p.photo)}" alt="" loading="lazy" />` : `<span class="pic">${icon('box')}</span>`}<div class="in"><h3>${esc(p.name)}</h3>${p.description ? `<p class="small soft">${esc(p.description)}</p>` : ''}<p class="strong num">${money(p.price)}</p></div></article>`).join('')}</div></section>` : ''}
+    <section><h2>Contato e horários</h2><div class="contact">
+      <div class="card pad stack tight">
+        ${place ? `<p>${icon('pin')} ${esc(place)}</p><a class="link" target="_blank" rel="noopener" href="${safe(s.mapUrl) || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`}">Ver no mapa ${icon('external')}</a>` : ''}
+        ${s.whatsapp ? `<a class="link" target="_blank" rel="noopener" href="${esc(waUrl(s.whatsapp))}">${icon('whatsapp')} WhatsApp ${esc(maskPhone(s.whatsapp.replace(/^\+55/, '')))}</a>` : ''}
+        ${s.phone ? `<a class="link" href="tel:${esc(s.phone.replace(/[^\d+]/g, ''))}">${icon('phone')} ${esc(s.phone)}</a>` : ''}
+        ${s.email ? `<a class="link" href="mailto:${esc(s.email)}">${icon('mail')} ${esc(s.email)}</a>` : ''}
+        ${socials.map(([k, l, i]) => `<a class="link" target="_blank" rel="noopener" href="${safe(s[k])}">${icon(i)} ${l}</a>`).join('')}
+      </div>
+      <div class="card pad"><p class="strong">${open ? `Hoje: das ${open[0]} às ${open[1]}` : 'Hoje: fechado'}</p>
+        <dl class="kv">${WEEK.map((d) => `<div><dt>${WEEKDAYS[d]}</dt><dd class="num">${s.hours[d] ? `${s.hours[d][0]} – ${s.hours[d][1]}` : 'Fechado'}</dd></div>`).join('')}</dl></div>
+    </div></section></div>`;
+  el.onclick = (e) => { const b = e.target.closest('[data-service]'); if (b) location.hash = `#/agendar/${b.dataset.service}`; };
+  if (S.me) next(el);
+}
+
+async function next(el) {
+  let list;
+  try { list = (await api('/api/bookings')).bookings; } catch { return; }
+  const b = list.filter((x) => x.status === 'confirmed' && x.end > Date.now()).sort((a, c) => a.start - c.start)[0], box = $('#next', el);
+  if (!b || !box) return;
+  const day = dayOf(b.start);
+  box.hidden = false;
+  box.innerHTML = `<a class="card row" href="#/agendamentos">${icon('calendar')}<span class="grow"><span class="small muted">Seu próximo horário</span><span class="title">${date.near(day)}, ${timeOf(b.start)}</span><span class="small soft">${esc(b.serviceName)}${pro(b.proId) ? ` com ${esc(pro(b.proId).name)}` : ''}</span></span>${icon('right')}</a>`;
 }

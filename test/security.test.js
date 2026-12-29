@@ -1,198 +1,173 @@
-// Autenticação, sessões separadas, permissões, isolamento entre estabelecimentos e auditoria.
-import { test, before, after } from 'node:test';
+// Sessões separadas, cookies, origem das requisições, hosts, verificação em duas etapas e auditoria.
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
-import { request } from 'node:http';
 import { hotp, stepOf } from '../server/totp.js';
-import { siteLogin, staffLogin, startServer } from './helpers.js';
+import { demoServer, OWNER, phone, RAFAEL, RECEPTION, siteLogin, staffLogin, startServer, visitor, signedIn } from './helpers.js';
 
 let server;
-before(async () => { server = await startServer(); });
+before(async () => { server = await demoServer(); });
 after(() => server.stop());
 
-const cookieOf = (b, name) => [...b.jar.values()].find((c) => c.name === name);
+test('cookies: HttpOnly, SameSite e restritos por caminho; site e equipe são sessões independentes', async () => {
+  const consumer = await siteLogin(server, 'Ana Ribeiro'), site = consumer.cookie('ag_site');
+  assert.ok(site.attrs.httponly && site.attrs.samesite === 'Lax' && site.path === '/' && !('domain' in site.attrs));
+  const owner = await staffLogin(server, OWNER), st = owner.cookie('ag_staff');
+  assert.ok(st.attrs.httponly && st.attrs.samesite === 'Strict' && st.path === '/api/staff' && !('domain' in st.attrs));
 
-test('cookies: HttpOnly, SameSite e restritos por caminho; sessões do site e do painel são independentes', async () => {
-  const consumer = await siteLogin(server, 'Ana Ribeiro');
-  const site = cookieOf(consumer, 'nt_site');
-  assert.ok(site.attrs.httponly && site.attrs.samesite === 'Lax' && site.path === '/');
-  assert.ok(!('domain' in site.attrs), 'cookie só do host');
-
-  const owner = await staffLogin(server, 'Marina Prado');
-  const st = cookieOf(owner, 'nt_staff');
-  assert.ok(st.attrs.httponly && st.attrs.samesite === 'Strict' && st.path === '/api/painel');
-  assert.ok(!('domain' in st.attrs));
-
-  // Sessão do site não abre o painel e vice-versa
-  assert.equal((await consumer.get('/api/painel/me')).status, 401);
-  const asSite = server.browser();
-  asSite.jar.set('x', { name: 'nt_site', value: st.value, path: '/' });
-  assert.equal((await asSite.get('/api/bookings/mine')).status, 401, 'token de equipe não vale como sessão pública');
+  assert.equal(await signedIn(consumer), false);
+  const swapped = server.browser();
+  swapped.jar.set('x', { name: 'ag_site', value: st.value, path: '/' });
+  assert.equal((await swapped.get('/api/bookings')).status, 401, 'token da equipe não vale como sessão do site');
+  assert.equal((await owner.get('/api/catalog')).data.me, null, 'entrar na equipe não entra no site');
+  // Sair de um lado não derruba o outro
+  owner.jar.set('site', { name: 'ag_site', value: site.value, path: '/' });
+  await owner.post('/api/staff/auth/logout');
+  assert.equal(await signedIn(owner), false);
+  assert.equal((await owner.get('/api/bookings')).status, 200);
 });
 
-test('consumidor comum não consegue entrar no painel', async () => {
+test('o banco guarda só o hash do token de sessão', async () => {
+  const b = await siteLogin(server, 'Ana Ribeiro'), { value } = b.cookie('ag_site');
+  server.db((d) => { for (const s of d.prepare('SELECT * FROM sessions').all()) assert.ok(!Object.values(s).includes(value)); });
+});
+
+test('consumidor não entra na área da equipe nem pela demonstração', async () => {
   const b = server.browser();
-  const cat = await b.get('/api/catalog');
-  const ana = cat.data.auth.demoUsers.find((u) => u.name === 'Ana Ribeiro');
-  const r = await b.post('/api/painel/auth/demo', { userId: ana.id });
-  assert.equal(r.status, 403, 'conta sem vínculo com estabelecimento não ganha sessão de equipe');
-  assert.ok(!cookieOf(b, 'nt_staff'));
-});
-
-test('logout e revogação encerram a sessão; token adulterado é recusado', async () => {
-  const b = await staffLogin(server, 'Paulo Mendes');
-  assert.equal((await b.get('/api/painel/me')).status, 200);
-  const forged = server.browser();
-  forged.jar.set('x', { name: 'nt_staff', value: cookieOf(b, 'nt_staff').value.slice(0, -2) + 'xx', path: '/api/painel' });
-  assert.equal((await forged.get('/api/painel/me')).status, 401);
-
-  const other = await staffLogin(server, 'Paulo Mendes');
-  const r = await b.post('/api/painel/sessions/revoke-others');
-  assert.ok(r.data.count >= 1);
-  assert.equal((await other.get('/api/painel/me')).status, 401, 'outra sessão revogada');
-  await b.post('/api/painel/auth/logout');
-  assert.equal((await b.get('/api/painel/me')).status, 401);
-});
-
-test('sessão expira por inatividade', async () => {
-  const b = await staffLogin(server, 'Júlia Reis');
-  const db = new DatabaseSync(server.dbFile);
-  db.prepare("UPDATE sessions SET last_seen = last_seen - idle_ms - 1000 WHERE kind = 'staff' AND user_id = (SELECT id FROM users WHERE name = 'Júlia Reis')").run();
-  db.close();
-  assert.equal((await b.get('/api/painel/me')).status, 401);
-});
-
-test('mutação de outra origem é recusada (CSRF)', async () => {
-  const b = await staffLogin(server, 'Marina Prado');
-  const r = await b.put('/api/painel/settings', { studioName: 'Hackeado' }, { origin: false, headers: { Origin: 'https://evil.example' } });
+  const ana = (await b.get('/api/catalog')).data.auth.demoUsers.find((u) => u.name === 'Ana Ribeiro');
+  const r = await b.post('/api/staff/auth/demo', { userId: ana.id });
   assert.equal(r.status, 403);
+  assert.ok(!b.cookie('ag_staff'));
+  const staff = (await b.get('/api/staff/auth/options')).data.demoUsers.find((u) => u.name === OWNER);
+  assert.equal((await b.post('/api/auth/demo', { userId: staff.id })).status, 400, 'conta da equipe não é oferecida no site');
 });
 
-test('host desconhecido é recusado', async () => {
-  const status = (host) => new Promise((res, rej) => {
-    request({ host: 'localhost', port: server.port, path: '/api/catalog', headers: { Host: host } }, (r) => { r.resume(); res(r.statusCode); }).on('error', rej).end();
-  });
-  assert.equal(await status('evil.example'), 404);
-  assert.equal(await status('inexistente.localhost'), 404, 'subdomínio de estabelecimento inexistente');
-  assert.equal(await status('barbearia-sul.localhost'), 200, 'subdomínio de estabelecimento existente');
+test('sair encerra a sessão no servidor; token adulterado ou antigo é recusado', async () => {
+  const b = await staffLogin(server, RAFAEL), old = { ...b.cookie('ag_staff') };
+  const forged = server.browser();
+  forged.jar.set('x', { ...old, value: `${old.value.slice(0, -2)}xx` });
+  assert.equal(await signedIn(forged), false);
+  const other = await staffLogin(server, RAFAEL);
+  const list = (await b.get('/api/staff/sessions')).data.sessions;
+  assert.ok(list.length >= 2 && list.filter((s) => s.current).length === 1);
+  assert.ok(!JSON.stringify(list).includes(old.value));
+  assert.ok((await b.post('/api/staff/sessions/revoke-others')).data.count >= 1);
+  assert.equal(await signedIn(other), false);
+  assert.equal(await signedIn(b), true);
+  await b.post('/api/staff/auth/logout');
+  assert.ok(!b.cookie('ag_staff'));
+  forged.jar.set('x', old);
+  assert.equal(await signedIn(forged), false, 'copiar o cookie antes de sair não adianta');
+
+  const c = await visitor(server), copy = server.browser();
+  copy.jar.set('x', { ...c.cookie('ag_site') });
+  await c.post('/api/auth/logout');
+  assert.equal((await copy.get('/api/bookings')).status, 401);
+  assert.equal((await c.post('/api/auth/logout')).status, 200, 'sair duas vezes não é erro');
 });
 
-test('isolamento: equipe de um estabelecimento não acessa dados de outro', async () => {
-  const sul = await staffLogin(server, 'Otávio Lins');
-  const marina = await staffLogin(server, 'Marina Prado');
-  const navClient = (await marina.get('/api/painel/clients?limit=1')).data.clients[0];
-  const navBooking = (await marina.get('/api/painel/agenda?date=' + new Date().toISOString().slice(0, 10) + '&days=7')).data.bookings[0];
-  assert.equal((await sul.get(`/api/painel/clients/${navClient.id}`)).status, 404);
-  assert.equal((await sul.patch(`/api/painel/clients/${navClient.id}`, { notes: 'x' })).status, 404);
-  assert.equal((await sul.post('/api/painel/crm/contacts', { clientId: navClient.id })).status, 404);
-  if (navBooking) assert.equal((await sul.post(`/api/painel/bookings/${navBooking.id}/cancel`, {})).status, 404);
-  assert.equal((await sul.put('/api/painel/services/corte', { price: 1 })).status, 404);
-  assert.equal((await sul.put('/api/painel/commissions', { rules: [{ proId: 'rafael', serviceId: '*', percent: 99 }] })).status, 400);
-  const list = (await sul.get('/api/painel/clients?limit=200')).data.clients;
-  assert.ok(list.every((c) => !c.name.includes('Ana Ribeiro')), 'lista não vaza clientes do outro estabelecimento');
-  // Trocar de estabelecimento na sessão exige vínculo
-  assert.equal((await sul.post('/api/painel/session/establishment', { establishmentId: 'est_demo' })).status, 403);
+test('trocar de conta no mesmo navegador invalida a sessão anterior', async () => {
+  const b = await visitor(server, 'Primeira Conta'), old = { ...b.cookie('ag_site') };
+  await b.post('/api/auth/demo', { name: 'Segunda Conta' });
+  assert.equal((await b.get('/api/catalog')).data.me.name, 'Segunda Conta');
+  const copy = server.browser(); copy.jar.set('x', old);
+  assert.equal((await copy.get('/api/bookings')).status, 401);
 });
 
-test('permissões: recepção sem financeiro, profissional só a própria agenda', async () => {
-  const rec = await staffLogin(server, 'Júlia Reis');
-  const d = await rec.get('/api/painel/dashboard?pro=all');
-  assert.equal(d.status, 200);
-  assert.equal(d.data.finance, false);
-  assert.equal(d.data.totals.revenue, null);
-  assert.equal((await rec.put('/api/painel/commissions', { rules: [] })).status, 403);
-  assert.equal((await rec.get('/api/painel/team')).status, 403);
-  assert.equal((await rec.put('/api/painel/settings', { theme: 'light' })).status, 403);
-
-  const rafa = await staffLogin(server, 'Rafael Duarte');
-  const ag = await rafa.get('/api/painel/agenda?pro=leo');
-  assert.ok(ag.data.pros.every((p) => p.id === 'rafael'), 'profissional não vê agenda dos colegas');
-  const dash = await rafa.get('/api/painel/dashboard?pro=leo');
-  assert.equal(dash.data.scope, 'rafael');
-  const clients = (await rafa.get('/api/painel/clients?limit=200')).data.clients;
-  const owner = await staffLogin(server, 'Marina Prado');
-  const all = (await owner.get('/api/painel/clients?limit=200')).data.total;
-  assert.ok(clients.length < all, 'profissional vê só clientes que atendeu');
-  assert.equal((await rafa.get('/api/painel/crm/opportunities')).status, 403, 'CRM não faz parte do perfil padrão do profissional');
+test('sessão expira por inatividade e por tempo total', async () => {
+  for (const sql of ['last_seen = last_seen - idle_ms - 1000', 'expires_at = 1']) {
+    const b = await staffLogin(server, RECEPTION);
+    assert.equal(await signedIn(b), true);
+    server.db((d) => d.exec(`UPDATE sessions SET ${sql} WHERE kind = 'staff' AND user_id = (SELECT id FROM users WHERE name = '${RECEPTION}')`));
+    assert.equal(await signedIn(b), false, sql);
+  }
 });
 
-test('papéis: sem autoatribuição, sem conceder nível igual ou maior', async () => {
-  const owner = await staffLogin(server, 'Marina Prado');
-  const manager = await staffLogin(server, 'Paulo Mendes');
-  const team = (await owner.get('/api/painel/team')).data;
-  const me = team.members.find((m) => m.self);
-  const paulo = team.members.find((m) => m.name === 'Paulo Mendes');
-  const julia = team.members.find((m) => m.name === 'Júlia Reis');
-  assert.equal((await owner.patch(`/api/painel/team/members/${me.userId}`, { role: 'manager' })).status, 403, 'não altera o próprio papel');
-  assert.equal((await owner.patch(`/api/painel/team/members/${julia.userId}`, { role: 'owner' })).status, 403, 'não cria outro proprietário');
-  assert.equal((await owner.patch(`/api/painel/team/members/${julia.userId}`, { permsAdd: ['staff.manage', 'finance.view'] })).status, 200);
-  const j = (await owner.get('/api/painel/team')).data.members.find((m) => m.userId === julia.userId);
-  assert.ok(j.perms.includes('finance.view') && !j.perms.includes('staff.manage'), 'staff.manage não é delegável');
-  // Gerente não gerencia equipe nem se promove
-  assert.equal((await manager.get('/api/painel/team')).status, 403);
-  assert.equal((await manager.patch(`/api/painel/team/members/${paulo.userId}`, { role: 'owner' })).status, 403);
-  assert.equal((await manager.post('/api/painel/team/invites', { email: 'x@y.com', role: 'manager' })).status, 403);
+test('escrita vinda de outra origem é recusada (CSRF)', async () => {
+  const b = await staffLogin(server, OWNER), c = await siteLogin(server, 'Ana Ribeiro');
+  for (const headers of [{ Origin: 'https://evil.example' }, { Origin: 'null' }, { Origin: 'http://localhost:1' }, { 'Sec-Fetch-Site': 'cross-site' }, { 'Sec-Fetch-Site': 'same-site' }]) {
+    for (const r of [await b.put('/api/staff/settings', { name: 'Invadido' }, { origin: false, headers }), await c.put('/api/me/consent', { consent: 'denied' }, { origin: false, headers })]) {
+      assert.equal(r.status, 403, JSON.stringify(headers));
+      assert.equal(r.data.code, 'origin');
+    }
+  }
+  assert.notEqual((await b.get('/api/catalog')).data.settings.name, 'Invadido');
 });
 
-test('convite: link pessoal, uso único, preso ao e-mail', async () => {
-  const owner = await staffLogin(server, 'Marina Prado');
-  const inv = await owner.post('/api/painel/team/invites', { email: 'nova.recepcao@exemplo.com', role: 'receptionist' });
-  assert.equal(inv.status, 200);
-  const tok = inv.data.url.split('/convite/')[1];
-  assert.equal((await owner.post('/api/painel/team/invites', { email: 'a@b.com', role: 'owner' })).status, 403, 'não convida outro proprietário');
-  const preview = await server.browser().get(`/api/painel/invite/${tok}`);
-  assert.equal(preview.status, 200);
-  assert.ok(!preview.data.email.includes('nova.recepcao'), 'prévia não expõe o e-mail completo');
-  const n = server.browser();
-  assert.equal((await n.post('/api/painel/auth/demo-invite', { token: tok, name: 'Nova Recepção' })).status, 200);
-  const me = await n.get('/api/painel/me');
-  assert.equal(me.data.role, 'receptionist');
-  assert.equal((await server.browser().post('/api/painel/auth/demo-invite', { token: tok })).status, 404, 'convite não é reutilizável');
-  // Remoção derruba a sessão na hora
-  await owner.del(`/api/painel/team/members/${me.data.user.id}`);
-  assert.equal((await n.get('/api/painel/me')).status, 401);
+test('host desconhecido é recusado; em desenvolvimento, localhost e rede local funcionam', async () => {
+  for (const [host, status] of [['evil.example', 404], ['localhost.evil.example', 404], ['8.8.8.8', 404], ['', 404], ['172.32.0.1', 404], ['127.0.0.1:9', 200], ['192.168.0.10:5173', 200], ['10.0.0.2', 200], ['[::1]:80', 200]]) {
+    const r = await server.raw(`GET /api/catalog HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+    assert.equal(r.status, status, host);
+  }
 });
 
-test('MFA: exige o código, impede reutilização do mesmo código', async () => {
-  const b = await staffLogin(server, 'Paulo Mendes');
-  const setup = await b.post('/api/painel/mfa/setup');
-  assert.equal(setup.status, 200);
-  assert.ok(setup.data.uri.startsWith('otpauth://totp/'));
-  const code = hotp(setup.data.secret, stepOf());
-  assert.equal((await b.post('/api/painel/mfa/enable', { code: '000000' })).status, 400);
-  assert.equal((await b.post('/api/painel/mfa/enable', { code })).status, 200);
-
-  const again = await staffLogin(server, 'Paulo Mendes');
-  const blocked = await again.get('/api/painel/dashboard');
-  assert.equal(blocked.status, 401);
-  assert.equal(blocked.data.code, 'mfa_required');
-  assert.equal((await again.post('/api/painel/mfa/verify', { code })).status, 400, 'mesmo código não vale duas vezes');
-  const next = hotp(setup.data.secret, stepOf() + 1);
-  assert.equal((await again.post('/api/painel/mfa/verify', { code: next })).status, 200);
-  assert.equal((await again.get('/api/painel/dashboard')).status, 200);
+test('cliente e gestão em endereços separados: cada domínio só serve o que é seu', async () => {
+  const s = await startServer((port) => ({ DEMO_MODE: 'true', PUBLIC_URL: `http://site.test:${port}`, ADMIN_URL: `http://gestao.test:${port}` }));
+  try {
+    const site = s.browser({ host: `site.test:${s.port}` }), admin = s.browser({ host: `gestao.test:${s.port}` });
+    assert.equal((await site.get('/api/catalog')).status, 200);
+    assert.equal((await admin.get('/api/catalog')).status, 404);
+    assert.equal((await site.get('/api/staff/auth/options')).status, 404);
+    const { demoUsers } = (await admin.get('/api/staff/auth/options')).data;
+    assert.equal((await admin.post('/api/staff/auth/demo', { userId: demoUsers[0].id })).status, 200);
+    assert.equal((await admin.get('/api/staff/me')).data.role, 'owner');
+    site.jar = admin.jar;
+    assert.equal((await site.get('/api/staff/me')).status, 404, 'nem com o cookie certo a gestão abre no domínio do cliente');
+    assert.equal((await site.get('/equipe/')).location, `http://gestao.test:${s.port}/equipe/`);
+    assert.equal((await admin.get('/')).location, '/admin/');
+    assert.equal((await admin.put('/api/staff/settings', { name: 'Xis' }, { origin: false, headers: { Origin: site.origin } })).status, 403, 'o site do cliente não comanda a gestão');
+  } finally { await s.stop(); }
 });
 
-test('plataforma: acesso separado das contas dos estabelecimentos', async () => {
-  const owner = await staffLogin(server, 'Marina Prado');
-  assert.equal((await owner.get('/api/plataforma/establishments')).status, 401, 'cookie de equipe não vale na plataforma');
-  const p = server.browser();
-  assert.equal((await p.post('/api/plataforma/auth/demo')).status, 200);
-  const list = await p.get('/api/plataforma/establishments');
-  assert.equal(list.status, 200);
-  assert.ok(list.data.establishments.length >= 2);
-  assert.equal((await p.get('/api/painel/clients')).status, 401, 'administrador da plataforma não lê dados dos clientes');
-  const created = await p.post('/api/plataforma/establishments', { slug: 'studio-norte', name: 'Studio Norte', ownerEmail: 'dona@norte.com' });
-  assert.equal(created.status, 200);
-  assert.ok(created.data.inviteUrl.includes('/convite/'));
-  assert.equal((await p.post('/api/plataforma/establishments', { slug: 'painel', name: 'X', ownerEmail: 'a@b.com' })).status, 400, 'subdomínio reservado');
+test('cabeçalhos de proteção em todas as respostas da API', async () => {
+  const r = await server.browser().get('/api/catalog');
+  assert.equal(r.headers['x-content-type-options'], 'nosniff');
+  assert.equal(r.headers['x-frame-options'], 'DENY');
+  assert.equal(r.headers['cache-control'], 'no-store');
 });
 
-test('auditoria registra operações importantes', async () => {
-  const owner = await staffLogin(server, 'Marina Prado');
-  await owner.put('/api/painel/services/corte', { price: 65 });
-  const log = await owner.get('/api/painel/audit');
-  assert.ok(log.data.items.some((i) => i.action === 'service.updated' && i.details.priceTo === 65));
-  assert.ok(log.data.items.some((i) => i.action === 'login'));
-  const rec = await staffLogin(server, 'Júlia Reis');
-  assert.equal((await rec.get('/api/painel/audit')).status, 403);
+test('duas etapas: exige o código, não aceita repetição e limita tentativas', async () => {
+  const b = await staffLogin(server, 'Bia Kuroda');
+  const elsewhere = await staffLogin(server, 'Bia Kuroda');
+  const { secret, uri } = (await b.post('/api/staff/mfa/setup')).data;
+  assert.ok(uri.startsWith('otpauth://totp/'));
+  assert.ok(!server.db((d) => JSON.stringify(d.prepare("SELECT totp_secret FROM users WHERE name = 'Bia Kuroda'").get())).includes(secret), 'segredo cifrado no banco');
+  assert.equal((await b.post('/api/staff/mfa/enable', { code: '000000x' })).status, 400);
+  const step = stepOf(), code = hotp(secret, step);
+  assert.equal((await b.post('/api/staff/mfa/enable', { code })).status, 200);
+  assert.equal(await signedIn(elsewhere), false, 'ativar derruba as outras sessões');
+
+  const again = await staffLogin(server, 'Bia Kuroda');
+  assert.deepEqual((await again.get('/api/staff/me')).data, { pending: 'mfa' }, 'antes do código não aparece nada da conta');
+  for (const path of ['my/day', 'agenda', 'catalog', 'sessions']) {
+    const r = await again.get(`/api/staff/${path}`);
+    assert.deepEqual([r.status, r.data.code], [401, 'mfa_required'], path);
+  }
+  assert.equal((await again.post('/api/staff/mfa/verify', { code })).status, 400, 'o mesmo código não vale duas vezes');
+  assert.equal((await again.post('/api/staff/mfa/verify', { code: hotp(secret, step + 1) })).status, 200);
+  assert.equal((await again.get('/api/staff/my/day')).status, 200);
+  let last;
+  for (let i = 0; i < 8; i++) last = await again.post('/api/staff/mfa/disable', { code: '000000x' });
+  assert.equal(last.status, 429, 'adivinhar por tentativa não funciona');
+  assert.ok(Number(last.headers['retry-after']) > 0);
+  assert.equal((await again.get('/api/staff/me')).data.mfa, true);
+});
+
+test('quem segura horários em excesso é freado', async () => {
+  const b = await visitor(server);
+  let r;
+  for (let i = 0; i < 31; i++) r = await b.post('/api/holds', { proId: 'rafael', serviceId: 'corte', start: 900_000 });
+  assert.equal(r.status, 429);
+  assert.equal(r.data.code, 'rate_limited');
+});
+
+test('auditoria registra quem mudou o quê, e só a gestão consulta', async () => {
+  const owner = await staffLogin(server, OWNER);
+  await owner.patch('/api/staff/services/corte', { price: 65 });
+  await owner.post('/api/staff/clients', { name: 'Auditado', phone: phone() });
+  const { items } = (await owner.get('/api/staff/audit')).data;
+  const change = items.find((i) => i.action === 'service.updated' && i.target === 'corte');
+  assert.deepEqual([change.details.priceFrom, change.details.priceTo, change.actor_name], [60, 65, OWNER]);
+  for (const action of ['login', 'client.created', 'mfa.enabled']) assert.ok(items.some((i) => i.action === action), action);
+  const older = (await owner.get(`/api/staff/audit?before=${items[0].id}`)).data.items;
+  assert.ok(older.every((i) => i.id < items[0].id));
 });

@@ -120,7 +120,7 @@ export function myDay(ctx) {
 }
 
 export function myHistory(ctx, q) {
-  const proId = ownPro(ctx), offset = Math.max(0, Number(q.get('offset')) || 0);
+  const proId = ownPro(ctx), offset = Math.min(Math.max(Math.trunc(Number(q.get('offset'))) || 0, 0), 1e6); // o SQLite recusa OFFSET fracionado
   const where = "establishment_id = ? AND pro_id = ? AND status IN ('completed','no_show','cancelled') AND start < ?";
   const args = [EST, proId, Date.now()];
   return { total: db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE ${where}`).get(...args).n, items: db.prepare(`SELECT * FROM bookings WHERE ${where} ORDER BY start DESC LIMIT 30 OFFSET ?`).all(...args, offset).map((b) => toPublicBooking(b, true)) };

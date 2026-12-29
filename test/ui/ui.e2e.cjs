@@ -1,294 +1,169 @@
-// Validação visual e funcional das duas interfaces em 6 resoluções (Playwright).
-// Uso: npm run test:ui   (capturas em test-results/ui/<largura>x<altura>/)
-//
-// Para cada resolução:
-//  - Site: início → agendar (profissional, serviço, horário) → login → confirmação → meus horários → remarcar → cancelar → perfil
-//  - Painel: login → visão geral → agenda (detalhe, novo atendimento) → clientes (ficha) → CRM (WhatsApp + resultado)
-//            → financeiro → comissões → administração → minha conta
-// Verificações automáticas: rolagem horizontal involuntária, alvos de toque < 44 px (até 768 px de largura),
-// erros de JavaScript na página e o link do WhatsApp gerado (wa.me com texto codificado).
+// Validação em navegador real dos três ambientes, em 7 larguras.
+// Uso: npm run test:ui   [UI_WIDTHS=360,1280]   Capturas e relatório em test-results/ui/.
+// Em cada largura: fluxos completos (cliente, administrador, colaborador) conferindo o CONTEÚDO das telas,
+// e, em toda tela: rolagem horizontal, texto cortado em botões, alvos de toque < 44 px, janelas maiores que
+// a tela, contraste (WCAG AA) e erros no console.
 const { chromium } = require('playwright');
 const { spawn } = require('node:child_process');
-const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
-const { tmpdir } = require('node:os');
+const { mkdirSync, mkdtempSync, writeFileSync } = require('node:fs');
+const { createServer } = require('node:net');
+const { cpus, tmpdir } = require('node:os');
 const { join } = require('node:path');
+const { deflateSync, crc32 } = require('node:zlib');
 
-// UI_SKIP_MAIN=1 roda só a checagem de contraste dos temas
-const VIEWPORTS = process.env.UI_SKIP_MAIN ? [] : [[320, 568], [360, 800], [390, 844], [430, 932], [768, 1024], [1440, 900]];
-const OUT = process.env.UI_OUT || join(__dirname, '../../test-results/ui');
-const port = 6100 + Math.floor(Math.random() * 500);
-const BASE = `http://localhost:${port}`;
-
+const SIZES = { 320: 568, 360: 740, 390: 844, 430: 932, 768: 1024, 1280: 800, 1920: 1080 };
+const widths = (process.env.UI_WIDTHS || Object.keys(SIZES).join(',')).split(',').map(Number);
+const OUT = join(__dirname, '../../test-results/ui');
 const problems = [];
-const note = (vp, where, msg) => problems.push(`[${vp}] ${where}: ${msg}`);
 
+const freePort = () => new Promise((ok) => { const s = createServer().listen(0, () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 async function startServer() {
-  const dir = mkdtempSync(join(tmpdir(), 'agenda-ui-'));
-  const proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.js'], {
-    cwd: join(__dirname, '../..'),
-    env: { ...process.env, NT_IGNORE_DOTENV: '1', PORT: String(port), BASE_URL: BASE, DB_FILE: join(dir, 'ui.db'), DEMO_MODE: 'true', GOOGLE_CLIENT_ID: '', ROOT_DOMAIN: '' },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  await new Promise((res) => proc.stdout.on('data', (d) => d.toString().includes('Agenda em') && res()));
-  return () => { proc.kill(); rmSync(dir, { recursive: true, force: true }); };
+  const port = await freePort(), dir = mkdtempSync(join(tmpdir(), 'agenda-ui-'));
+  const env = { ...process.env, NT_IGNORE_DOTENV: '1', NODE_ENV: 'test', DEMO_MODE: 'true', PORT: String(port), PUBLIC_URL: `http://localhost:${port}`, ADMIN_URL: '', BASE_URL: '', DB_FILE: join(dir, 'ui.db'), GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' };
+  const proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.js'], { cwd: join(__dirname, '../..'), env, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ok, no) => { proc.stdout.on('data', (d) => String(d).includes('no ar') && ok()); proc.on('exit', () => no(new Error('servidor não subiu'))); });
+  return { base: `http://localhost:${port}`, stop: () => { proc.removeAllListeners('exit'); proc.kill(); } };
+}
+/** PNG liso de verdade, para testar o envio de fotos. */
+function png(w = 64, h = 64) {
+  const raw = Buffer.alloc((w * 3 + 1) * h, 120), chunk = (t, d) => { const b = Buffer.concat([Buffer.from(t), d]), o = Buffer.alloc(8 + d.length + 4); o.writeUInt32BE(d.length); b.copy(o, 4); o.writeUInt32BE(crc32(b), 8 + d.length); return o; };
+  for (let y = 0; y < h; y++) raw[y * (w * 3 + 1)] = 0;
+  const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-/** Rolagem horizontal e alvos de toque visíveis menores que 44 × 44. */
-async function audit(page, vp, where, { touch }) {
-  const r = await page.evaluate((checkTouch) => {
-    const overflow = document.documentElement.scrollWidth - window.innerWidth;
-    const small = [];
-    if (checkTouch) {
-      const sel = 'a[href], button, input:not([type=hidden]), select, textarea, [role=button], summary';
-      for (const el of document.querySelectorAll(sel)) {
-        const st = getComputedStyle(el);
-        if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) === 0) continue;
-        if (el.closest('[hidden], .sr-only, .skip-link, .modal-root:not(.open)')) continue;
-        const box = el.getBoundingClientRect();
-        if (!box.width || !box.height) continue;
-        if (box.bottom < 0 || box.top > innerHeight || box.right < 0 || box.left > innerWidth) continue; // fora da tela
-        let target = box;
-        if ((el.type === 'checkbox' || el.type === 'radio') && el.closest('label')) target = el.closest('label').getBoundingClientRect();
-        if (el.closest('.switch')) target = el.closest('.switch-row, label')?.getBoundingClientRect() || box;
-        if (el.closest('.input') && el.matches('input, select, textarea')) target = el.closest('.input').getBoundingClientRect();
-        if (target.height < 43.5 || target.width < 43.5) small.push(`${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}"${(el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 24)}" ${Math.round(target.width)}×${Math.round(target.height)}`);
-      }
-    }
-    return { overflow, small: [...new Set(small)] };
-  }, touch);
-  if (r.overflow > 1) note(vp, where, `rolagem horizontal de ${r.overflow}px`);
-  for (const s of r.small.slice(0, 8)) note(vp, where, `alvo de toque pequeno: ${s}`);
-}
-
-async function run() {
-  const stop = await startServer();
-  const browser = await chromium.launch();
-  try {
-    for (const [W, H] of VIEWPORTS) {
-      const vp = `${W}x${H}`;
-      const dir = join(OUT, vp);
-      mkdirSync(dir, { recursive: true });
-      const mobile = W < 800;
-      const touch = W <= 768;
-      const narrow = W <= 760; // mesmo breakpoint do CSS (navegação inferior, botão flutuante, cards)
-      const ctx = await browser.newContext({ viewport: { width: W, height: H }, hasTouch: mobile, isMobile: mobile, deviceScaleFactor: 1 });
-      await ctx.route(/https:\/\/(wa\.me|api\.whatsapp\.com)\/.*/, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'WhatsApp (simulado no teste)' }));
-      const page = await ctx.newPage();
-      page.on('pageerror', (e) => note(vp, 'js', e.message));
-      const shot = async (name, { full = false } = {}) => {
-        await page.waitForTimeout(450); // espera animações de abertura terminarem
-        await page.screenshot({ path: join(dir, `${name}.png`), fullPage: full });
-      };
-      const check = (where) => audit(page, vp, where, { touch });
-
-      /* ── SITE ── */
-      await page.goto(`${BASE}/`); await page.waitForSelector('.home-hero');
-      await shot('site-01-inicio'); await check('site/início');
-      await page.click('.hero-cta a[href="#agendar"]');
-      await page.waitForSelector('[data-action=pick-pro]');
-      await shot('site-02-profissional'); await check('site/profissional');
-      await page.click('[data-action=pick-pro] >> nth=0');
-      await page.waitForSelector('[data-action=pick-svc]');
-      await shot('site-03-servico'); await check('site/serviço');
-      await page.click('[data-action=pick-svc] >> nth=0');
-      await page.waitForSelector('.slot.free:not(:disabled)');
-      await page.click('.slot.free:not(:disabled) >> nth=0');
-      await shot('site-04-horario'); await check('site/horário');
-      // Barra fixa não pode cobrir o último horário: rola até o fim e confere se dá para tocar
-      const covered = await page.evaluate(() => {
-        const bar = document.querySelector('.book-bar'); const slots = [...document.querySelectorAll('.slot')];
-        if (!bar || getComputedStyle(bar).position !== 'fixed' || !slots.length) return false;
-        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
-        const last = slots.at(-1).getBoundingClientRect();
-        return last.bottom > bar.getBoundingClientRect().top + 2;
-      });
-      if (covered) note(vp, 'site/horário', 'barra fixa cobre o último horário mesmo rolando até o fim');
-      await page.click('[data-action=take]');
-      await page.waitForSelector('#demo-name');
-      await shot('site-05-login'); await check('site/login');
-      await page.fill('#demo-name', `Cliente ${vp}`);
-      await page.click('#demo-signup button');
-      await page.waitForSelector('#hold-timer');
-      await page.fill('#f-phone', '11987654321');
-      await shot('site-06-confirmar'); await check('site/confirmar');
-      await page.click('[data-action=confirm]');
-      await page.waitForSelector('.success');
-      await shot('site-07-sucesso'); await check('site/sucesso');
-      await page.click('a[href="#meus"]:visible >> nth=0');
-      await page.waitForSelector('.mine-item');
-      await shot('site-08-meus-horarios'); await check('site/meus horários');
-      // Remarcar: escolhe outro horário e confirma a troca
-      await page.click('[data-action=reschedule-mine] >> nth=0');
-      await page.waitForSelector('.day');
-      await page.click('.day:not(.off):not(.selected):not(:disabled) >> nth=0');
-      await page.waitForSelector('.slot.free:not(:disabled)');
-      await page.click('.slot.free:not(:disabled) >> nth=0');
-      await page.click('[data-action=take]');
-      await page.waitForSelector('#hold-timer');
-      await page.click('[data-action=confirm]');
-      await page.waitForSelector('.success h1:has-text("remarcado")');
-      await page.click('a[href="#meus"]:visible >> nth=0');
-      await page.waitForSelector('[data-action=cancel-mine]');
-      await page.click('[data-action=cancel-mine] >> nth=0');
-      await page.waitForSelector('.modal [data-role=yes]');
-      await shot('site-09-cancelar'); await check('site/cancelar');
-      await page.click('.modal [data-role=yes]');
-      await page.waitForTimeout(800);
-      await page.goto(`${BASE}/#perfil`); await page.waitForSelector('.profile-card');
-      await shot('site-10-perfil'); await check('site/perfil');
-
-      /* ── PAINEL ── */
-      await page.goto(`${BASE}/painel/`); await page.waitForSelector('.demo-user');
-      await shot('painel-01-login'); await check('painel/login');
-      await page.click('.demo-user:has-text("Marina Prado")');
-      await page.waitForSelector('#ov .kpis');
-      await page.waitForTimeout(600);
-      await shot('painel-02-visao-geral'); await check('painel/visão geral');
-      await page.goto(`${BASE}/painel/#agenda`); await page.waitForSelector('.date-nav');
-      await page.click('[data-action=day][data-dir="1"]');
-      await page.waitForTimeout(900);
-      await shot('painel-03-agenda'); await check('painel/agenda');
-      if (await page.$('.appt:visible')) {
-        await page.click('.appt:visible >> nth=0');
-      } else {
-        await page.click('.ev:visible >> nth=0');
-      }
-      await page.waitForSelector('.modal .action-grid');
-      await shot('painel-04-atendimento'); await check('painel/atendimento');
-      await page.click('.modal-close');
-      await page.waitForTimeout(300);
-      await page.click(narrow ? '.fab' : '.agenda-tools [data-action=new-booking]');
-      await page.waitForSelector('#cl-search');
-      await page.click('[data-pick=new]');
-      await page.fill('#nc-name', `Walk-in ${vp}`);
-      await page.fill('#nc-phone', `1198${String(W).padStart(3, '0')}${String(H).slice(0, 4)}`);
-      // Procura um dia com horário livre (cada resolução já ocupou alguns)
-      for (let i = 2; i < 14 && !(await page.$('#nb-slots .slot.free')); i++) {
-        const d = new Date(Date.now() + i * 86400_000).toISOString().slice(0, 10);
-        await page.fill('#nb-date', d);
-        await page.dispatchEvent('#nb-date', 'change');
-        await page.waitForTimeout(500);
-      }
-      await page.click('#nb-slots .slot.free >> nth=0');
-      await shot('painel-05-novo-atendimento'); await check('painel/novo atendimento');
-      await page.click('#nb-save');
-      await page.waitForTimeout(1200);
-      if (await page.$('#modal-root #nb-save')) note(vp, 'painel/novo atendimento', `não salvou: ${(await page.$$eval('.toast', (t) => t.map((x) => x.innerText))).join(' | ')}`);
-
-      await page.goto(`${BASE}/painel/#clientes`); await page.waitForSelector(narrow ? '.client-card' : '.clients-table tbody tr');
-      await shot('painel-06-clientes'); await check('painel/clientes');
-      await page.click(narrow ? '.client-card >> nth=0' : '.clients-table tbody tr >> nth=0');
-      await page.waitForSelector('.modal .stat-grid');
-      await shot('painel-07-ficha-cliente'); await check('painel/ficha do cliente');
-      await page.click('.modal-close');
-
-      await page.goto(`${BASE}/painel/#crm`); await page.waitForSelector('.opp');
-      await shot('painel-08-crm'); await check('painel/crm');
-      await page.click('[data-action=toggle-filters]');
-      await shot('painel-09-crm-filtros'); await check('painel/crm filtros');
-      await page.click('[data-action=toggle-filters]');
-      await page.click('.opp [data-action=contact] >> nth=0');
-      await page.waitForSelector('#wa-open');
-      await page.fill('#wa-msg', `Olá! Teste de mensagem editada ${vp} — horários: [link]`);
-      await shot('painel-10-whatsapp'); await check('painel/whatsapp');
-      const href = await page.getAttribute('#wa-open', 'href');
-      const u = new URL(href);
-      if (u.hostname !== 'wa.me' || !/^\/\d{12,13}$/.test(u.pathname) || !u.searchParams.get('text')?.includes(`editada ${vp}`)) note(vp, 'painel/whatsapp', `link inválido: ${href}`);
-      // Abre (nova aba = WhatsApp), volta e registra o resultado
-      const [popup] = await Promise.all([ctx.waitForEvent('page', { timeout: 5000 }).catch(() => null), page.click('#wa-open')]);
-      if (popup) await popup.close();
-      await page.waitForSelector('#rs-status');
-      await shot('painel-11-resultado-contato'); await check('painel/resultado do contato');
-      await page.click('#rs-status [data-v=awaiting]');
-      await page.click('#rs-next [data-d="3"]');
-      await page.click('#rs-save');
-      await page.waitForTimeout(500);
-      await page.click('[data-action=tab][data-tab=espera]');
-      await page.waitForTimeout(700);
-      await shot('painel-12-lista-espera'); await check('painel/lista de espera');
-
-      await page.goto(`${BASE}/painel/#financeiro`); await page.waitForSelector('.kpis');
-      await page.waitForTimeout(500);
-      await shot('painel-13-financeiro'); await check('painel/financeiro');
-      await page.goto(`${BASE}/painel/#comissoes`); await page.waitForSelector('.cm-card');
-      await shot('painel-14-comissoes'); await check('painel/comissões');
-      await page.goto(`${BASE}/painel/#admin`); await page.waitForSelector('.preview-card');
-      await shot('painel-15-administracao'); await check('painel/administração');
-      await page.click('[data-action=tab][data-tab=equipe]');
-      await page.waitForSelector('#inv-form');
-      await shot('painel-16-equipe'); await check('painel/equipe');
-      if (narrow) {
-        await page.click('.bottom-nav [data-action=more]');
-        await page.waitForSelector('.more-list');
-        await shot('painel-17-mais'); await check('painel/mais');
-        await page.click('.modal-close');
-      }
-      await page.goto(`${BASE}/painel/#conta`); await page.waitForSelector('#mfa-card');
-      await shot('painel-18-minha-conta'); await check('painel/minha conta');
-      await ctx.close();
-      console.log(`✓ ${vp}`);
-    }
-
-    /* ── Temas claro e escuro: contraste dos textos (WCAG AA ≥ 4,5:1; títulos grandes ≥ 3:1) ── */
-    for (const [W, H, theme] of [[390, 844, 'light'], [1440, 900, 'light'], [390, 844, 'dark']]) {
-      const vp = `${W}x${H}-${theme === 'light' ? 'claro' : 'escuro'}`;
-      const dir = join(OUT, vp);
-      mkdirSync(dir, { recursive: true });
-      const ctx = await browser.newContext({ viewport: { width: W, height: H }, isMobile: W < 800, hasTouch: W < 800 });
-      await ctx.route(/https:\/\/(wa\.me|api\.whatsapp\.com)\/.*/, (r) => r.fulfill({ status: 200, body: 'ok' }));
-      const page = await ctx.newPage();
-      page.on('pageerror', (e) => note(vp, 'js', e.message));
-      await page.goto(`${BASE}/painel/`); await page.waitForSelector('.demo-user');
-      await page.click('.demo-user:has-text("Marina Prado")'); await page.waitForSelector('#ov .kpis');
-      await page.evaluate((t) => fetch('/api/painel/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: t }) }), theme);
-      const screens = [['site-inicio', `${BASE}/`, '.home-hero'], ['site-horarios', `${BASE}/#agendar`, '.pro-card'], ['painel-visao-geral', `${BASE}/painel/#inicio`, '#ov .kpis'],
-        ['painel-agenda', `${BASE}/painel/#agenda`, '.date-nav'], ['painel-crm', `${BASE}/painel/#crm`, '.opp'], ['painel-clientes', `${BASE}/painel/#clientes`, W < 800 ? '.client-card' : '.clients-table']];
-      for (const [name, url, sel] of screens) {
-        await page.goto(url); await page.waitForSelector(sel); await page.waitForTimeout(500);
-        await page.screenshot({ path: join(dir, `${name}.png`) });
-        const bad = await page.evaluate(() => {
-          const parse = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const [r, g, b, a = 1] = m[1].split(',').map(Number); return { r, g, b, a }; };
-          const lum = ({ r, g, b }) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
-          const bgOf = (el) => {
-            const layers = [];
-            for (let e = el; e; e = e.parentElement) { const c = parse(getComputedStyle(e).backgroundColor); if (c && c.a > 0) { layers.push(c); if (c.a >= 0.95) break; } }
-            let base = { r: 255, g: 255, b: 255 };
-            for (const c of layers.reverse()) base = { r: c.r * c.a + base.r * (1 - c.a), g: c.g * c.a + base.g * (1 - c.a), b: c.b * c.a + base.b * (1 - c.a) };
-            return base;
-          };
-          const out = [];
-          for (const el of document.querySelectorAll('body *')) {
-            if (!el.childNodes.length || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
-            const st = getComputedStyle(el);
-            if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) < 0.9 || el.closest('[disabled], .past, .off, .busy, .sk, .bg-glow')) continue;
-            const r = el.getBoundingClientRect();
-            if (!r.width || r.bottom < 0 || r.top > innerHeight) continue;
-            // Texto sobre gradiente (botões principais, selos): o cálculo por cor sólida não se aplica; conferido nas capturas
-            let grad = false;
-            for (let e = el, i = 0; e && i < 4; e = e.parentElement, i++) if (getComputedStyle(e).backgroundImage.includes('gradient') && getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)') { grad = true; break; }
-            if (grad) continue;
-            const fg = parse(st.color); if (!fg) continue;
-            const bg = bgOf(el);
-            const [a, b] = [lum(fg) + 0.05, lum(bg) + 0.05];
-            const ratio = Math.max(a, b) / Math.min(a, b);
-            const large = parseFloat(st.fontSize) >= 24 || (parseFloat(st.fontSize) >= 18.6 && Number(st.fontWeight) >= 700);
-            if (ratio < (large ? 3 : 4.5)) out.push(`"${el.textContent.trim().slice(0, 30)}" ${ratio.toFixed(2)}:1`);
-          }
-          return [...new Set(out)].slice(0, 6);
-        });
-        for (const b of bad) note(vp, name, `contraste baixo: ${b}`);
-      }
-      await page.evaluate(() => fetch('/api/painel/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: 'dark' }) }));
-      await ctx.close();
-      console.log(`✓ ${vp}`);
-    }
-  } finally {
-    await browser.close();
-    stop();
+function audit([touch, W]) {
+  const out = [], vis = (el) => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !el.closest('.sr, .skip') && r.bottom > 0 && r.top < innerHeight ? r : null; };
+  const over = Math.max(document.documentElement.scrollWidth, innerWidth) - W; // no celular a página larga amplia o innerWidth
+  if (over > 0) out.push(`rolagem horizontal de ${over}px`);
+  const modal = document.querySelector('dialog[open]');
+  if (modal) { const r = modal.getBoundingClientRect(); if (r.top < -1 || r.bottom > innerHeight + 1 || r.width > innerWidth + 1) out.push(`janela maior que a tela (${Math.round(r.width)}×${Math.round(r.height)})`); }
+  const root = modal || document;
+  const name = (el) => `${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]} "${(el.getAttribute('aria-label') || el.textContent || el.name || '').trim().slice(0, 28)}"`;
+  for (const el of root.querySelectorAll('button, a[href], input, select, textarea')) {
+    const r = vis(el);
+    if (!r) continue;
+    const box = (el.closest('label, .with-prefix, .search') || el).getBoundingClientRect();
+    if (touch && !el.closest('p, .notice, td, dd') && (box.height < 43.5 || box.width < 43.5)) out.push(`alvo pequeno ${name(el)} ${Math.round(box.width)}×${Math.round(box.height)}`);
+    if (/^(BUTTON|A)$/.test(el.tagName) && el.scrollWidth > el.clientWidth + 1 && !el.matches('.wev, .ev') && getComputedStyle(el).overflow !== 'visible') out.push(`texto cortado ${name(el)}`);
+    if (!el.matches('a, button') && !el.labels?.length && !el.getAttribute('aria-label') && el.type !== 'hidden') out.push(`campo sem rótulo ${name(el)}`);
   }
-  writeFileSync(join(OUT, 'relatorio.txt'), problems.join('\n') || 'Sem problemas encontrados.');
-  if (problems.length) { console.log(`\n${problems.length} problema(s):\n${problems.join('\n')}`); process.exitCode = 1; }
-  else console.log('\nSem problemas: sem rolagem horizontal, alvos de toque ≥ 44 px, contraste AA nos dois temas, sem erros de JS.');
+  // Palavra partida no meio e opção de lista cortada
+  const ctx = document.createElement('canvas').getContext('2d');
+  for (const el of root.querySelectorAll('*')) {
+    const s = getComputedStyle(el), own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').trim();
+    const txt = el.tagName === 'SELECT' ? el.selectedOptions[0]?.text : own;
+    if (!txt || !vis(el) || el.closest("code, .sr, option, .cardy thead")) continue;
+    ctx.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;  ctx.letterSpacing = s.letterSpacing === "normal" ? "0px" : s.letterSpacing;
+    const room = (/inline/.test(s.display) && el.tagName !== 'SELECT' ? (el.parentElement.closest(':not(span):not(b):not(small)') || el.parentElement) : el), rs = getComputedStyle(room), w = room.clientWidth - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight);
+    const need = Math.max(...(el.tagName === 'SELECT' ? [txt] : txt.split(/\s+/).filter((x) => x.length < 22 && !/[@/]/.test(x))).map((x) => ctx.measureText(x).width), 0);
+    if (w > 0 && need > w + 2) out.push(`texto cortado ou quebrado ${name(el)}`);
+  }
+  // Contraste do texto visível sobre o fundo sólido mais próximo
+  const rgb = (c) => (c.match(/[\d.]+/g) || []).map(Number), lum = (c) => c.slice(0, 3).map((x) => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }).reduce((s, x, i) => s + x * [.2126, .7152, .0722][i], 0);
+  const seen = new Set();
+  for (const el of root.querySelectorAll('*')) {
+    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || !vis(el) || el.closest(':disabled, .off, [aria-hidden=true], .past')) continue;
+    const s = getComputedStyle(el); let bg = [255, 255, 255];
+    for (let e = el; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length === 3 || c[3] > .95) { bg = c; break; } }
+    const [a, b] = [lum(rgb(s.color)) + .05, lum(bg) + .05], ratio = Math.max(a, b) / Math.min(a, b), big = parseFloat(s.fontSize) >= 24 || (parseFloat(s.fontSize) >= 18.6 && s.fontWeight >= 700);
+    const key = `${s.color}|${bg}`;
+    if (ratio < (big ? 3 : 4.5) && !seen.has(key)) { seen.add(key); out.push(`contraste ${ratio.toFixed(2)} em ${name(el)}`); }
+  }
+  return [...new Set(out)].slice(0, 12);
 }
 
-run().catch((e) => { console.error(e); process.exit(1); });
+async function run(W, browser) {
+  const H = SIZES[W] || 800, server = await startServer(), B = server.base, dir = join(OUT, String(W)), phone = W < 768, touch = W <= 768;
+  mkdirSync(dir, { recursive: true });
+  let n = 0;
+  const say = (where, what) => problems.push(`[${W}] ${where}: ${what}`);
+  const open = async () => {
+    const c = await browser.newContext({ viewport: { width: W, height: H }, isMobile: phone, hasTouch: touch, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
+    await c.route(/^https?:\/\/(?!localhost)/, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'externo' }));
+    const p = await c.newPage();
+    p.setDefaultTimeout(9000);
+    p.on('pageerror', (e) => say(p.url(), `erro JS: ${e.message}`));
+    p.on('console', (m) => m.type() === 'error' && say(p.url(), `console: ${m.text()} ${m.location().url}`));
+    return p;
+  };
+  const check = async (p, name) => { await p.waitForTimeout(260); for (const x of await p.evaluate(audit, [touch, W])) say(name, x); await p.screenshot({ path: join(dir, `${String(++n).padStart(2, '0')}-${name}.png`) }); };
+  const expect = async (p, sel, what) => { try { await p.waitForSelector(sel); } catch { say(what, `não apareceu: ${sel}`); throw new Error(`${what}: ${sel}`); } };
+  const goto = async (p, path, sel) => { await p.goto(`${B}${path}`); await expect(p, sel, path); };
+  const toast = async (p, text) => expect(p, `.toast:has-text("${text}")`, `aviso "${text}"`);
+  const flows = {
+    async cliente() {
+      const p = await open();
+      await goto(p, '/', '.hero h1'); await check(p, 'cliente-inicio');
+      if (/admin|financeiro|comiss|dashboard/i.test(await p.innerText('body'))) say('cliente', 'texto interno visível para o consumidor');
+      await p.click('[data-service=corte]'); await expect(p, '[data-pro=any]', 'profissional'); await check(p, 'cliente-profissional');
+      await p.click('[data-pro=any]'); await expect(p, '.time', 'horários'); await p.click('.day:not(:disabled):not([aria-pressed=true]) >> nth=2'); await p.click('.time >> nth=0'); await check(p, 'cliente-horario');
+      await p.click('[data-take]:visible'); await expect(p, '#dn', 'login'); await check(p, 'cliente-login');
+      await p.fill('#dn', 'Paula Teste'); await p.click('dialog [type=submit]'); await expect(p, '#count b', 'reserva');
+      await p.click('[form=confirm]:visible'); await expect(p, '.field .error', 'erro de telefone vazio');
+      await p.fill('[name=phone]', '11900007777'); await p.check('[name=consent]'); await check(p, 'cliente-confirmar');
+      await p.reload(); await expect(p, '#count b', 'reserva retomada ao recarregar'); await p.fill('[name=phone]', '11900007777'); await p.check('[name=consent]');
+      await p.click('[form=confirm]:visible'); await expect(p, '.done-mark', 'confirmado'); await check(p, 'cliente-confirmado');
+      await p.click('main a[href="#/agendamentos"]'); await expect(p, '[data-move]', 'meus agendamentos'); await check(p, 'cliente-agendamentos');
+      await p.click('[data-move]'); await expect(p, '.time', 'remarcar'); await p.click('.day:not(:disabled):not([aria-pressed=true]) >> nth=3'); await p.click('.time >> nth=1'); await p.click('[data-take]:visible'); await expect(p, '#count b', 'remarcação'); await p.click('[form=confirm]:visible'); await expect(p, 'h1:has-text("Horário remarcado")', 'remarcado');
+      await p.click('main a[href="#/agendamentos"]'); await p.click('[data-cancel]'); await expect(p, '[data-yes]', 'confirmar cancelamento'); await check(p, 'cliente-cancelar'); await p.click('[data-yes]'); await toast(p, 'Horário cancelado');
+      await goto(p, '/#/perfil', '#consent'); if (!await p.isChecked('#consent')) say('perfil', 'autorização dada no agendamento não apareceu'); await check(p, 'cliente-perfil');
+      await p.click('#out'); await expect(p, '[data-login]', 'saiu');
+      if (await p.evaluate(() => Object.keys(sessionStorage).length) || (await p.innerText('body')).includes('Paula')) say('cliente', 'dados da conta anterior sobraram depois de sair');
+      await p.context().close();
+    },
+    async admin() {
+      const p = await open();
+      await goto(p, '/admin/', '[data-id]'); await check(p, 'admin-login'); await p.click('[data-id]:has-text("Marina")');
+      await expect(p, '.amount b:has-text("R$")', 'dashboard com valores'); await check(p, 'admin-dashboard');
+      await p.click('[data-pending]'); await expect(p, '[data-st=completed]', 'baixas'); await check(p, 'admin-baixas'); const before = await p.locator('[data-row]').count(); await p.click('[data-st=completed] >> nth=0'); await p.waitForFunction((k) => document.querySelectorAll('[data-row]').length < k, before); await p.click('dialog [data-close] >> nth=0');
+      await goto(p, '/admin/#/agenda', '.strip'); await p.click('[data-go="1"]'); await expect(p, '[data-appt]', 'agenda do dia'); await check(p, 'admin-agenda-dia');
+      await p.click('[data-appt] >> nth=0'); await expect(p, 'dialog .kv', 'detalhe'); await check(p, 'admin-atendimento'); await p.click('[data-x=reschedule]'); await expect(p, 'dialog .time', 'remarcar'); await check(p, 'admin-remarcar'); await p.click('dialog .time >> nth=0'); await p.click('dialog [type=submit]'); await toast(p, 'Remarcado');
+      await p.click('[data-v=week]'); await expect(p, W >= 1024 ? '.week [data-appt]' : '.stack [data-appt]', 'semana'); await check(p, 'admin-agenda-semana');
+      await p.click('[data-new]:visible'); await expect(p, '#q', 'novo agendamento'); await p.click('dialog [type=submit]'); await expect(p, 'dialog .error', 'validação'); await p.click('dialog [data-new]'); await p.fill('dialog [name=name]', 'Cliente Balcão'); await p.fill('dialog [name=phone]', '11900006666'); await p.selectOption('dialog [name=serviceId]', 'barba');
+      const day = await p.evaluate(() => { const d = new Date(Date.now() + 6 * 864e5); return d.toLocaleDateString('sv-SE'); });
+      await p.fill('dialog [name=day]', day); await p.waitForTimeout(400); await p.click('dialog .time >> nth=0'); await check(p, 'admin-novo-agendamento'); await p.click('dialog [type=submit]'); await toast(p, 'Agendado');
+      await goto(p, '/admin/#/clientes', '#list a'); await check(p, 'admin-clientes'); await p.fill('#q', 'joao martins'); await p.waitForFunction(() => document.querySelectorAll('#list li').length === 1); await p.click('#list a'); await expect(p, 'text=Retorno atrasado em 8 dias', 'exemplo do João'); await check(p, 'admin-cliente');
+      await p.click('[data-contact]'); await expect(p, '#wa', 'contato'); await p.fill('[name=message]', 'Olá, João! Vamos agendar? ção & 1'); const href = new URL(await p.getAttribute('#wa', 'href')); if (href.host !== 'wa.me' || href.pathname !== '/5511900000001' || href.searchParams.get('text') !== 'Olá, João! Vamos agendar? ção & 1') say('whatsapp', `link errado: ${href}`); await check(p, 'admin-whatsapp');
+      await p.click('#wa'); await expect(p, '[data-s=contacted]', 'resultado'); await p.bringToFront(); await check(p, 'admin-resultado'); await p.click('[data-s=contacted]'); await toast(p, 'Contato registrado');
+      await goto(p, '/admin/#/crm', '[data-contact]'); await check(p, 'admin-crm'); await p.click('[data-v=espera]'); await expect(p, '[data-add]', 'espera'); await check(p, 'admin-espera');
+      await goto(p, '/admin/#/servicos', '#list [data-id]'); await check(p, 'admin-servicos'); await p.click('#new'); await expect(p, 'dialog [name=price]', 'form serviço'); await p.fill('[name=name]', 'Hidratação'); await p.click('dialog [type=submit]'); await expect(p, '.error:has-text("preço")', 'preço obrigatório'); await p.fill('[name=price]', '35,50'); await check(p, 'admin-servico-form'); await p.click('dialog [type=submit]'); await expect(p, '#list :text("R$ 35,50")', 'serviço salvo');
+      await goto(p, '/admin/#/produtos', '#list [data-id]'); await check(p, 'admin-produtos'); await p.click('#new'); await p.setInputFiles('dialog input[type=file]', { name: 'f.png', mimeType: 'image/png', buffer: png() }); await toast(p, 'Imagem enviada'); await p.fill('[name=name]', 'Cera'); await p.fill('[name=price]', '29,90'); await check(p, 'admin-produto-form'); await p.click('dialog [type=submit]'); await expect(p, '#list img', 'produto com foto');
+      await goto(p, '/admin/#/colaboradores', '#list a'); await check(p, 'admin-colaboradores'); await p.click('#list a >> nth=0'); await expect(p, '.hours-edit', 'ficha'); await check(p, 'admin-colaborador'); for (const s of ['.hours-edit', '[name=commission]', '[name=email]']) { await p.locator(s).scrollIntoViewIfNeeded(); await check(p, `admin-colaborador${s.replace(/\W+/g, '-')}`); }
+      await p.fill('[name=title]', 'Barbeiro sênior'); await p.click('main [type=submit]'); await toast(p, 'Colaborador salvo'); await expect(p, ':text("Barbeiro sênior")', 'especialidade salva');
+      await goto(p, '/admin/#/financeiro', '.amount b:has-text("R$")'); await expect(p, '.cardy tbody tr', 'comissões'); await check(p, 'admin-financeiro'); await p.click('[data-v=week]'); await p.waitForTimeout(300); await p.locator('.cardy').scrollIntoViewIfNeeded(); await check(p, 'admin-comissoes');
+      for (const s of ['', '/marca', '/contato', '/horario', '/agendamento', '/crm', '/acessos', '/registro']) { await goto(p, `/admin/#/configuracoes${s}`, s ? '#sec form, #sec ul' : 'main ul'); await check(p, `admin-config${s.replace('/', '-')}`); }
+      await goto(p, '/admin/#/configuracoes/marca', '[name=headline]'); await p.fill('[name=headline]', `Teste ${W}`); await p.evaluate(() => { const i = document.querySelector('[name=brandColor]'); i.value = '#f2c94c'; i.dispatchEvent(new Event('input', { bubbles: true })); }); await p.click('main [type=submit]'); await toast(p, 'Marca atualizada'); await check(p, 'admin-marca-amarela');
+      const v = await open(); await goto(v, '/', `h1:has-text("Teste ${W}")`); await expect(v, ':text("Hidratação")', 'serviço novo no site'); await check(v, 'cliente-marca-amarela'); await v.context().close();
+      await goto(p, '/admin/#/mais', '#out'); if (phone) await check(p, 'admin-mais'); await goto(p, '/admin/#/conta', '#mfa'); await check(p, 'admin-conta');
+      await goto(p, '/equipe/', '.stats'); if (!p.url().includes('/admin/')) say('admin', 'administrador ficou na área do colaborador');
+      await p.click(phone ? '#nav a[href="#/mais"]' : '#side a[href="#/conta"]'); await p.click('#out'); await expect(p, '[data-id]', 'saiu da equipe'); await p.context().close();
+      const r = await open(); await goto(r, '/admin/', '[data-id]'); await r.click('[data-id]:has-text("Júlia")'); await expect(r, '.stats', 'recepção'); if (/Faturamento|Ticket|Comiss/.test(await r.innerText('main'))) say('recepção', 'vê valores financeiros'); await check(r, 'recepcao-dashboard'); await r.context().close();
+    },
+    async colaborador() {
+      const p = await open();
+      await goto(p, '/equipe/', '[data-id]'); await check(p, 'colab-login'); await p.click('[data-id]:has-text("Rafael")'); await expect(p, '.next-card .big', 'próximo cliente'); await check(p, 'colab-proximos');
+      if (/Léo|Bia Kuroda|Faturamento|Clientes|CRM/.test(await p.innerText('body'))) say('colaborador', 'vê informação de fora da própria agenda');
+      const done = p.locator('[data-close-appt]'); if (await done.count()) { await done.first().click(); await toast(p, 'Atendimento concluído'); }
+      await goto(p, '/equipe/#/agenda', '.strip'); await p.click('[data-day] >> nth=6'); await expect(p, '#list > *', 'dia'); await p.click('[data-new]'); await expect(p, 'dialog [name=from]', 'bloqueio'); await check(p, 'colab-bloquear');
+      await p.fill('dialog [name=day]', await p.evaluate(() => new Date(Date.now() + 12 * 864e5).toLocaleDateString('sv-SE'))); await p.selectOption('[name=from]', '20:00'); await p.selectOption('[name=to]', '20:30'); await p.click('dialog [type=submit]'); await toast(p, 'Horário bloqueado'); await check(p, 'colab-agenda');
+      await goto(p, '/equipe/#/historico', '[data-appt]'); await check(p, 'colab-historico'); await goto(p, '/equipe/#/comissoes', '.amount b:has-text("R$")'); await check(p, 'colab-comissoes'); await goto(p, '/equipe/#/perfil', '#mfa'); await check(p, 'colab-perfil');
+      const st = (await p.context().request.get(`${B}/api/staff/finance`)).status(); if (st !== 403) say('colaborador', `financeiro respondeu ${st}`);
+      await p.context().close();
+    },
+  };
+  // Em sequência: cada fluxo usa os dados do servidor desta largura
+  for (const [name, f] of Object.entries(flows)) try { await f(); } catch (e) { say(name, `fluxo interrompido: ${e.message.replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 12).join(' | ').slice(0, 700)} em ${e.stack.match(/ui\.e2e\.cjs:(\d+)/)?.[1]}`); for (const c of browser.contexts()) if (c.pages().some((x) => x.url().startsWith(B))) { await c.pages()[0].screenshot({ path: join(dir, `falha-${name}.png`) }).catch(() => {}); await c.close(); } }
+  server.stop();
+  console.log(`${W} px: ${n} telas`);
+}
+
+(async () => {
+  const browser = await chromium.launch(), queue = [...widths];
+  await Promise.all(Array.from({ length: Math.min(queue.length, Math.max(1, cpus().length)) }, async () => { while (queue.length) await run(queue.shift(), browser); }));
+  await browser.close();
+  mkdirSync(OUT, { recursive: true });
+  writeFileSync(join(OUT, 'relatorio.txt'), problems.join('\n') || 'Sem problemas.');
+  console.log(problems.length ? `\n${problems.length} problema(s):\n${problems.join('\n')}` : '\nSem problemas em nenhuma largura.');
+  process.exitCode = problems.length ? 1 : 0;
+})();

@@ -24,7 +24,8 @@ export function scheduleUpsert(b, previous = null) {
   const pro = proUser(b.pro_id);
   if (previous && previous.pro_id !== b.pro_id) {
     const old = proUser(previous.pro_id);
-    if (old && previous.gcal_pro_event) enqueue(b.id, 'pro', 'delete', old.id, previous.gcal_pro_event);
+    // Também sem evento confirmado: a criação pode estar na fila ou em andamento (enqueue descarta a pendente)
+    if (old && (previous.gcal_pro_event || isLinked(old))) enqueue(b.id, 'pro', 'delete', old.id, previous.gcal_pro_event);
     db.prepare('UPDATE bookings SET gcal_pro_event = NULL WHERE id = ?').run(b.id);
   }
   if (isLinked(pro)) enqueue(b.id, 'pro', 'upsert', pro.id);
@@ -40,12 +41,16 @@ export function scheduleDelete(b) {
   if (isLinked(client)) enqueue(b.id, 'client', 'delete', client.id, b.gcal_client_event);
 }
 
-/** Reconectou a agenda: envia os próximos horários que ainda não estão lá. */
+/** Reconectou a agenda: acerta os próximos horários, inclusive o que foi remarcado ou cancelado enquanto estava desconectada. */
 export function requeueFor(userId) {
   const now = Date.now();
   const pro = db.prepare('SELECT pro_id FROM staff WHERE user_id = ? AND active = 1').get(userId)?.pro_id;
-  const rows = db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND status = 'confirmed' AND start > ? AND ((pro_id = ? AND gcal_pro_event IS NULL) OR (client_id = ? AND gcal_client_event IS NULL))`).all(EST, now, pro || '', userId);
-  for (const b of rows) enqueue(b.id, b.pro_id === pro ? 'pro' : 'client', 'upsert', userId);
+  const rows = db.prepare("SELECT * FROM bookings WHERE establishment_id = ? AND status IN ('confirmed', 'cancelled') AND start > ? AND (pro_id = ? OR client_id = ?)").all(EST, now, pro || '', userId);
+  for (const b of rows) {
+    const target = b.pro_id === pro ? 'pro' : 'client', event = b[column[target]];
+    if (b.status === 'confirmed') enqueue(b.id, target, 'upsert', userId);
+    else if (event) enqueue(b.id, target, 'delete', userId, event);
+  }
   db.prepare("UPDATE sync_jobs SET status = 'pending', attempts = 0, next_at = ? WHERE user_id = ? AND status = 'failed'").run(now, userId);
   kick();
 }
@@ -74,14 +79,16 @@ async function run(job) {
     return;
   }
   if (!b || b.status === 'cancelled') return;
+  if (job.target === 'pro' && proUser(b.pro_id)?.id !== user.id) return; // mudou de colaborador: não é mais desta agenda
   const id = b[col] || eventId(b.id, job.target, user.id);
   await upsertEvent(user, id, eventBody(b, job.target === 'client'));
-  db.prepare(`UPDATE bookings SET ${col} = ? WHERE id = ?`).run(id, b.id);
+  db.prepare(`UPDATE bookings SET ${col} = ? WHERE id = ? AND pro_id = ?`).run(id, b.id, b.pro_id); // pode ter mudado de colaborador durante o envio
 }
 
 let running = null;
 export function processQueue() {
   running ??= (async () => {
+    await null; // com a fila vazia o bloco terminaria antes da atribuição e `running` ficaria preso para sempre
     try {
       for (let i = 0; i < 200; i++) {
         const job = db.prepare("SELECT * FROM sync_jobs WHERE status = 'pending' AND next_at <= ? ORDER BY next_at LIMIT 1").get(Date.now());

@@ -1,8 +1,9 @@
-// Telefones, links oficiais do WhatsApp e modelos de mensagem.
+// Telefones, links oficiais do WhatsApp, modelos de mensagem e regras de validação (funções puras).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { formatPhone, normalizePhone } from '../server/phone.js';
-import { missingVariables, renderTemplate, waLink } from '../server/whatsapp.js';
+import { firstName, renderTemplate, VARIABLES, waLink } from '../server/whatsapp.js';
+import { parse, v } from '../server/validate.js';
 import { DEFAULT_TEMPLATES } from '../server/defaults.js';
 
 test('normalização de telefones brasileiros para E.164', () => {
@@ -37,11 +38,24 @@ test('link oficial wa.me: só dígitos e texto codificado', () => {
   assert.throws(() => waLink('123', 'x'));
 });
 
-test('modelos: variáveis substituídas, faltantes ficam visíveis para revisão', () => {
-  const recovery = DEFAULT_TEMPLATES.find((t) => t.reason === 'recovery').body;
-  const out = renderTemplate(recovery, { primeiro_nome: 'Ana', empresa: 'Navalha & Tinta', link_agendamento: 'https://n.example/?r=t' });
-  assert.equal(out, 'Olá, Ana! Tudo bem? Já faz um tempinho desde seu último atendimento aqui na Navalha & Tinta. Caso queira renovar o visual, você pode conferir nossos horários disponíveis: https://n.example/?r=t');
-  const conf = renderTemplate(DEFAULT_TEMPLATES.find((t) => t.reason === 'confirmation').body, { primeiro_nome: 'Ana', empresa: 'X' });
-  assert.deepEqual(missingVariables(conf), ['data', 'hora']);
-  assert.equal(DEFAULT_TEMPLATES.length, 4);
+test('modelos: variáveis substituídas; as desconhecidas ficam visíveis para revisão', () => {
+  assert.equal(renderTemplate('Oi [primeiro_nome], [nada] em [data]', { primeiro_nome: 'Ana', data: '' }), 'Oi Ana, [nada] em ');
+  assert.equal(renderTemplate('[nome]', { nome: '$& [data]' }), '$& [data]', 'o nome do cliente não é interpretado como modelo');
+  for (const reason of ['recovery', 'confirmation', 'slot_freed']) {
+    const t = DEFAULT_TEMPLATES.find((x) => x.reason === reason), all = Object.fromEntries(Object.keys(VARIABLES).map((k) => [k, 'x']));
+    assert.ok(!renderTemplate(t.body, all).includes('['), `${reason} só usa variáveis que existem`);
+  }
+  assert.deepEqual([firstName('  Ana Maria '), firstName(''), firstName(null)], ['Ana', '', '']);
+});
+
+test('validação: nada é convertido por sorte', () => {
+  const num = v.number(0, 100), bad = [null, undefined, '', ' ', [], [5], {}, '5', '5abc', true, NaN, Infinity, -1, 101];
+  for (const x of bad) assert.ok(num(x).error, String(x));
+  assert.deepEqual([num(0).value, num(10.005).value, num(99.999).value], [0, 10.01, 100]);
+  assert.ok(v.int(1, 5)(1.5).error && v.bool()('true').error && v.date()('2027-02-29').error && v.date()('2028-02-29').value);
+  assert.equal(v.text(20)('a\u0000b\u202Ec\n').value, 'abc');
+  for (const x of ['javascript:alert(1)', 'http://x.com', '//x.com', 'x.com', null]) assert.ok(v.url()(x).error, String(x));
+  assert.throws(() => parse([], {}), { status: 400 });
+  assert.throws(() => parse({ a: 'x' }, { a: v.bool(), b: v.id() }, { required: ['b'] }), (e) => e.status === 400 && Object.keys(e.fields).join() === 'a,b');
+  assert.deepEqual(parse(JSON.parse('{"__proto__": {"a": true}, "x": 1}'), { a: v.bool() }), {}, 'só campos próprios e conhecidos');
 });

@@ -58,6 +58,8 @@ function migrate() {
     });
     log.info('db.migration', { version: m.version, name: m.name });
   }
+  // Páginas livres ainda guardariam os tokens em texto puro das versões anteriores: reescreve o arquivo sem elas
+  if (applied.size || v2Existing) db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);');
   const broken = db.prepare('PRAGMA foreign_key_check').all();
   if (broken.length) log.warn('db.foreign_keys', { broken: broken.slice(0, 5) });
 }
