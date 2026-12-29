@@ -4,7 +4,7 @@
 import { audit } from './audit.js';
 import { findOrCreateClient } from './clients.js';
 import { config } from './config.js';
-import { commissionResolver, db, EST, getCategories, getPro, getPros, getService, getSettings, sha256, tx, uid } from './db.js';
+import { commissionOf, commissionResolver, db, EST, getCategories, getPro, getPros, getService, getSettings, sha256, tx, uid } from './db.js';
 import { broadcast } from './events.js';
 import { busyIntervals, isLinked } from './google.js';
 import { HttpError } from './http-error.js';
@@ -507,7 +507,7 @@ function setStatus(b, status) {
   if (status === 'completed') {
     // Se já foi congelada antes (baixa desfeita e refeita), mantém a original
     const pct = b.commission_pct ?? commissionResolver(EST)(b.pro_id, b.service_id);
-    db.prepare("UPDATE bookings SET status = 'completed', completed_at = ?, commission_pct = ?, commission_value = ? WHERE id = ?").run(Date.now(), pct, Math.round(b.price * pct) / 100, b.id);
+    db.prepare("UPDATE bookings SET status = 'completed', completed_at = ?, commission_pct = ?, commission_value = ? WHERE id = ?").run(Date.now(), pct, commissionOf(b.price, pct), b.id);
   } else db.prepare('UPDATE bookings SET status = ?, completed_at = NULL WHERE id = ?').run(status, b.id);
 }
 

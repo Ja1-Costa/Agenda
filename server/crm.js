@@ -16,15 +16,17 @@ export const REASONS = { recovery: 'Convite para voltar', confirmation: 'Lembret
 export function returns(ctx, q) {
   requirePerm(ctx, 'crm.use');
   const { rows, rules } = clientIndex();
-  const pool = [...rows.values()].filter((r) => ['overdue', 'due_soon', 'inactive'].includes(r.a.cls)
-    && (!q.get('pro') || r.a.habitualPro === q.get('pro')) && (!q.get('service') || r.a.habitualService === q.get('service')));
+  const service = q.get('service') || null;
+  // Com filtro de serviço vale a situação daquele serviço; sem filtro, a que mais pede atenção
+  const situation = (r) => (service ? r.a.services.find((x) => x.serviceId === service)?.cls : r.a.cls);
+  const pool = [...rows.values()].filter((r) => ['overdue', 'due_soon', 'inactive'].includes(situation(r)) && (!q.get('pro') || r.a.habitualPro === q.get('pro')));
   const cls = ['overdue', 'due_soon', 'inactive'].includes(q.get('cls')) ? q.get('cls') : 'overdue';
-  const list = pool.filter((r) => r.a.cls === cls).map((r) => summarize(r, rules, ctx.perms.has('finance.view')));
+  const list = pool.filter((r) => situation(r) === cls).map((r) => summarize(r, rules, ctx.perms.has('finance.view'), service));
   // Primeiro quem pode ser contatado; depois os atrasos mais recentes, que têm mais chance de voltar
   const rank = (c) => (c.contact.ok ? (c.contact.warning ? 1 : 0) : 2);
   list.sort((a, b) => rank(a) - rank(b) || a.daysLate - b.daysLate || b.visits - a.visits);
   const limit = Math.min(Math.max(Number(q.get('limit')) || 30, 1), 200);
-  return { cls, total: list.length, counts: Object.fromEntries(['overdue', 'due_soon', 'inactive'].map((k) => [k, pool.filter((r) => r.a.cls === k).length])), classes: CLASSES, items: list.slice(0, limit), results: results(rules, ctx.perms.has('finance.view')) };
+  return { cls, total: list.length, counts: Object.fromEntries(['overdue', 'due_soon', 'inactive'].map((k) => [k, pool.filter((r) => situation(r) === k).length])), classes: CLASSES, items: list.slice(0, limit), results: results(rules, ctx.perms.has('finance.view')) };
 }
 
 /** Quanto os contatos dos últimos 30 dias renderam (agendou até N dias depois do contato). */
@@ -53,7 +55,7 @@ const templates = () => db.prepare('SELECT * FROM message_templates WHERE establ
 /** 1) Sugere a mensagem. A interação nasce "pendente" e some em um dia se ninguém abrir o WhatsApp. */
 export function prepareContact(ctx, body) {
   requirePerm(ctx, 'crm.use');
-  const f = parse(body, { clientId: v.id(), reason: v.oneOf(Object.keys(REASONS)), bookingId: v.nullable(v.id()), offerId: v.nullable(v.id()) }, { required: ['clientId'] });
+  const f = parse(body, { clientId: v.id(), reason: v.oneOf(Object.keys(REASONS)), bookingId: v.nullable(v.id()), offerId: v.nullable(v.id()), serviceId: v.nullable(v.id()) }, { required: ['clientId'] });
   const reason = f.reason || 'recovery';
   const { rows, rules } = clientIndex();
   const row = rows.get(f.clientId);
@@ -71,10 +73,12 @@ export function prepareContact(ctx, body) {
   const tpl = list.find((x) => x.reason === reason) || list[0];
   const ref = offer || booking;
   const at = ref && new Date(ref.start);
+  // O convite fala do serviço que está para voltar, não do último que a pessoa fez
+  const back = row.a.services.find((x) => x.serviceId === (f.serviceId || row.a.service)), about = reason === 'recovery' && back ? back.serviceId : row.a.lastService;
   const vars = {
     primeiro_nome: firstName(row.client.name), nome: row.client.name, empresa: getSettings(EST).name,
-    profissional: getPro(EST, ref?.pro_id || row.a.habitualPro || '')?.name || '', ultimo_servico: (getService(EST, row.a.lastService || '')?.name || '').toLowerCase(),
-    link_agendamento: `${config.publicOrigin}/?r=${t}`, dias_desde_ultimo: row.a.daysSince ?? '',
+    profissional: getPro(EST, ref?.pro_id || back?.proId || row.a.habitualPro || '')?.name || '', ultimo_servico: (getService(EST, about || '')?.name || '').toLowerCase(),
+    link_agendamento: `${config.publicOrigin}/?r=${t}`, dias_desde_ultimo: back?.daysSince ?? row.a.daysSince ?? '',
     data: at ? at.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' }) : '', hora: at ? at.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '',
   };
   tx(() => {
@@ -82,7 +86,7 @@ export function prepareContact(ctx, body) {
     db.prepare("INSERT INTO crm_interactions (id, establishment_id, client_id, user_id, reason, template_id, status, waitlist_offer_id, created_at, updated_at) VALUES (?,?,?,?,?,?, 'pending', ?,?,?)")
       .run(id, EST, row.client.id, ctx.user.id, reason, tpl?.id || null, offer?.id || null, now, now);
     db.prepare('INSERT INTO tracking_links (token_hash, establishment_id, interaction_id, client_id, pro_id, service_id, slot_start, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(sha256(t), EST, id, row.client.id, offer?.pro_id || row.a.habitualPro, offer?.service_id || row.a.habitualService, offer?.start || null, now, now + 30 * DAY);
+      .run(sha256(t), EST, id, row.client.id, offer?.pro_id || back?.proId || row.a.habitualPro, offer?.service_id || back?.serviceId || row.a.habitualService, offer?.start || null, now, now + 30 * DAY);
   });
   return {
     interactionId: id, warning: state.warning || null, templateId: tpl?.id || null, message: tidy(renderTemplate(tpl?.body || '', vars)),

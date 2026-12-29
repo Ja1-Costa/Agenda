@@ -70,3 +70,31 @@ test('determinístico e sem depender da ordem de entrada', () => {
   assert.deepEqual(analyze(EVERY20, services, rules, D('2026-12-01')), analyze([...EVERY20].reverse(), services, rules, D('2026-12-01')));
   assert.ok(Object.keys(CLASSES).includes('overdue'));
 });
+
+/* ═════ Por serviço (1.1) ═════ */
+test('serviços com periodicidades diferentes não se misturam: A a cada 15 dias, B a cada 90', () => {
+  const s = new Map([['a', { expected_days: 20, price: 50 }], ['b', { expected_days: 60, price: 300 }]]), v = (id, dates) => dates.map((d) => ({ start: D(d), serviceId: id, proId: 'p', price: 10 }));
+  const list = [...v('a', ['2026-09-01', '2026-09-16', '2026-10-01', '2026-10-16', '2026-10-31']), ...v('b', ['2026-03-05', '2026-06-03', '2026-09-01'])];
+  const a = analyze(list, s, rules, D('2026-11-10')), by = Object.fromEntries(a.services.map((x) => [x.serviceId, x]));
+  assert.deepEqual([by.a.interval, by.b.interval], [15, 90], 'cada serviço tem a própria frequência');
+  assert.deepEqual([by.a.cls, by.b.cls], ['due_soon', 'recurring']);
+  assert.equal(by.b.nextExpected, D('2026-11-30'));
+  assert.deepEqual([a.service, a.interval, a.cls], ['a', 15, 'due_soon'], 'o resumo mostra o serviço que pede atenção');
+  const late = analyze(list, s, rules, D('2026-12-10'));
+  assert.deepEqual(late.services.filter((x) => x.cls === 'overdue').map((x) => [x.serviceId, x.daysLate]).sort(), [['a', 25], ['b', 10]]);
+});
+
+test('horário já marcado para o serviço tira só aquele serviço da lista de retorno', () => {
+  const s = new Map([['a', { expected_days: 15 }], ['b', { expected_days: 30 }]]), v = (id, d) => ({ start: D(d), serviceId: id, proId: 'p', price: 10 });
+  const list = [v('a', '2026-10-01'), v('b', '2026-09-20')], now = D('2026-11-05');
+  assert.equal(analyze(list, s, rules, now).services.filter((x) => x.cls === 'overdue').length, 2);
+  const a = analyze(list, s, rules, now, new Set(['a']));
+  assert.deepEqual([a.service, a.cls, a.services.find((x) => x.serviceId === 'a').booked], ['b', 'overdue', true], 'marcou A: B continua atrasado');
+  assert.equal(analyze(list, s, rules, now, new Set(['a', 'b'])).cls, 'recurring', 'tudo marcado: ninguém para chamar');
+});
+
+test('pouco histórico é estimativa por serviço, mesmo com muitas visitas em outro', () => {
+  const s = new Map([['a', { expected_days: 20 }], ['b', { expected_days: 45 }]]), v = (id, d) => ({ start: D(d), serviceId: id, proId: 'p', price: 10 });
+  const a = analyze([v('a', '2026-09-01'), v('a', '2026-09-19'), v('a', '2026-10-07'), v('b', '2026-10-07')], s, rules, D('2026-10-10'));
+  assert.deepEqual(a.services.map((x) => [x.serviceId, x.interval, x.intervalSource, x.visits]), [['a', 18, 'historico', 3], ['b', 45, 'servico', 1]]);
+});

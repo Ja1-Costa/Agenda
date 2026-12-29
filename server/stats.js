@@ -4,7 +4,7 @@
 //   em aberto — confirmados cujo horário passou e ninguém deu baixa (não entram em nenhum dos dois).
 import { pendingClose, toPublicBooking } from './booking.js';
 import { returnStats } from './crm.js';
-import { commissionResolver, db, EST, getPros } from './db.js';
+import { commissionOf, commissionResolver, db, EST, getPros } from './db.js';
 import { HttpError } from './http-error.js';
 import { requirePerm } from './permissions.js';
 import { syncProblems } from './sync.js';
@@ -13,6 +13,8 @@ import { addDays, dayKey, parseDay, startOfDay, startOfWeek, toMin } from './tim
 const cents = (n) => Math.round(n * 100) / 100;
 const sum = (list, f) => cents(list.reduce((s, b) => s + f(b), 0));
 const between = (from, to, proId = null) => db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND start >= ? AND start < ? AND status <> 'cancelled' ${proId ? 'AND pro_id = ?' : ''} ORDER BY start`).all(...[EST, +from, +to, ...(proId ? [proId] : [])]);
+
+const cancelled = (from, to) => db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE establishment_id = ? AND start >= ? AND start < ? AND status = 'cancelled'").get(EST, +from, +to).n;
 
 /** Separa uma lista de agendamentos nos três valores. */
 function split(rows, now = Date.now()) {
@@ -48,7 +50,7 @@ export function dashboard(ctx) {
   const s = split(day, now);
   const back = returnStats(now);
   const out = {
-    today: { total: day.length, done: s.done.length, ahead: s.ahead.length, occupancy: occupancy(today, tomorrow) },
+    today: { total: day.length, done: s.done.length, ahead: s.ahead.length, open: s.open.length, noShow: s.noShow.length, cancelled: cancelled(today, tomorrow), occupancy: occupancy(today, tomorrow) },
     next: db.prepare("SELECT * FROM bookings WHERE establishment_id = ? AND status = 'confirmed' AND end > ? ORDER BY start LIMIT 6").all(EST, now).map((b) => toPublicBooking(b, true)),
     pending: pendingClose().length, overdueClients: back.overdue, returnRate: back.rate, returnBase: back.base, syncProblems: syncProblems(), finance: null,
   };
@@ -61,7 +63,7 @@ export function dashboard(ctx) {
     out.finance = {
       month: dayKey(from), realized: sum(m.done, (b) => b.price), realizedCount: m.done.length, previous: sum(split(between(prevFrom, sameDay), now).done, (b) => b.price),
       forecast: sum(m.ahead, (b) => b.price), forecastCount: m.ahead.length, ticket: m.done.length ? cents(sum(m.done, (b) => b.price) / m.done.length) : null,
-      commissions: sum(m.done, (b) => b.commission_value ?? 0), commissionsForecast: sum(m.ahead, (b) => (b.price * pct(b.pro_id, b.service_id)) / 100), occupancy: occupancy(from, to),
+      commissions: sum(m.done, (b) => b.commission_value ?? 0), commissionsForecast: sum(m.ahead, (b) => commissionOf(b.price, pct(b.pro_id, b.service_id))), occupancy: occupancy(from, to),
     };
   }
   return out;
@@ -95,7 +97,7 @@ export function finance(ctx, q) {
     const mine = split(rows.filter((b) => b.pro_id === pro.id), now);
     return {
       id: pro.id, name: pro.name, photo: pro.photo, active: pro.active, count: mine.done.length, realized: money(mine.done), commission: sum(mine.done, (b) => b.commission_value ?? 0),
-      forecast: money(mine.ahead), forecastCommission: sum(mine.ahead, (b) => (b.price * pct(b.pro_id, b.service_id)) / 100), rate: pct(pro.id, '*'),
+      forecast: money(mine.ahead), forecastCommission: sum(mine.ahead, (b) => commissionOf(b.price, pct(b.pro_id, b.service_id))), rate: pct(pro.id, '*'),
     };
   }).filter((x) => x.active || x.count || x.forecast);
   const services = new Map();
@@ -104,7 +106,7 @@ export function finance(ctx, q) {
   return {
     period: mode, from: dayKey(from), to: dayKey(addDays(to, -1)), days, projection,
     realized, realizedCount: s.done.length, previous: money(p.done), ticket: s.done.length ? cents(realized / s.done.length) : null, commissions, house: cents(realized - commissions),
-    forecast: money(s.ahead), forecastCount: s.ahead.length, open: money(s.open), openCount: s.open.length, noShow: s.noShow.length, occupancy: occupancy(from, to),
+    forecast: money(s.ahead), forecastCount: s.ahead.length, open: money(s.open), openCount: s.open.length, noShow: s.noShow.length, cancelled: cancelled(from, to), occupancy: occupancy(from, to),
     pros, services: [...services.values()].sort((a, b) => b.realized - a.realized).slice(0, 8),
   };
 }
@@ -134,7 +136,7 @@ export function myCommissions(ctx, q) {
   const s = split(between(from, to, proId), now);
   return {
     period: mode, from: dayKey(from), to: dayKey(addDays(to, -1)), realized: sum(s.done, (b) => b.commission_value ?? 0), services: sum(s.done, (b) => b.price), count: s.done.length,
-    forecast: sum(s.ahead, (b) => (b.price * pct(b.pro_id, b.service_id)) / 100), forecastCount: s.ahead.length, open: s.open.length,
+    forecast: sum(s.ahead, (b) => commissionOf(b.price, pct(b.pro_id, b.service_id))), forecastCount: s.ahead.length, open: s.open.length,
     items: s.done.reverse().map((b) => ({ id: b.id, start: b.start, serviceName: b.service_name, clientName: b.client_name, price: b.price, pct: b.commission_pct, value: b.commission_value })),
   };
 }

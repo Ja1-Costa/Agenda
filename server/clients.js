@@ -112,11 +112,9 @@ export function clientIndex(now = Date.now()) {
   for (const { client: c } of by.values()) if (c.phone_e164 && (c.do_not_contact || c.consent === 'denied')) refused.set(c.phone_e164, c.id);
   const lastContact = new Map(db.prepare("SELECT client_id, MAX(created_at) AS at FROM crm_interactions WHERE establishment_id = ? AND status NOT IN ('pending', 'whatsapp_opened') GROUP BY client_id").all(EST).map((r) => [r.client_id, r.at]));
   for (const row of by.values()) {
-    const { list } = row;
-    row.a = analyze(list.filter((b) => b.status === 'completed').map((b) => ({ start: b.start, serviceId: b.service_id, proId: b.pro_id, price: b.price })), services, rules, now);
-    row.next = list.find((b) => b.status === 'confirmed' && b.start > now) || null;
-    // Quem já tem horário marcado não está atrasado nem precisa de contato de retorno
-    if (row.next && ['overdue', 'due_soon', 'inactive'].includes(row.a.cls)) row.a = { ...row.a, cls: row.a.visits > 1 ? 'recurring' : 'new', daysLate: 0 };
+    const { list } = row, ahead = list.filter((b) => b.status === 'confirmed' && b.start > now); // o que já está marcado, por serviço
+    row.a = analyze(list.filter((b) => b.status === 'completed').map((b) => ({ start: b.start, serviceId: b.service_id, proId: b.pro_id, price: b.price })), services, rules, now, new Set(ahead.map((b) => b.service_id)));
+    row.next = ahead[0] || null;
     row.cancellations = list.filter((b) => b.status === 'cancelled').length;
     row.noShows = list.filter((b) => b.status === 'no_show').length;
     row.lastContact = lastContact.get(row.client.id) || null;
@@ -137,12 +135,16 @@ export function contactState(row, rules, { marketing = true, now = Date.now() } 
   return { ok: true };
 }
 
-export function summarize(row, rules, money = true) {
-  const { client: c, a } = row;
+/** `service`: mostra a situação deste serviço no lugar da que mais pede atenção (lista do CRM filtrada). */
+export function summarize(row, rules, money = true, service = null) {
+  const { client: c } = row, only = service && row.a.services.find((x) => x.serviceId === service);
+  const a = only ? { ...row.a, ...only, daysSince: row.a.daysSince, visits: row.a.visits, lastVisit: row.a.lastVisit, services: row.a.services, service } : row.a, focus = a.services.find((x) => x.serviceId === a.service);
   return {
     id: c.id, name: c.name, phone: formatPhone(c.phone_e164) || c.phone_raw || '', phoneE164: c.phone_e164, email: c.email, consent: c.consent, doNotContact: Boolean(c.do_not_contact),
     cls: a.cls, clsLabel: CLASSES[a.cls], visits: a.visits, firstVisit: a.firstVisit, lastVisit: a.lastVisit, daysSince: a.daysSince,
     interval: a.interval, intervalSource: a.intervalSource, nextExpected: a.nextExpected, daysLate: a.daysLate,
+    returnService: a.service, returnPro: focus?.proId ?? a.habitualPro, returnSince: focus?.daysSince ?? a.daysSince,
+    returns: a.services.map((x) => ({ serviceId: x.serviceId, cls: x.cls, booked: x.booked, visits: x.visits, lastVisit: x.lastVisit, daysSince: x.daysSince, interval: x.interval, intervalSource: x.intervalSource, nextExpected: x.nextExpected, daysLate: x.daysLate })),
     habitualService: a.habitualService, habitualPro: a.habitualPro, lastService: a.lastService, cancellations: row.cancellations, noShows: row.noShows,
     next: row.next && { id: row.next.id, start: row.next.start, proId: row.next.pro_id, serviceId: row.next.service_id },
     lastContact: row.lastContact, contact: contactState(row, rules), ...(money ? { ticket: Math.round(a.ticket * 100) / 100, revenue: a.revenue } : {}),

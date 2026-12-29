@@ -165,6 +165,8 @@ export function saveSettings(est, s) {
 }
 
 /** Comissão em vigor: regra do serviço → padrão do colaborador → padrão da casa. */
+/** Comissão em centavos inteiros: o mesmo cálculo na previsão e na baixa, para as partes fecharem com o total. */
+export const commissionOf = (price, pct) => Math.round((Math.round(price * 100) * pct) / 100) / 100;
 export function commissionResolver(est) {
   const { defaultCommission } = getSettings(est);
   const rules = new Map(db.prepare('SELECT * FROM commission_rules').all().map((r) => [`${r.pro_id}:${r.service_id}`, r.percent]));
