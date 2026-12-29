@@ -1,7 +1,7 @@
 // Cadastros: categorias, serviços, produtos, colaboradores, acessos da equipe e dados do estabelecimento.
 // Nada é excluído: registros saem do ar com "inativo", e o histórico de atendimentos continua íntegro.
 import { audit } from './audit.js';
-import { db, EST, getCategories, getPros, getServices, getSettings, saveSettings, tx, uid } from './db.js';
+import { db, EST, getCategories, getPros, getServices, getSettings, markSetup, saveSettings, tx, uid } from './db.js';
 import { DEFAULT_HOURS } from './defaults.js';
 import { broadcast } from './events.js';
 import { HttpError } from './http-error.js';
@@ -34,6 +34,14 @@ const setRow = (table, id, patch) => {
 };
 const nextSort = (table) => db.prepare(`SELECT COALESCE(MAX(sort), 0) + 1 AS n FROM ${table} WHERE establishment_id = ?`).get(EST).n;
 const mustExist = (table, id, message) => { const r = db.prepare(`SELECT * FROM ${table} WHERE id = ? AND establishment_id = ?`).get(id, EST); if (!r) throw new HttpError(404, message); return r; };
+
+/* ───────────── O que o cliente vê ───────────── */
+/** Regra única do catálogo público: categoria ativa, serviço ativo e alguém ativo que o realiza. */
+export function publicOffer() {
+  const cats = getCategories(EST, 'service').filter((c) => c.active), ids = new Set(cats.map((c) => c.id)), pros = getPros(EST);
+  const services = getServices(EST).filter((x) => ids.has(x.category_id) && pros.some((p) => p.services.includes(x.id)));
+  return { categories: cats.filter((c) => services.some((x) => x.category_id === c.id)), services, pros: pros.filter((p) => p.services.some((x) => services.some((s) => s.id === x))) };
+}
 
 /* ───────────── Leitura para a equipe ───────────── */
 export function staffCatalog(ctx) {
@@ -286,6 +294,7 @@ export function updateSettings(ctx, body) {
   if ('defaultCommission' in f) requirePerm(ctx, 'commissions.manage');
   const cur = getSettings(EST);
   saveSettings(EST, { ...cur, ...f });
+  for (const part of ['hours', 'brandColor']) if (part in f) markSetup(EST, part); // passou por esta parte da configuração inicial
   if (f.name) db.prepare('UPDATE establishments SET name = ? WHERE id = ?').run(f.name, EST);
   audit(ctx, 'settings.updated', null, { fields: Object.keys(f) });
   changed();

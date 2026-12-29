@@ -1,6 +1,6 @@
 {
   "name": "agenda",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Plataforma de agendamento e gestão para estabelecimentos prestadores de serviços",
   "type": "module",
@@ -10,6 +10,8 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "demo": "node --disable-warning=ExperimentalWarning --env-file=demo.env server/index.js",
+    "backup": "node --disable-warning=ExperimentalWarning server/backup.js backup",
+    "restore": "node --disable-warning=ExperimentalWarning server/backup.js restore",
     "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "test:ui": "node test/ui/ui.e2e.cjs && node --disable-warning=ExperimentalWarning test/ui/first-day.e2e.mjs 390 && node --disable-warning=ExperimentalWarning test/ui/first-day.e2e.mjs 1280"

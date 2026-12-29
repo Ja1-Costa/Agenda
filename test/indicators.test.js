@@ -2,7 +2,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startFakeGoogle } from './fake-google.js';
-import { ALL_DAY, at, dayKey, DAY, day, phone, realServer } from './helpers.js';
+import { ALL_DAY, at, dayKey, DAY, day, enter, phone, realServer } from './helpers.js';
 
 let google, r, server, owner, n = 0;
 const ok = (x) => { assert.equal(x.status, 200, JSON.stringify(x.data)); return x.data; };
@@ -51,4 +51,30 @@ test('CRM: agendamento futuro de um serviço não esconde o atraso em outro', as
   assert.match(msg, /curto/i, 'a mensagem fala do serviço certo');
   ok(await owner.post('/api/staff/bookings', { proId: r.leo, serviceId: r.curto, start: at(5, '10:00'), clientId: id, channel: 'telefone' }));
   assert.equal((await rows()).length, 0);
+});
+
+test('configuração inicial: só fica pronta quando há horário que um cliente conseguiria marcar', async () => {
+  const setup = async () => ok(await owner.get('/api/staff/dashboard')).setup, step = (s, k) => s.steps.find((x) => x.key === k).done;
+  let s = await setup();
+  assert.deepEqual([s.ready, step(s, 'identity'), step(s, 'hours')], [true, false, false], 'valor padrão não conta como configurado');
+  ok(await owner.put('/api/staff/settings', { brandColor: '#123456', hours: ALL_DAY }));
+  s = await setup();
+  assert.deepEqual([step(s, 'identity'), step(s, 'hours')], [true, true]);
+  const pros = [r.rafa, r.leo], all = (body) => Promise.all(pros.map(async (p) => ok(await owner.patch(`/api/staff/pros/${p}`, body))));
+  await all({ hours: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, ['09:00', '09:15']])) }); // expediente menor que qualquer serviço
+  s = await setup();
+  assert.equal(s.ready, false); assert.match(s.why, /horário livre/);
+  await all({ hours: ALL_DAY, services: [] });
+  s = await setup();
+  assert.equal(s.ready, false); assert.match(s.why, /realize/);
+  assert.equal(ok(await server.browser().get('/api/catalog')).services.length, 0, 'mesma regra do catálogo público');
+  await all({ services: [r.curto, r.longo] });
+  assert.equal((await setup()).ready, true);
+});
+
+test('agenda Google que desconectou aparece para a gestão', async () => {
+  assert.deepEqual(ok(await owner.get('/api/staff/dashboard')).calendarBroken, []);
+  await enter(server, google, 'leo@exemplo.com', 'staff');
+  server.db((d) => d.prepare("UPDATE users SET calendar_status = 'error' WHERE id = (SELECT user_id FROM staff WHERE pro_id = ?)").run(r.leo));
+  assert.deepEqual(ok(await owner.get('/api/staff/dashboard')).calendarBroken, ['Leo']);
 });

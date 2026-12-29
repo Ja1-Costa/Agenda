@@ -2,6 +2,7 @@
 import { config } from './config.js';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
+import { rmSync, writeFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,7 @@ import * as media from './media.js';
 import * as oauth from './oauth.js';
 import { requirePerm } from './permissions.js';
 import { clientIp, limit } from './ratelimit.js';
+import { brokenCalendars, setupStatus } from './setup.js';
 import * as staff from './staff-auth.js';
 import * as stats from './stats.js';
 import * as sync from './sync.js';
@@ -40,14 +42,12 @@ const T = (m, p, h, auth) => on('staff', m, p, h, auth);
 /* ── Site ── */
 S('GET', 'catalog', ({ user }) => {
   const s = getSettings(EST);
-  const cats = getCategories(EST, 'service').filter((c) => c.active), ids = new Set(cats.map((c) => c.id));
-  const pros = getPros(EST).map((p) => ({ id: p.id, name: p.name, title: p.title, bio: p.bio, photo: p.photo, services: p.services }));
-  const services = getServices(EST).filter((x) => ids.has(x.category_id) && pros.some((p) => p.services.includes(x.id)))
-    .map((x) => ({ id: x.id, categoryId: x.category_id, name: x.name, description: x.description, duration: x.duration, price: x.price }));
-  const used = new Set(services.map((x) => x.id));
+  const offer = catalog.publicOffer();
   const { crm: _crm, defaultCommission: _d, ...pub } = s;
   return {
-    settings: pub, categories: cats.filter((c) => services.some((x) => x.categoryId === c.id)), services, pros: pros.filter((p) => p.services.some((x) => used.has(x))),
+    settings: pub, categories: offer.categories,
+    services: offer.services.map((x) => ({ id: x.id, categoryId: x.category_id, name: x.name, description: x.description, duration: x.duration, price: x.price })),
+    pros: offer.pros.map((p) => ({ id: p.id, name: p.name, title: p.title, bio: p.bio, photo: p.photo, services: p.services })),
     products: catalog.publicProducts(), productCategories: getCategories(EST, 'product').filter((c) => c.active), me: site.publicMe(user),
     auth: { google: config.googleEnabled, demo: config.demoMode, demoUsers: site.demoUsers() },
     timezone: config.timezone, bookingWindowDays: config.bookingWindowDays,
@@ -85,7 +85,7 @@ T('POST', 'calendar/disconnect', async ({ ctx }) => { await disconnectCalendar(c
 T('GET', 'stream', ({ req, res }) => { stream(req, res, 'staff', () => { try { staff.staffContext(req); return true; } catch { return false; } }); });
 T('GET', 'catalog', ({ ctx }) => ({ ...catalog.staffCatalog(ctx), timezone: config.timezone, siteUrl: config.publicOrigin }));
 
-T('GET', 'dashboard', ({ ctx }) => stats.dashboard(ctx));
+T('GET', 'dashboard', ({ ctx }) => ({ ...stats.dashboard(ctx), setup: setupStatus(ctx), calendarBroken: brokenCalendars(ctx) }));
 T('GET', 'finance', ({ ctx, query }) => stats.finance(ctx, query));
 T('GET', 'my/day', ({ ctx }) => stats.myDay(ctx));
 T('GET', 'my/history', ({ ctx, query }) => stats.myHistory(ctx, query));
@@ -312,14 +312,17 @@ sync.kick();
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     log.info('server.stop', { signal });
-    const close = () => { try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } catch { /* já fechado */ } process.exit(0); };
+    const close = () => { try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); rmSync(pidFile, { force: true }); } catch { /* já fechado */ } process.exit(0); };
     server.close(close);
     server.closeAllConnections?.();
     setTimeout(close, 3000).unref();
   });
 }
 
+// Quem restaura um backup precisa saber se este banco está em uso
+const pidFile = `${config.dbFile}.pid`;
 server.listen(config.port, () => {
+  try { writeFileSync(pidFile, String(process.pid)); } catch (err) { log.warn('server.pid_file', { message: err.message }); }
   console.log(`Agenda no ar\n  Agendamento: ${config.publicOrigin}/\n  Gestão:      ${config.adminOrigin}/admin/`);
   console.log(`  Modo: ${config.demoMode ? 'DEMONSTRAÇÃO (dados fictícios, login sem senha)' : config.production ? 'produção' : 'desenvolvimento'} · Google: ${config.googleEnabled ? 'configurado' : 'não configurado'} · banco: ${config.dbFile}`);
   if (config.googleEnabled) console.log(`  URIs de redirecionamento no Google Cloud: ${[...new Set([oauth.callbackUrl('site'), oauth.callbackUrl('staff')])].join('  e  ')}`);

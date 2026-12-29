@@ -142,6 +142,16 @@ export async function availability(q, viewer) {
   return { proId: f.pro, serviceId: svc.id, price: svc.price, duration: svc.duration, days, unverified: maps.some((m) => m.unknown) };
 }
 
+/** Há pelo menos um horário que um cliente conseguiria marcar? (Sem consultar o Google: diz se o cadastro está completo.) */
+export function anyBookable({ services, pros }) {
+  const from = startOfDay(new Date()), minStart = Date.now() + config.minNoticeMin * MIN;
+  const taken = db.prepare('SELECT 1 FROM slot_units WHERE pro_id = ? AND unit = ?');
+  for (let i = 0; i < config.bookingWindowDays; i++) for (const p of pros) for (const s of services) {
+    if (p.services.includes(s.id) && (candidateSlots(p, s, addDays(from, i), { minStart }) || []).some((x) => !unitsOf(x.start, x.end).some((u) => taken.get(p.id, u)))) return true;
+  }
+  return false;
+}
+
 const EXTERNAL_DOWN = 'Não conseguimos conferir a agenda do profissional agora. Tente de novo em instantes ou escolha outro profissional.';
 /** Consulta o Google na hora, sem usar nada guardado. Sem resposta, não presume que está livre. */
 async function assertNoExternal(pro, start, end, { skipUnknown = false, message = EXTERNAL_DOWN, status = 503 } = {}) {

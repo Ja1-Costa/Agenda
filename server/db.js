@@ -159,6 +159,12 @@ export function getSettings(est) {
   for (const k of Object.keys(DEFAULT_SETTINGS)) out[k] = saved[k] ?? DEFAULT_SETTINGS[k];
   return { ...out, crm };
 }
+/** Partes da configuração inicial que alguém já salvou (valores padrão não contam como configurados). */
+export const setupDone = (est) => JSON.parse(db.prepare("SELECT value FROM settings WHERE establishment_id = ? AND key = 'setup'").get(est)?.value || '[]');
+export function markSetup(est, part) {
+  const parts = setupDone(est);
+  if (!parts.includes(part)) db.prepare("INSERT INTO settings (establishment_id, key, value) VALUES (?, 'setup', ?) ON CONFLICT(establishment_id, key) DO UPDATE SET value = excluded.value").run(est, JSON.stringify([...parts, part]));
+}
 export function saveSettings(est, s) {
   db.prepare("INSERT INTO settings (establishment_id, key, value) VALUES (?, 'app', ?) ON CONFLICT(establishment_id, key) DO UPDATE SET value = excluded.value")
     .run(est, JSON.stringify(s));
