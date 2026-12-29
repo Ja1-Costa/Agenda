@@ -1,4 +1,5 @@
 // node:crypto mínimo e síncrono: randomBytes, SHA-256, HMAC-SHA1, timingSafeEqual.
+// A verificação de assinatura do Google não existe aqui: a simulação não tem login com Google.
 import { Buffer } from './buffer.js';
 
 export const randomBytes = (n) => { const b = Buffer.alloc(n); crypto.getRandomValues(b); return b; };
@@ -85,3 +86,6 @@ export function timingSafeEqual(a, b) {
   for (let i = 0; i < a.length; i++) r |= a[i] ^ b[i];
   return r === 0;
 }
+
+const absent = () => { throw new Error('indisponível na simulação'); };
+export const createPublicKey = absent, verify = absent;

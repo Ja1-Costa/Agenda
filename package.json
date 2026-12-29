@@ -1,14 +1,15 @@
 {
   "name": "agenda",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Agenda para barbearias e estúdios de tatuagem integrada ao Google Agenda",
+  "description": "Agendamento online, gestão e CRM de retorno para barbearias e estúdios de tatuagem",
   "type": "module",
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "demo": "node --disable-warning=ExperimentalWarning --env-file=demo.env server/index.js",
     "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "test:ui": "node test/ui/ui.e2e.cjs"

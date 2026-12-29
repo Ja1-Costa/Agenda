@@ -1,8 +1,8 @@
 // Página-mãe da simulação: roda o SERVIDOR REAL (server/*.js) no navegador, com SQLite em WebAssembly,
-// e atende as chamadas do site e do painel (em iframes) por postMessage. O banco fica salvo neste aparelho.
+// e atende as chamadas das três áreas (em iframe) por postMessage. O banco fica salvo neste aparelho.
 const $ = (s) => document.querySelector(s);
 const status = (t) => { const el = $('#boot-msg'); if (el) el.textContent = t; };
-const DB_KEY = 'agenda-demo-db-v1';
+const DB_KEY = 'agenda-demo-db-v4', COOKIES = 'cookies-v4';
 
 /* ── Persistência local (IndexedDB; se indisponível, só memória) ── */
 function idb() {
@@ -30,7 +30,7 @@ async function kv(op, key, value) {
 function nodeGlobals(Buffer) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
   globalThis.process = {
-    env: { NODE_ENV: 'development', DEMO_MODE: 'true', BASE_URL: 'https://agenda.demo', TIMEZONE: tz, PORT: '443', NT_IGNORE_DOTENV: '1' },
+    env: { NODE_ENV: 'development', DEMO_MODE: 'true', PUBLIC_URL: 'https://agenda.demo', TIMEZONE: tz, PORT: '443', NT_IGNORE_DOTENV: '1' },
     exitCode: 0, on() {},
   };
   globalThis.Buffer = Buffer;
@@ -50,7 +50,7 @@ function storeCookies(list) {
     const key = `${name}|${a.path || '/'}`;
     if (a['max-age'] === '0' || !value) jar.delete(key); else jar.set(key, { name, value, path: a.path || '/' });
   }
-  kv('put', 'cookies', [...jar.values()]).catch(() => {});
+  kv('put', COOKIES, [...jar.values()]).catch(() => {});
 }
 const cookieHeader = (path) => [...jar.values()].filter((c) => path.startsWith(c.path)).map((c) => `${c.name}=${encodeURIComponent(c.value)}`).join('; ');
 
@@ -60,20 +60,23 @@ function call({ method, path, headers = {}, body }, { onChunk } = {}) {
     const closers = [];
     const req = {
       method, url: path,
-      headers: { host: 'localhost', 'user-agent': navigator.userAgent, ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])), cookie: cookieHeader(path) },
+      headers: { host: 'agenda.demo', 'user-agent': navigator.userAgent, ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])), cookie: cookieHeader(path) },
+      complete: true,
       socket: { remoteAddress: '127.0.0.1' },
       on(ev, fn) { if (ev === 'close') closers.push(fn); },
-      async *[Symbol.asyncIterator]() { if (body) yield globalThis.Buffer.from(body); },
+      async *[Symbol.asyncIterator]() { if (body) yield globalThis.Buffer.from(typeof body === 'string' ? body : new Uint8Array(body)); },
     };
     const out = { status: 200, headers: {}, chunks: [] };
     const res = {
-      headersSent: false,
+      headersSent: false, statusCode: 200,
+      on() { return this; }, destroy() {},
       setHeader(k, v) { out.headers[k.toLowerCase()] = v; },
       getHeader(k) { return out.headers[k.toLowerCase()]; },
       writeHead(st, h = {}) { out.status = st; for (const [k, v] of Object.entries(h)) out.headers[k.toLowerCase()] = v; this.headersSent = true; return this; },
       write(c) { if (onChunk) onChunk(String(c)); else out.chunks.push(String(c)); return true; },
       end(c) {
-        if (c !== undefined) out.chunks.push(typeof c === 'string' ? c : new TextDecoder().decode(c));
+        if (/^image\//.test(out.headers['content-type'] || '')) return resolve({ status: out.status, headers: { 'content-type': out.headers['content-type'] }, body: Uint8Array.from(c).buffer });
+        if (c !== undefined && c !== null) out.chunks.push(typeof c === 'string' ? c : new TextDecoder().decode(c));
         storeCookies(out.headers['set-cookie']);
         const headersOut = {};
         for (const [k, v] of Object.entries(out.headers)) if (k !== 'set-cookie') headersOut[k] = String(v);
@@ -86,13 +89,13 @@ function call({ method, path, headers = {}, body }, { onChunk } = {}) {
 }
 
 /* ── Interface da página-mãe ── */
-const SRC = { site: 'app/site.html', painel: 'app/painel.html', plataforma: 'app/plataforma.html' };
-let current = 'site';
-function show(which, hash = '') {
-  current = which;
+const SRC = { site: 'app/site.html', admin: 'app/admin.html', equipe: 'app/equipe.html' };
+const streams = new Map(); // avisos em tempo real da aba aberta
+function show(which, hash = '', search = '') {
+  streams.forEach((h) => h.close?.()); streams.clear();
   document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === which));
   const f = $('#app');
-  f.src = `${SRC[which]}${hash || ''}`;
+  f.src = `${SRC[which]}${search || ''}${hash || ''}`;
 }
 
 function waPreview(url) {
@@ -112,7 +115,7 @@ async function boot() {
   try {
     const saved = await kv('get', DB_KEY);
     if (saved) globalThis.__NT_DB_BYTES = saved;
-    for (const c of (await kv('get', 'cookies')) || []) jar.set(`${c.name}|${c.path}`, c);
+    for (const c of (await kv('get', COOKIES)) || []) jar.set(`${c.name}|${c.path}`, c);
   } catch { $('#persist-note').hidden = false; }
 
   status(globalThis.__NT_DB_BYTES ? 'Abrindo sua simulação…' : 'Criando estabelecimento de demonstração… (só na primeira vez)');
@@ -133,11 +136,10 @@ async function boot() {
   setInterval(save, 4000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save(); });
 
-  const streams = new Map();
   window.addEventListener('message', async (e) => {
     const m = e.data;
     if (!m || m.__nt !== 1 || e.source !== $('#app').contentWindow) return;
-    const reply = (x) => e.source.postMessage({ __nt: 1, ...x }, '*');
+    const reply = (x) => e.source?.postMessage({ __nt: 1, ...x }, '*');
     if (m.type === 'req') {
       const r = await call(m);
       reply({ type: 'res', id: m.id, status: r.status, headers: r.headers, body: r.status === 302 ? '' : r.body });
@@ -148,7 +150,7 @@ async function boot() {
     }
     if (m.type === 'sse-close') { streams.get(m.id)?.close?.(); streams.delete(m.id); }
     if (m.type === 'wa') waPreview(m.url);
-    if (m.type === 'switch') show(m.to, m.hash);
+    if (m.type === 'switch' && SRC[m.to]) show(m.to, m.hash, m.search);
   });
 
   $('#boot').hidden = true;
@@ -162,7 +164,7 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('#wa-close')) $('#wa').hidden = true;
   if (e.target.closest('#reset')) {
     if (!$('#reset').dataset.confirm) { $('#reset').dataset.confirm = '1'; $('#reset').textContent = 'Toque de novo'; return; }
-    try { await kv('del', DB_KEY); await kv('del', 'cookies'); } catch { /* ignore */ }
+    try { await kv('del', DB_KEY); await kv('del', COOKIES); } catch { /* ignore */ }
     location.reload();
   }
 });

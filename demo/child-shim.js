@@ -1,4 +1,4 @@
-// Ponte no lado do app (site/painel): as chamadas a /api e /auth vão para o servidor que roda na página-mãe.
+// Ponte no lado do app (site/admin/equipe): as chamadas a /api e /auth vão para o servidor que roda na página-mãe.
 (() => {
   const parentWin = window.parent;
   let seq = 0;
@@ -17,7 +17,8 @@
     if (m.type === 'sse') streams.get(m.id)?.(m.chunk);
   });
 
-  const routed = (url) => url.origin === location.origin && /^\/(api|auth)\//.test(url.pathname);
+  window.__area = (to) => post({ type: 'switch', to });
+  const routed = (url) => url.origin === location.origin && /^\/(api|auth|media)\//.test(url.pathname);
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);
@@ -25,9 +26,10 @@
     const id = ++seq;
     const headers = {};
     new Headers(init.headers || {}).forEach((v, k) => { headers[k] = v; });
+    const body = init.body instanceof Blob ? await init.body.arrayBuffer() : typeof init.body === 'string' ? init.body : null;
     return new Promise((resolve) => {
       pending.set(id, resolve);
-      post({ type: 'req', id, method: (init.method || 'GET').toUpperCase(), path: url.pathname + url.search, headers, body: typeof init.body === 'string' ? init.body : null });
+      post({ type: 'req', id, method: (init.method || 'GET').toUpperCase(), path: url.pathname + url.search, headers, body });
     });
   };
 
@@ -62,8 +64,21 @@
       post({ type: 'switch', to: 'site', hash: u.hash, search: u.search });
       return;
     }
-    if (href.startsWith('/painel')) { e.preventDefault(); post({ type: 'switch', to: 'painel' }); }
+    const area = /^\/(admin|equipe)\//.exec(href);
+    if (area) { e.preventDefault(); window.__area(area[1]); }
   }, true);
+
+  // Fotos ficam no banco da simulação: o build troca src="/media/…" por data-photo, preenchido aqui pela ponte
+  const photos = new Map();
+  const load = (img) => {
+    const src = img.dataset.photo;
+    if (!src) return;
+    if (!photos.has(src)) photos.set(src, window.fetch(src).then((r) => (r.ok ? r.blob() : null)).then((b) => b && URL.createObjectURL(b)));
+    photos.get(src).then((url) => { if (url) img.src = url; });
+  };
+  new MutationObserver((list) => {
+    for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.tagName === 'IMG') load(n); n.querySelectorAll('img').forEach(load); }
+  }).observe(document, { childList: true, subtree: true });
 
   // Navegador sem service worker na simulação
   try { Object.defineProperty(navigator, 'serviceWorker', { value: undefined }); } catch { /* ignore */ }

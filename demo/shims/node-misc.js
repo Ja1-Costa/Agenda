@@ -2,6 +2,7 @@
 export const existsSync = () => false;
 export const readFileSync = () => '';
 export const mkdirSync = () => {};
+export const writeFileSync = () => {};
 export const readFile = async () => { throw new Error('ENOENT'); };
 export const stat = async () => { throw new Error('ENOENT'); };
 export const join = (...p) => p.join('/').replace(/\/+/g, '/');

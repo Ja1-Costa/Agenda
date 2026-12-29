@@ -9,7 +9,7 @@ const L = { q: '', off: false };
 let list = [];
 export async function render(el, id) {
   if (id) { if (!list.length || id !== 'novo') list = (await api('pros')).pros; return form(el, id === 'novo' ? null : list.find((p) => p.id === id)); }
-  el.innerHTML = `<div class="page" style="gap:16px"><div class="page-head" style="margin:0"><h1>Colaboradores</h1><a class="btn primary" href="#/colaboradores/novo">${icon('user-plus')} Novo<span class="hide-sm">colaborador</span></a></div><div class="search">${icon('search')}<input class="input" type="search" id="q" value="${esc(L.q)}" placeholder="Nome ou especialidade" aria-label="Buscar colaborador" /></div><div class="chips" id="chips"></div><div id="list">${loading(3)}</div></div>`;
+  el.innerHTML = `<div class="page" style="gap:16px"><div class="page-head" style="margin:0"><h1>Colaboradores</h1><a class="btn primary" href="#/colaboradores/novo">${icon('user-plus')} <span>Novo<span class="hide-sm"> colaborador</span></span></a></div><div class="search">${icon('search')}<input class="input" type="search" id="q" value="${esc(L.q)}" placeholder="Nome ou especialidade" aria-label="Buscar colaborador" /></div><div class="chips" id="chips"></div><div id="list">${loading(3)}</div></div>`;
   $('#q', el).oninput = (e) => { L.q = e.target.value; draw(); };
   $('#chips', el).onclick = (e) => { if (e.target.closest('button')) { L.off = !L.off; draw(); } };
   list = (await api('pros')).pros;

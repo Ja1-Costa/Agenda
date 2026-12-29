@@ -22,7 +22,8 @@ export class Buffer extends Uint8Array {
     return out;
   }
   static isBuffer(x) { return x instanceof Uint8Array; }
-  toString(encoding = 'utf8') {
+  toString(encoding = 'utf8', from = 0, to = this.length) {
+    if (encoding === 'latin1') return String.fromCharCode(...this.subarray(from, to));
     if (encoding === 'hex') return [...this].map((b) => b.toString(16).padStart(2, '0')).join('');
     if (encoding === 'base64' || encoding === 'base64url') {
       let s = '';
@@ -34,5 +35,12 @@ export class Buffer extends Uint8Array {
     }
     return dec.decode(this);
   }
+  equals(o) { return this.length === o.length && this.every((b, i) => b === o[i]); }
+  get dv() { return new DataView(this.buffer, this.byteOffset, this.length); }
+  readUInt16BE(o) { return this.dv.getUint16(o); }
+  readUInt32BE(o) { return this.dv.getUint32(o); }
+  readUInt16LE(o) { return this.dv.getUint16(o, true); }
+  readUInt32LE(o) { return this.dv.getUint32(o, true); }
+  readUIntLE(o, n) { let v = 0; for (let i = n - 1; i >= 0; i--) v = v * 256 + this[o + i]; return v; }
   writeBigUInt64BE(v, off = 0) { new DataView(this.buffer, this.byteOffset).setBigUint64(off, BigInt(v)); return off + 8; }
 }
