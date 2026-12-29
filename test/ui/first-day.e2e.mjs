@@ -115,7 +115,7 @@ try {
   await zeca.context().close(); page = await later(admin); await go('/admin/#/inicio'); await page.click('[data-pending]'); await page.click('[data-st=completed]'); await page.waitForTimeout(500);
   await go('/admin/#/financeiro'); await page.waitForSelector('.stat'); await page.waitForTimeout(300); await shot('gestao-realizado');
   expect(/Realizado R\$ 80 .*Previsto R\$ 0/.test(await amounts()), `depois de atender: ${await amounts()}`);
-  await go('/admin/#/comissoes'); await see('Zeca Lima'); await shot('gestao-comissoes'); const row = (await page.locator(phone ? '.only-sm li:has-text("Zeca")' : 'tbody tr:has-text("Zeca")').innerText()).replace(/\s+/g, ' '); expect(/40%/.test(row) && /R\$ 32/.test(row), `comissão de 40% sobre R$ 80: ${row}`);
+  await go('/admin/#/comissoes'); await see('Zeca Lima'); await shot('gestao-comissoes'); const row = (await page.locator(phone ? '.list-narrow li:has-text("Zeca")' : 'tbody tr:has-text("Zeca")').innerText()).replace(/\s+/g, ' '); expect(/40%/.test(row) && /R\$ 32/.test(row), `comissão de 40% sobre R$ 80: ${row}`);
   await go('/admin/#/clientes'); await page.click('#list a:has-text("Cliente Real")'); await see('Histórico de atendimentos'); const card = (await page.innerText('#view')).replace(/\u00a0/g, ' '); expect(/Realizado/.test(card) && /Retorno/.test(card) && /20 dias/.test(card) && /R\$ 80/.test(card), 'histórico do CRM incompleto'); await shot('gestao-ficha-cliente');
 
   /* 8. 25 dias depois: retorno esperado em 20, atrasado em 5 */

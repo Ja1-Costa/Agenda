@@ -54,7 +54,7 @@ export function clientIndex(now = Date.now()) {
   const services = new Map(getServices(EST, true).map((s) => [s.id, s]));
   const by = new Map(db.prepare('SELECT * FROM clients WHERE establishment_id = ?').all(EST).map((c) => [c.id, { client: c, list: [] }]));
   for (const b of db.prepare('SELECT id, customer_id, pro_id, service_id, start, end, price, status FROM bookings WHERE establishment_id = ? AND customer_id IS NOT NULL ORDER BY start').all(EST)) by.get(b.customer_id)?.list.push(b);
-  const lastContact = new Map(db.prepare("SELECT client_id, MAX(created_at) AS at FROM crm_interactions WHERE establishment_id = ? AND status <> 'pending' GROUP BY client_id").all(EST).map((r) => [r.client_id, r.at]));
+  const lastContact = new Map(db.prepare("SELECT client_id, MAX(created_at) AS at FROM crm_interactions WHERE establishment_id = ? AND status NOT IN ('pending', 'whatsapp_opened') GROUP BY client_id").all(EST).map((r) => [r.client_id, r.at]));
   for (const row of by.values()) {
     const { list } = row;
     row.a = analyze(list.filter((b) => b.status === 'completed').map((b) => ({ start: b.start, serviceId: b.service_id, proId: b.pro_id, price: b.price })), services, rules, now);

@@ -67,14 +67,17 @@ export async function start({ routes, menu, onEvent }) {
   T.menu = () => menu.map(([title, names, o]) => [title, names.filter(visible).map((r) => [r, routes[r]]), o || {}]).filter(([, l]) => l.length);
 
   const opened = new Set();
+  let last = null;
   const chrome = (active) => {
     const s = T.cat.settings, cur = routes[active].parent || active;
     applyBrand(s.brandColor);
     document.title = `${routes[active].label} · ${s.name}`;
+    // Entrar numa tela abre a seção dela; depois vale o que a pessoa escolher
+    if (cur !== last) { last = cur; const g = T.menu().find(([, l, o]) => o.fold && l.some(([n]) => n === cur)); if (g) { opened.clear(); opened.add(g[0]); } }
     const badge = (r, cls) => (r.badge && T.badge ? `<span class="${cls}">${T.badge}</span>` : '');
     const a = ([n, r]) => `<a href="#/${n}" ${n === cur ? 'aria-current="page"' : ''} title="${r.label}">${icon(r.icon)}<span>${r.label}</span>${badge(r, 'count')}</a>`;
     $('#side').innerHTML = `<div class="brand">${avatar({ name: s.name, photo: s.logo }, 'sq')}<span>${esc(s.name)}</span></div>
-      ${T.menu().map(([title, list, o]) => { const open = !o.fold || opened.has(title) || list.some(([n]) => n === cur); return `<nav ${title ? `aria-label="${title}"` : 'aria-label="Principal"'} class="${o.fold ? 'fold' : ''}">${o.fold ? `<button data-fold="${title}" aria-expanded="${open}">${icon(o.icon)}<span>${title}</span>${icon('down')}</button>` : title ? `<p>${title}</p>` : ''}${open ? `<div>${list.map(a).join('')}</div>` : ''}</nav>`; }).join('')}
+      ${T.menu().map(([title, list, o]) => { const open = !o.fold || opened.has(title); return `<nav ${title ? `aria-label="${title}"` : 'aria-label="Principal"'} class="${o.fold ? 'fold' : ''}">${o.fold ? `<button data-fold="${title}" aria-expanded="${open}">${icon(o.icon)}<span>${title}</span>${icon('down')}</button>` : title ? `<p>${title}</p>` : ''}${open ? `<div>${list.map(a).join('')}</div>` : ''}</nav>`; }).join('')}
       <nav class="rail" aria-label="Mais"><a href="#/mais" ${cur === 'mais' || !T.menu().some(([, l, o]) => !o.fold && l.some(([n]) => n === cur)) ? 'aria-current="page"' : ''} title="Mais">${icon('more')}</a></nav>
       <nav class="me" aria-label="Minha conta"><a href="#/conta" ${active === 'conta' ? 'aria-current="page"' : ''} title="Minha conta">${avatar(T.me, 'sm')}<span class="grow"><span>${esc(first(T.me.name))}</span><span class="xs muted">${esc(T.me.roleLabel)}</span></span></a></nav>`;
     const isBottom = (r) => (typeof routes[r].bottom === 'function' ? routes[r].bottom() : routes[r].bottom);

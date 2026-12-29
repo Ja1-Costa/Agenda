@@ -16,8 +16,11 @@ function picker(root, { service, pro, day, ignore = '' }) {
     let r;
     try { r = await api(`slots?${new URLSearchParams({ pro: pro(), service: service(), date: day(), ...(ignore ? { ignore } : {}) })}`); } catch (err) { if (mine === seq) box.innerHTML = `<p class="small" style="color:var(--bad)">${esc(err.message)}</p>`; return; }
     if (mine !== seq) return;
-    const free = r.slots.filter((s) => s.free);
-    box.innerHTML = free.length ? `<div class="times">${free.map((s) => `<button type="button" class="time" data-start="${s.start}" aria-pressed="false">${s.time}</button>`).join('')}</div>` : `<p class="small muted">${r.closed ? 'Não atende neste dia.' : 'Sem horários livres neste dia.'} <button type="button" class="link" data-nextday>Ver o dia seguinte</button></p>`;
+    const free = r.slots.filter((s) => s.free), now = Date.now(), next = free.filter((s) => s.start > now), past = free.filter((s) => s.start <= now);
+    const list = (l) => `<div class="times">${l.map((s) => `<button type="button" class="time" data-start="${s.start}" aria-pressed="false">${s.time}</button>`).join('')}</div>`;
+    // Horário que já passou só serve para registrar um atendimento feito
+    const done = past.length && !ignore ? `<details><summary class="link">Registrar atendimento que já aconteceu</summary>${list(past)}</details>` : '';
+    box.innerHTML = next.length ? list(next) + done : `<p class="small muted">${r.closed ? 'Não atende neste dia.' : 'Sem horários livres neste dia.'} <button type="button" class="link" data-nextday>Ver o dia seguinte</button></p>${done}`;
   };
   box.addEventListener('click', (e) => {
     const t = e.target.closest('[data-start]');

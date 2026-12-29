@@ -2,7 +2,7 @@
 // O login só é pedido na confirmação. Ao continuar, o servidor trava o horário por alguns minutos.
 import { api, date, dayOf, debounce, duration, esc, first, maskPhone, priceLabel, timeOf, toMin } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
-import { $, $$, avatar, busy, checkbox, empty, fail, failed, field, go, invalid, loading, onSubmit, seg, onSeg, sheet, toast } from '../../shared/ui.js';
+import { $, $$, avatar, busy, checkbox, closeSheet, empty, fail, failed, field, go, invalid, loading, onSubmit, seg, onSeg, sheet, toast } from '../../shared/ui.js';
 import { hooks, loadCatalog, pro, S, service, store } from '../state.js';
 import { serviceMenu } from './home.js';
 
@@ -29,6 +29,28 @@ export function reschedule(b) {
   save();
   go('agendar');
 }
+
+/** Saiu do agendamento no meio de uma remarcação: desiste dela, para o próximo "Agendar" começar do zero. */
+export function leave() {
+  if (B.move) { release(); B = blank(); }
+  if (store.get('draft')?.move) store.del('draft');
+}
+
+/* Cada etapa é uma entrada no histórico: o Voltar do aparelho volta uma etapa, não sai do agendamento. */
+function forward(step) {
+  B.step = step;
+  history.pushState({ step, depth: (history.state?.depth || 0) + 1 }, '', '#/agendar');
+  save(); draw(); window.scrollTo(0, 0);
+}
+const here = () => document.body.dataset.page === 'agendar' && location.hash.startsWith('#/agendar');
+window.addEventListener('popstate', async (e) => {
+  if (!here() || !e.state?.step) return;
+  closeSheet(true);
+  if (B.step === 4 && e.state.step < 4) await release();
+  if (!here()) return;
+  B.step = !B.serviceId ? 1 : e.state.step >= 3 && !B.proId ? 2 : e.state.step === 4 && !B.hold ? 3 : e.state.step;
+  save(); draw();
+});
 
 export function render(el, param) {
   view = el;
@@ -57,6 +79,7 @@ function draw() {
   clearInterval(timer);
   document.body.classList.toggle('booking', B.step >= 3 && !B.done);
   if (B.done) return done();
+  if (history.state?.step !== B.step) history.replaceState({ step: B.step, depth: history.state?.depth || 0 }, '', '#/agendar');
   const titles = ['', 'Escolha o serviço', 'Escolha o profissional', B.move ? 'Escolha o novo horário' : 'Escolha o dia e o horário', B.move ? 'Confirme a remarcação' : 'Confirme seu horário'];
   view.innerHTML = `<div class="book-head ${B.step === 1 ? 'first' : ''}">${B.step > 1 ? `<button class="icon-btn" data-back aria-label="Voltar">${icon('left')}</button>` : ''}<h1>${titles[B.step]}</h1></div>
     <ol class="steps" aria-label="Etapa ${B.step} de 4">${[1, 2, 3, 4].map((n) => `<li class="${n <= B.step ? 'on' : ''}"></li>`).join('')}</ol>
@@ -66,6 +89,7 @@ function draw() {
   $('[data-back]')?.addEventListener('click', back);
 }
 async function back() {
+  if (history.state?.depth > 0) { history.back(); return; } // o resto acontece no popstate
   if (B.step === 4) await release();
   if (B.step === 3 && B.move) { B = blank(); store.del('draft'); go('horarios'); return; }
   B.step -= 1;
@@ -75,14 +99,14 @@ async function back() {
 
 function stepService(el) {
   el.innerHTML = S.cat.services.length ? serviceMenu() : `<div class="card">${empty('calendar', 'Nenhum serviço disponível no momento.')}</div>`;
-  el.onclick = (e) => { const b = e.target.closest('[data-service]'); if (!b) return; if (B.serviceId !== b.dataset.service) B = { ...blank(), serviceId: b.dataset.service }; B.step = 2; skipSinglePro(); save(); draw(); window.scrollTo(0, 0); };
+  el.onclick = (e) => { const b = e.target.closest('[data-service]'); if (!b) return; if (B.serviceId !== b.dataset.service) B = { ...blank(), serviceId: b.dataset.service }; B.step = 2; skipSinglePro(); forward(B.step); };
 }
 function stepPro(el) {
   const list = prosOf(B.serviceId);
   el.innerHTML = `<ul class="list narrow" style="margin-inline:0">
     <li><button class="svc" data-pro="any"><span class="avatar">${icon('users')}</span><span class="grow"><span class="title">Qualquer disponível</span><span class="small muted">Mostra mais horários</span></span>${icon('right')}</button></li>
     ${list.map((p) => `<li><button class="svc" data-pro="${esc(p.id)}">${avatar(p)}<span class="grow"><span class="title">${esc(p.name)}</span><span class="small muted">${[p.title, p.bio].filter(Boolean).map(esc).join(' · ')}</span></span>${icon('right')}</button></li>`).join('')}</ul>`;
-  el.onclick = (e) => { const b = e.target.closest('[data-pro]'); if (!b) return; if (B.proId !== b.dataset.pro) Object.assign(B, { proId: b.dataset.pro, day: null, start: null, avail: null }); B.step = 3; save(); draw(); window.scrollTo(0, 0); };
+  el.onclick = (e) => { const b = e.target.closest('[data-pro]'); if (!b) return; if (B.proId !== b.dataset.pro) Object.assign(B, { proId: b.dataset.pro, day: null, start: null, avail: null }); forward(3); };
 }
 
 /* ── Etapa 3 ── */
@@ -110,7 +134,7 @@ function times(el) {
   const scroll = $('.days', el)?.scrollLeft;
   el.innerHTML = `<div class="stack">
     ${B.move ? `<div class="notice plain">${icon('info')}<span>Horário atual: ${date.near(dayOf(B.move.start))}, ${timeOf(B.move.start)}. Ele continua seu até você confirmar a troca.</span></div>` : ''}
-    <div class="days" role="group" aria-label="Dias">${days.map((d) => { const n = d.slots.filter(isFree).length; return `<button class="day" data-day="${d.date}" aria-pressed="${d.date === B.day}" ${d.closed ? 'disabled' : ''} aria-label="${date.long(d.date)}, ${d.closed ? 'fechado' : n ? `${n} horários` : 'sem horários'}"><small>${date.wd(d.date)}</small><b>${date.num(d.date)}</b><small>${d.closed ? 'Fechado' : n ? date.mon(d.date) : d.slots.length ? 'Lotado' : 'Fechado'}</small></button>`; }).join('')}</div>
+    <div class="days" role="group" aria-label="Dias">${days.map((d) => { const n = d.slots.filter(isFree).length; return `<button class="day" data-day="${d.date}" aria-pressed="${d.date === B.day}" ${d.closed ? 'disabled' : ''} aria-label="${date.long(d.date)}, ${d.closed ? 'fechado' : n ? `${n} horários` : 'sem horários'}"><small>${date.wd(d.date)}</small><b>${date.num(d.date)}</b><small>${d.closed ? 'Fechado' : n ? date.mon(d.date) : d.slots.length ? 'Lotado' : 'Sem vaga'}</small></button>`; }).join('')}</div>
     ${B.day ? `<h2>${date.long(B.day)}</h2>` : ''}
     ${groups.map(([l, list]) => `<div class="stack tight"><h3 class="small muted">${l}</h3><div class="times">${list.map((s) => `<button class="time" data-start="${s.start}" aria-pressed="${s.start === B.start}">${s.time}</button>`).join('')}</div></div>`).join('')
       || `<div class="card">${empty('calendar', B.day ? 'Sem horários livres neste dia.' : 'Sem horários livres nos próximos dias.', B.move ? '' : `<button class="btn" data-wait>${icon('bell')} Avise-me se abrir vaga</button>`)}</div>`}</div>`;
@@ -148,7 +172,7 @@ async function take() {
   const s = service(B.serviceId);
   try {
     B.hold = await api('/api/holds', { method: 'POST', body: { proId: B.proId, serviceId: B.serviceId, start: B.start, ...(B.move ? { rescheduleOf: B.move.id } : { expectedPrice: s.price }), ref: S.ref } });
-    B.step = 4; save(); draw(); window.scrollTo(0, 0);
+    forward(4);
   } catch (err) {
     if (err.code === 'login_required') { S.me = null; return take(); }
     fail(err);
@@ -236,6 +260,7 @@ function done() {
     <div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${date.long(day)}, ${timeOf(b.start)}</p><p class="small soft">${esc(b.serviceName)}${p ? ` com ${esc(p.name)}` : ''}</p><p class="small strong">${priceLabel(b.price)}</p></div></div>
     ${S.me.calendar.status === 'linked' ? `<p class="small soft">${icon('calendar')} O horário vai aparecer no seu Google Agenda.</p>` : ''}
     <div class="cols"><a class="btn primary" href="#/horarios">Ver meus horários</a>${S.me.calendar.status === 'linked' ? '' : `<a class="btn" target="_blank" rel="noopener" href="${esc(gcal)}">${icon('calendar')} Pôr na minha agenda</a>`}</div></div>`;
+  history.replaceState({ step: 1, depth: 0 }, '', '#/agendar');
   B = { ...blank() }; // a tela fica; o estado recomeça limpo
 }
 

@@ -22,7 +22,7 @@ function draw() {
   const box = $('#list');
   if (!box || !D) return;
   const off = D.products.filter((p) => !p.active).length;
-  $('#chips').innerHTML = `${D.categories.map((c) => `<button class="chip" data-c="${esc(c.id)}" aria-pressed="${L.cat === c.id}">${esc(c.name)}</button>`).join('')}${off ? `<button class="chip" data-c="off" aria-pressed="${L.off}">Inativos <span class="muted">${off}</span></button>` : ''}`;
+  $('#chips').innerHTML = `${D.categories.map((c) => `<button class="chip" data-c="${esc(c.id)}" aria-pressed="${L.cat === c.id}">${esc(c.name)}</button>`).join('')}${off || L.off ? `<button class="chip" data-c="off" aria-pressed="${L.off}">Inativos <span class="muted">${off}</span></button>` : ''}`;
   const list = D.products.filter((p) => (L.off ? !p.active : p.active) && (!L.cat || p.categoryId === L.cat) && fold(p.name).includes(fold(L.q)));
   box.innerHTML = list.length ? `<div class="card"><ul>${list.map((p) => `<li><button class="row ${p.active ? '' : 'off'}" data-id="${esc(p.id)}">${thumb(p)}<span class="grow"><span class="title">${esc(p.name)}</span><span class="small muted">${esc(D.categories.find((c) => c.id === p.categoryId)?.name || 'Sem categoria')}</span></span><span class="strong num">${money(p.price)}</span>${icon('right')}</button></li>`).join('')}</ul></div>` : `<div class="card">${empty('box', D.products.length ? 'Nenhum produto encontrado.' : 'Os produtos cadastrados aparecem na página do estabelecimento.')}</div>`;
 }

@@ -26,6 +26,8 @@ function render() {
   const { name, param } = route();
   const r = ROUTES[name] ? name : '';
   S.nav++;
+  view.onclick = null; // cada tela liga os próprios toques
+  if (r !== 'agendar') booking.leave();
   document.body.classList.remove('booking');
   document.body.dataset.page = r || 'inicio';
   chrome(r);
@@ -63,7 +65,7 @@ export async function logout() {
 hooks.logout = logout;
 
 document.addEventListener('click', (e) => { if (e.target.closest('[data-login]')) hooks.login(); if (e.target.closest('[data-retry]')) render(); });
-window.addEventListener('hashchange', () => { closeSheet(true); render(); window.scrollTo({ top: 0, behavior: 'instant' }); view.focus({ preventScroll: true }); });
+window.addEventListener('hashchange', () => { if (!S.cat) return; closeSheet(true); render(); window.scrollTo({ top: 0, behavior: 'instant' }); view.focus({ preventScroll: true }); });
 guardBfcache();
 
 const onCatalog = debounce(async () => { try { await loadCatalog(); if (!sheetOpen() && !booking.confirming()) render(); } catch { /* tenta no próximo aviso */ } }, 300);
