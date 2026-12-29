@@ -1,9 +1,9 @@
 // Registro de operações administrativas importantes.
-import { db } from './db.js';
+import { db, EST } from './db.js';
 
 export function audit(ctx, action, target = null, details = {}) {
   db.prepare('INSERT INTO audit_log (establishment_id, actor_user_id, actor_kind, action, target, details, ip, created_at) VALUES (?,?,?,?,?,?,?,?)')
-    .run(ctx?.est?.id || ctx?.establishmentId || null, ctx?.user?.id || null, ctx?.kind || 'system', action, target,
+    .run(EST, ctx?.user?.id || null, ctx?.kind || 'system', action, target,
       JSON.stringify(details).slice(0, 4000), ctx?.ip || null, Date.now());
 }
 

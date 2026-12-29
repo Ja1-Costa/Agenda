@@ -77,7 +77,173 @@ export const MIGRATIONS = [
     sql: V3_SQL(),
     run: v3Backfill,
   },
+  {
+    version: 3,
+    name: 'v4: instância única, categorias, produtos, imagens, equipe por e-mail, comissão congelada, fila do Google',
+    sql: V4_SQL(),
+    run: v4Backfill,
+  },
 ];
+
+function V4_SQL() {
+  return `
+  -- Marca o banco como 'demo' ou 'real' (dados fictícios nunca se misturam aos reais)
+  CREATE TABLE IF NOT EXISTS instance (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+  -- Categorias livres (serviços e produtos)
+  CREATE TABLE categories (
+    id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('service','product')),
+    name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0,
+    asks_details INTEGER NOT NULL DEFAULT 0 -- pede local do corpo e tamanho (ex.: tatuagem)
+  );
+
+  -- Imagens dentro do banco: um único arquivo para copiar no backup
+  CREATE TABLE media (
+    id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL, mime TEXT NOT NULL,
+    bytes BLOB NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, created_by TEXT, created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE services_v4 (
+    id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL,
+    category_id TEXT NOT NULL REFERENCES categories(id),
+    name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+    duration INTEGER NOT NULL CHECK (duration BETWEEN 15 AND 600 AND duration % 15 = 0),
+    price REAL NOT NULL CHECK (typeof(price) IN ('real','integer') AND price >= 0),
+    expected_days INTEGER CHECK (expected_days IS NULL OR expected_days BETWEEN 1 AND 730), -- NULL = sem retorno periódico
+    active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT OR IGNORE INTO categories (id, establishment_id, kind, name, sort, asks_details)
+    SELECT DISTINCT category || ':' || establishment_id, establishment_id, 'service', CASE category WHEN 'tattoo' THEN 'Tatuagem' ELSE 'Barbearia' END,
+      CASE category WHEN 'tattoo' THEN 1 ELSE 0 END, category = 'tattoo' FROM services;
+  INSERT INTO services_v4 (id, establishment_id, category_id, name, description, duration, price, expected_days, active, sort)
+    SELECT id, establishment_id, category || ':' || establishment_id, name, description, MIN(600, MAX(15, (duration / 15) * 15)), MAX(0, price),
+      CASE recurrence WHEN 'sporadic' THEN NULL ELSE COALESCE(expected_days, 30) END, active, sort FROM services;
+
+  CREATE TABLE professional_services (
+    pro_id TEXT NOT NULL REFERENCES professionals(id) ON DELETE CASCADE,
+    service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    PRIMARY KEY (pro_id, service_id)
+  ) WITHOUT ROWID;
+  INSERT INTO professional_services (pro_id, service_id)
+    SELECT p.id, s.id FROM professionals p JOIN services s ON s.category = p.category AND s.establishment_id = p.establishment_id;
+
+  CREATE TABLE professionals_v4 (
+    id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL, name TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '', photo TEXT REFERENCES media(id) ON DELETE SET NULL,
+    hours TEXT NOT NULL, breaks TEXT NOT NULL DEFAULT '[]', slot_step INTEGER NOT NULL DEFAULT 30,
+    active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT INTO professionals_v4 (id, establishment_id, name, title, hours, breaks, slot_step, active, sort)
+    SELECT id, establishment_id, name, title, hours, breaks, slot_step, active, sort FROM professionals;
+
+  DROP TABLE services; ALTER TABLE services_v4 RENAME TO services;
+  DROP TABLE professionals; ALTER TABLE professionals_v4 RENAME TO professionals;
+  CREATE INDEX services_est ON services (establishment_id);
+  CREATE INDEX professionals_est ON professionals (establishment_id);
+
+  CREATE TABLE time_off (
+    id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL, pro_id TEXT NOT NULL REFERENCES professionals(id) ON DELETE CASCADE,
+    date_from TEXT NOT NULL, date_to TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created_by TEXT, created_at INTEGER NOT NULL,
+    CHECK (date_to >= date_from)
+  );
+  CREATE INDEX time_off_pro ON time_off (pro_id, date_from);
+
+  CREATE TABLE products (
+    id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL, category_id TEXT REFERENCES categories(id),
+    name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', photo TEXT REFERENCES media(id) ON DELETE SET NULL,
+    price REAL NOT NULL CHECK (typeof(price) IN ('real','integer') AND price >= 0),
+    active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+  );
+
+  -- Quem acessa a área da equipe. O vínculo é pelo e-mail Google verificado; no primeiro login prende a conta.
+  CREATE TABLE staff (
+    id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL,
+    email TEXT NOT NULL COLLATE NOCASE, role TEXT NOT NULL CHECK (role IN ('owner','manager','receptionist','professional')),
+    pro_id TEXT REFERENCES professionals(id) ON DELETE SET NULL, user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    perms_add TEXT NOT NULL DEFAULT '[]', perms_remove TEXT NOT NULL DEFAULT '[]',
+    active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, created_by TEXT,
+    UNIQUE (establishment_id, email)
+  );
+  CREATE UNIQUE INDEX staff_pro ON staff (pro_id) WHERE pro_id IS NOT NULL;
+
+  -- Preço combinado na reserva e comissão congelada quando o atendimento é realizado
+  ALTER TABLE holds ADD COLUMN price REAL;
+  ALTER TABLE bookings ADD COLUMN hold_id TEXT;
+  ALTER TABLE bookings ADD COLUMN service_name TEXT;
+  ALTER TABLE bookings ADD COLUMN commission_pct REAL;
+  ALTER TABLE bookings ADD COLUMN commission_value REAL;
+  CREATE UNIQUE INDEX bookings_hold ON bookings (hold_id) WHERE hold_id IS NOT NULL;
+  UPDATE bookings SET service_name = (SELECT name FROM services s WHERE s.id = bookings.service_id);
+
+  -- Reagendamentos também são idempotentes: o hold já consumido fica registrado
+  CREATE TABLE used_holds (hold_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, booking_id TEXT NOT NULL, used_at INTEGER NOT NULL);
+
+  -- Google: login separado da agenda; tokens cifrados
+  ALTER TABLE users ADD COLUMN calendar_status TEXT NOT NULL DEFAULT 'none' CHECK (calendar_status IN ('none','linked','error'));
+  ALTER TABLE users ADD COLUMN calendar_error TEXT;
+  CREATE TABLE oauth_states (
+    state_hash TEXT PRIMARY KEY, nonce_hash TEXT NOT NULL, purpose TEXT NOT NULL, verifier TEXT NOT NULL,
+    user_id TEXT, next TEXT NOT NULL, expires_at INTEGER NOT NULL
+  );
+  -- Fila de sincronização com o Google Agenda (com novas tentativas)
+  CREATE TABLE sync_jobs (
+    id TEXT PRIMARY KEY, booking_id TEXT NOT NULL, target TEXT NOT NULL CHECK (target IN ('pro','client')),
+    action TEXT NOT NULL CHECK (action IN ('upsert','delete')), user_id TEXT NOT NULL, event_id TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, last_error TEXT, created_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','failed'))
+  );
+  CREATE INDEX sync_jobs_next ON sync_jobs (status, next_at);
+
+  DROP TABLE login_tickets;
+  DROP TABLE platform_admins;
+`;
+}
+
+/** Vínculos por usuário → acesso por e-mail; comissões congeladas; tokens cifrados; aparência simplificada. */
+function v4Backfill(db, ctx) {
+  const now = Date.now();
+  for (const m of db.prepare('SELECT m.*, u.email FROM memberships m JOIN users u ON u.id = m.user_id').all()) {
+    db.prepare(`INSERT OR IGNORE INTO staff (id, establishment_id, email, role, pro_id, user_id, perms_add, perms_remove, active, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(ctx.uid('st_'), m.establishment_id, m.email.toLowerCase(), m.role, m.pro_id, m.user_id, m.perms_add, m.perms_remove, m.status === 'active' ? 1 : 0, m.created_at, m.created_by);
+  }
+  // Convites pendentes viram acesso direto pelo e-mail convidado
+  for (const i of db.prepare('SELECT * FROM invites WHERE accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?').all(now)) {
+    db.prepare('INSERT OR IGNORE INTO staff (id, establishment_id, email, role, pro_id, created_at, created_by) VALUES (?,?,?,?,?,?,?)')
+      .run(ctx.uid('st_'), i.establishment_id, i.email.toLowerCase(), i.role, i.pro_id, now, i.created_by);
+  }
+  db.exec('DROP TABLE memberships; DROP TABLE invites;');
+
+  // Aparência: sobra só o que o estabelecimento pode mudar
+  for (const row of db.prepare("SELECT * FROM settings WHERE key = 'app'").all()) {
+    const s = JSON.parse(row.value);
+    const next = {
+      name: s.studioName || 'Meu estabelecimento', headline: s.heroTitle, about: s.heroSubtitle, brandColor: s.accentBarber,
+      defaultCommission: s.defaultCommission, cancelNoticeHours: s.cancelNoticeHours, crm: s.crm,
+    };
+    for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
+    db.prepare("UPDATE settings SET value = ? WHERE establishment_id = ? AND key = 'app'").run(JSON.stringify(next), row.establishment_id);
+    for (const [cat, on] of Object.entries(s.categories || {})) if (!on) db.prepare('UPDATE categories SET active = 0 WHERE id = ?').run(`${cat}:${row.establishment_id}`);
+  }
+
+  // Atendimentos já realizados: congela a comissão com a regra vigente agora (a melhor informação disponível)
+  const dflt = new Map(db.prepare("SELECT establishment_id, value FROM settings WHERE key = 'app'").all().map((r) => [r.establishment_id, JSON.parse(r.value).defaultCommission ?? 40]));
+  const rules = new Map(db.prepare('SELECT * FROM commission_rules').all().map((r) => [`${r.pro_id}:${r.service_id}`, r.percent]));
+  for (const b of db.prepare("SELECT id, establishment_id, pro_id, service_id, price FROM bookings WHERE status = 'completed'").all()) {
+    const pct = rules.get(`${b.pro_id}:${b.service_id}`) ?? rules.get(`${b.pro_id}:*`) ?? dflt.get(b.establishment_id) ?? 40;
+    db.prepare('UPDATE bookings SET commission_pct = ?, commission_value = ? WHERE id = ?').run(pct, Math.round(b.price * pct) / 100, b.id);
+  }
+
+  // Tokens em texto puro → cifrados. O acesso à agenda continua valendo.
+  for (const u of db.prepare('SELECT id, refresh_token, totp_secret FROM users WHERE refresh_token IS NOT NULL OR totp_secret IS NOT NULL').all()) {
+    db.prepare('UPDATE users SET refresh_token = ?, access_token = NULL, token_expiry = NULL, totp_secret = ?, calendar_status = ? WHERE id = ?')
+      .run(ctx.seal(u.refresh_token), ctx.seal(u.totp_secret), u.refresh_token ? 'linked' : 'none', u.id);
+  }
+  db.exec('UPDATE users SET access_token = NULL, token_expiry = NULL');
+  db.exec('DELETE FROM sessions');
+  // Reservas temporárias da versão anterior não têm preço combinado
+  db.exec("DELETE FROM slot_units WHERE kind = 'hold'; DELETE FROM holds;");
+}
 
 function V3_SQL() {
   return `

@@ -1,6 +1,5 @@
 // Contato MANUAL pelo WhatsApp: só links oficiais https://wa.me/<número>?text=<mensagem>.
 // Sem API, sem automação, sem leitura de conversas: quem envia é o operador, dentro do WhatsApp.
-import { formatPhone } from './phone.js';
 
 export const VARIABLES = {
   primeiro_nome: 'Primeiro nome do cliente',
@@ -16,10 +15,8 @@ export const VARIABLES = {
 
 /** Substitui [variavel] pelos valores; variáveis desconhecidas ficam como estão. */
 export function renderTemplate(body, vars) {
-  return String(body).replace(/\[([a-z_]+)\]/g, (m, k) => (vars[k] !== undefined && vars[k] !== null && vars[k] !== '' ? String(vars[k]) : m));
+  return String(body).replace(/\[([a-z_]+)\]/g, (m, k) => (vars[k] === undefined ? m : String(vars[k] ?? '')));
 }
-
-export const missingVariables = (text) => [...new Set([...String(text).matchAll(/\[([a-z_]+)\]/g)].map((m) => m[1]).filter((k) => VARIABLES[k]))];
 
 /** wa.me exige o número internacional só com dígitos (sem +, espaços ou zeros à esquerda). */
 export function waLink(e164, message) {
@@ -29,4 +26,3 @@ export function waLink(e164, message) {
 }
 
 export const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
-export { formatPhone };

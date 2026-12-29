@@ -1,22 +1,18 @@
 // Motor de recorrência DETERMINÍSTICO (sem IA). Funções puras: mesma entrada → mesma saída.
-//
-// Entrada: atendimentos realizados do cliente, catálogo de serviços (frequência esperada e se o
-// serviço é recorrente ou esporádico), regras do estabelecimento e a data de referência.
+// Entrada: SOMENTE atendimentos realizados. Cancelados, faltas e agendamentos futuros não contam.
 const DAY = 86400_000;
 
 export const CLASSES = {
-  new: 'Novo',
-  recurring: 'Recorrente',
-  due_soon: 'Próximo do retorno',
   overdue: 'Retorno atrasado',
+  due_soon: 'Retorno próximo',
+  recurring: 'Recorrente',
+  new: 'Novo',
   inactive: 'Inativo',
-  recovered: 'Recuperado',
-  sporadic: 'Esporádico',
-  no_visits: 'Sem atendimento',
+  none: 'Sem atendimentos',
 };
 
-const startOfDayMs = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return +d; };
-export const daysBetween = (a, b) => Math.round((startOfDayMs(b) - startOfDayMs(a)) / DAY);
+const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return +d; };
+export const daysBetween = (a, b) => Math.round((dayStart(b) - dayStart(a)) / DAY);
 
 export function median(nums) {
   if (!nums.length) return null;
@@ -25,106 +21,55 @@ export function median(nums) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-const mode = (items) => {
+/** O valor mais frequente; empate fica com o mais recente. */
+function mostCommon(items) {
   const count = new Map();
-  let best = null, bestN = 0;
+  let best = null;
   for (const it of items) {
-    const n = (count.get(it) || 0) + 1;
-    count.set(it, n);
-    if (n > bestN || (n === bestN && it === items[items.length - 1])) { best = it; bestN = n; } // empate: o mais recente
+    count.set(it, (count.get(it) || 0) + 1);
+    if (best === null || count.get(it) >= count.get(best)) best = it;
   }
   return best;
-};
+}
 
 /** Intervalos (em dias) entre visitas consecutivas, juntando visitas do mesmo dia. */
-export function intervals(visitStarts) {
-  const days = [...new Set(visitStarts.map(startOfDayMs))].sort((a, b) => a - b);
-  const out = [];
-  for (let i = 1; i < days.length; i++) out.push(Math.round((days[i] - days[i - 1]) / DAY));
-  return out;
+export function intervals(starts) {
+  const days = [...new Set(starts.map(dayStart))].sort((a, b) => a - b);
+  return days.slice(1).map((d, i) => Math.round((d - days[i]) / DAY));
 }
 
-export const tolerance = (interval, rules) => Math.max(rules.toleranceMinDays, Math.round(interval * rules.tolerancePct));
-
 /**
- * @param visits    [{ start, serviceId, proId, price }] — SOMENTE atendimentos realizados
- * @param services  Map serviceId → { recurrence: 'recurring'|'sporadic', expected_days, price, name }
- * @param rules     regras do CRM do estabelecimento
- * @param now       data de referência (ms)
+ * @param visits    [{ start, serviceId, proId, price }] — atendimentos realizados
+ * @param services  Map serviceId → { expected_days }  (null = serviço sem retorno periódico, ex.: tatuagem)
+ * @param rules     { minVisitsForHabit, toleranceDays, dueSoonDays, inactiveDays }
  */
 export function analyze(visits, services, rules, now = Date.now()) {
-  const sorted = [...visits].sort((a, b) => a.start - b.start);
-  const recurringVisits = sorted.filter((v) => services.get(v.serviceId)?.recurrence !== 'sporadic');
+  const list = visits.filter((x) => x.start <= now).sort((a, b) => a.start - b.start);
+  const revenue = list.reduce((s, x) => s + (x.price || 0), 0);
   const base = {
-    visits: sorted.length,
-    firstVisit: sorted[0]?.start ?? null,
-    lastVisit: sorted.at(-1)?.start ?? null,
-    revenue: sorted.reduce((s, v) => s + (v.price || 0), 0),
+    visits: list.length, firstVisit: list[0]?.start ?? null, lastVisit: list.at(-1)?.start ?? null, revenue, ticket: list.length ? revenue / list.length : 0,
+    habitualService: mostCommon(list.map((x) => x.serviceId)), habitualPro: mostCommon(list.map((x) => x.proId)), lastService: list.at(-1)?.serviceId ?? null,
+    interval: null, intervalSource: null, nextExpected: null, daysSince: null, daysLate: 0,
   };
-  base.ticket = sorted.length ? base.revenue / sorted.length : 0;
-  base.preferredPro = mode(sorted.slice(-6).map((v) => v.proId));
-  base.habitualService = mode((recurringVisits.length ? recurringVisits : sorted).slice(-5).map((v) => v.serviceId));
+  if (!list.length) return { ...base, cls: 'none' };
+  base.daysSince = daysBetween(base.lastVisit, now);
 
-  if (!sorted.length) return { ...base, cls: 'no_visits', interval: null, intervalSource: null, nextExpected: null, daysSinceLast: null, daysLate: 0, recurring: false };
-  const daysSinceLast = daysBetween(base.lastVisit, now);
-  // Quem só fez serviços esporádicos (ex.: tatuagem) não entra nas regras de retorno.
-  if (!recurringVisits.length) return { ...base, cls: 'sporadic', interval: null, intervalSource: null, nextExpected: null, daysSinceLast, daysLate: 0, recurring: false };
+  // Só serviços com retorno periódico formam a frequência do cliente
+  const periodic = list.filter((x) => services.get(x.serviceId)?.expected_days);
+  if (!periodic.length) return { ...base, cls: list.length === 1 ? 'new' : 'recurring' };
+  const gaps = intervals(periodic.map((x) => x.start));
+  const enough = gaps.length + 1 >= rules.minVisitsForHabit;
+  // Mediana: uma viagem ou férias não distorce a frequência habitual
+  const interval = Math.max(1, Math.round(enough ? median(gaps) : services.get(mostCommon(periodic.map((x) => x.serviceId))).expected_days));
+  const last = periodic.at(-1).start;
+  const since = daysBetween(last, now);
+  const soon = Math.min(rules.dueSoonDays, Math.ceil(interval / 3));
 
-  const gaps = intervals(recurringVisits.map((v) => v.start));
-  const uniqueVisits = gaps.length + 1;
-  let interval, intervalSource;
-  if (uniqueVisits >= rules.minVisitsForHabit) {
-    interval = Math.round(median(gaps));
-    intervalSource = 'historico';
-  } else {
-    interval = services.get(base.habitualService)?.expected_days || rules.defaultIntervalDays;
-    intervalSource = services.get(base.habitualService)?.expected_days ? 'servico' : 'padrao';
-  }
-  interval = Math.max(1, interval);
-  const lastRecurring = recurringVisits.at(-1).start;
-  const sinceRecurring = daysBetween(lastRecurring, now);
-  const tol = tolerance(interval, rules);
-  const nextExpected = lastRecurring + interval * DAY;
-  const daysLate = Math.max(0, sinceRecurring - interval);
-  const inactiveAfter = Math.max(rules.inactiveMinDays, interval * rules.inactiveMultiplier);
-
-  // Recuperado: o último retorno veio depois de um intervalo que já seria "atrasado" pelo hábito anterior.
-  let recoveredAt = null;
-  if (gaps.length >= 1) {
-    const lastGap = gaps.at(-1);
-    const prior = gaps.slice(0, -1);
-    const priorInterval = prior.length + 1 >= rules.minVisitsForHabit ? Math.round(median(prior))
-      : services.get(base.habitualService)?.expected_days || rules.defaultIntervalDays;
-    if (lastGap > priorInterval + tolerance(priorInterval, rules) && sinceRecurring <= rules.recoveredWindowDays) recoveredAt = lastRecurring;
-  }
-
-  let cls;
-  if (sinceRecurring > inactiveAfter) cls = 'inactive';
-  else if (sinceRecurring > interval + tol) cls = 'overdue';
-  else if (sinceRecurring >= interval - rules.dueSoonDays) cls = 'due_soon';
-  else if (recoveredAt) cls = 'recovered';
-  else if (uniqueVisits === 1) cls = 'new';
-  else cls = 'recurring';
-
-  return { ...base, cls, interval, intervalSource, tolerance: tol, nextExpected, daysSinceLast, daysLate, inactiveAfter, recoveredAt, recurring: true, gaps };
-}
-
-/** Receita potencial: preço atual do serviço habitual; sem ele, o ticket médio. Não é faturamento. */
-export function potentialValue(a, services) {
-  const svc = services.get(a.habitualService);
-  return svc && svc.price > 0 ? svc.price : Math.round(a.ticket);
-}
-
-/**
- * Prioridade de contato = urgência × valor potencial.
- * Urgência: próximo do retorno 0,5 · atrasado 1 a 2 (cresce com o atraso relativo) ·
- * inativo 0,8 caindo até 0,2 (quanto mais tempo parado, menor a chance de voltar).
- */
-export function priority(a, potential) {
-  if (!a.recurring || !a.interval) return 0;
-  let urgency = 0;
-  if (a.cls === 'due_soon') urgency = 0.5;
-  else if (a.cls === 'overdue') urgency = 1 + Math.min(1, a.daysLate / a.interval);
-  else if (a.cls === 'inactive') urgency = Math.max(0.2, 0.8 - ((a.daysSinceLast / a.inactiveAfter) - 1) * 0.3);
-  return Math.round((potential || 1) * urgency * 100) / 100;
+  let cls = 'recurring';
+  if (since > Math.max(rules.inactiveDays, interval * 2)) cls = 'inactive';
+  else if (since > interval + rules.toleranceDays) cls = 'overdue';
+  else if (since >= interval - soon) cls = 'due_soon';
+  else if (list.length === 1) cls = 'new';
+  const next = new Date(last); next.setDate(next.getDate() + interval);
+  return { ...base, cls, interval, intervalSource: enough ? 'historico' : 'servico', nextExpected: +next, daysLate: Math.max(0, since - interval) };
 }

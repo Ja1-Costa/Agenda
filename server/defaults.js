@@ -1,22 +1,10 @@
-// Conteúdo inicial de cada estabelecimento novo (sem acesso ao banco, para evitar ciclos de import).
+// Conteúdo inicial de um estabelecimento novo (sem acesso ao banco, para evitar ciclos de import).
 export const DEFAULT_TEMPLATES = [
-  {
-    reason: 'recovery', name: 'Retorno de cliente',
-    body: 'Olá, [primeiro_nome]! Tudo bem? Já faz um tempinho desde seu último atendimento aqui na [empresa]. Caso queira renovar o visual, você pode conferir nossos horários disponíveis: [link_agendamento]',
-  },
-  {
-    reason: 'reschedule', name: 'Reagendamento',
-    body: 'Olá, [primeiro_nome]! Estamos com novos horários disponíveis para o seu próximo atendimento. Se quiser agendar, basta acessar [link_agendamento].',
-  },
-  {
-    reason: 'slot_freed', name: 'Horário liberado',
-    body: 'Olá, [primeiro_nome]! Surgiu uma disponibilidade na agenda de [profissional]. Caso tenha interesse, você pode reservar pelo nosso link: [link_agendamento].',
-  },
-  {
-    reason: 'confirmation', name: 'Confirmação de atendimento',
-    body: 'Olá, [primeiro_nome]! Passando para confirmar seu próximo atendimento na [empresa], no dia [data], às [hora].',
-  },
+  { reason: 'recovery', name: 'Convite para voltar',
+    body: 'Olá, [primeiro_nome]! Tudo bem? Faz um tempinho desde seu último atendimento ([ultimo_servico]). Gostaria de agendar um novo horário? [link_agendamento]' },
+  { reason: 'confirmation', name: 'Lembrete de horário',
+    body: 'Olá, [primeiro_nome]! Passando para lembrar do seu horário na [empresa]: [data], às [hora]. Até lá!' },
+  { reason: 'slot_freed', name: 'Horário liberado',
+    body: 'Olá, [primeiro_nome]! Abriu um horário com [profissional]: [data], às [hora]. Quer reservar? [link_agendamento]' },
 ];
-
-export const BARBER_HOURS = { 0: null, 1: null, 2: ['09:00', '20:00'], 3: ['09:00', '20:00'], 4: ['09:00', '20:00'], 5: ['09:00', '21:00'], 6: ['08:00', '18:00'] };
-export const TATTOO_HOURS = { 0: null, 1: null, 2: ['11:00', '20:00'], 3: ['11:00', '20:00'], 4: ['11:00', '20:00'], 5: ['11:00', '20:00'], 6: ['10:00', '17:00'] };
+export const DEFAULT_HOURS = { 0: null, 1: ['09:00', '19:00'], 2: ['09:00', '19:00'], 3: ['09:00', '19:00'], 4: ['09:00', '19:00'], 5: ['09:00', '19:00'], 6: ['09:00', '17:00'] };

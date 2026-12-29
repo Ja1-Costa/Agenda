@@ -1,86 +1,162 @@
-// Integração com Google (OAuth 2.0 "authorization code" + Calendar API v3), feita no servidor.
-// O refresh token fica no banco: a agenda do profissional continua sincronizada
-// mesmo quando ele não está com o site aberto.
+// Google: (1) identidade, para entrar; (2) agenda, OPCIONAL e pedida à parte.
+// O login pede só openid/email/profile — escopos não sensíveis, sem tela de "app não verificado".
+// O acesso à agenda (calendar.events) só é pedido quando a pessoa toca em "Conectar Google Agenda".
+import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
 import { config } from './config.js';
-import { db, uid } from './db.js';
+import { db } from './db.js';
+import { log } from './log.js';
+import { open, seal } from './vault.js';
 
-const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-const TOKEN_URL = 'https://oauth2.googleapis.com/token';
-const CAL = 'https://www.googleapis.com/calendar/v3';
-export const SCOPES = ['openid', 'email', 'profile', 'https://www.googleapis.com/auth/calendar.events'];
+export const LOGIN_SCOPES = ['openid', 'email', 'profile'];
+export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+const TIMEOUT = 8000;
 
-export function authUrl(state, redirectUri, { loginHint } = {}) {
+/** `permanent`: não adianta tentar de novo (ex.: acesso revogado). */
+export class GoogleError extends Error {
+  constructor(message, { code = 'google_error', status = 0, permanent = false } = {}) { super(message); this.code = code; this.status = status; this.permanent = permanent; }
+}
+
+export function authUrl({ state, nonce, verifier, redirectUri, calendar = false, loginHint = null }) {
   const p = new URLSearchParams({
-    client_id: config.googleClientId,
-    redirect_uri: redirectUri,
-    response_type: 'code',
-    scope: SCOPES.join(' '),
-    access_type: 'offline',        // devolve refresh token
-    include_granted_scopes: 'true',
-    prompt: 'consent select_account',
-    state,
+    client_id: config.googleClientId, redirect_uri: redirectUri, response_type: 'code', state, nonce,
+    scope: (calendar ? ['openid', 'email', CALENDAR_SCOPE] : LOGIN_SCOPES).join(' '),
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+    ...(calendar ? { access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true' } : { prompt: 'select_account' }),
     ...(loginHint ? { login_hint: loginHint } : {}),
   });
-  return `${AUTH_URL}?${p}`;
+  return `${config.google.auth}?${p}`;
+}
+
+async function request(url, init = {}) {
+  let resp;
+  try { resp = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT) }); } catch (err) {
+    throw new GoogleError(`Sem resposta do Google (${err.name})`, { code: 'network' });
+  }
+  const data = resp.status === 204 ? null : await resp.json().catch(() => ({}));
+  return { resp, data };
 }
 
 async function tokenRequest(params) {
-  const resp = await fetch(TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  const { resp, data } = await request(config.google.token, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: config.googleClientId, client_secret: config.googleClientSecret, ...params }),
   });
-  const data = await resp.json();
-  if (!resp.ok) throw new Error(`Google token: ${data.error || resp.status} ${data.error_description || ''}`);
+  if (!resp.ok) {
+    const code = data?.error || `http_${resp.status}`;
+    throw new GoogleError(`${code}: ${data?.error_description || 'troca de token recusada'}`, { code, status: resp.status, permanent: resp.status < 500 && resp.status !== 429 });
+  }
+  if (!data?.access_token) throw new GoogleError('Resposta de token sem access_token', { code: 'invalid_response' });
   return data;
 }
 
-export const exchangeCode = (code, redirectUri) => tokenRequest({ code, grant_type: 'authorization_code', redirect_uri: redirectUri });
+export const exchangeCode = (code, redirectUri, verifier) => tokenRequest({ code, grant_type: 'authorization_code', redirect_uri: redirectUri, code_verifier: verifier });
 
-/** O id_token veio direto do endpoint de token do Google via TLS, então só decodificamos o payload. */
-export function decodeIdToken(idToken) {
-  const payload = idToken.split('.')[1];
-  return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+/* ───────────── Identidade ───────────── */
+let jwks = { at: 0, keys: [] };
+async function signingKey(kid) {
+  if (!jwks.keys.some((k) => k.kid === kid) || Date.now() - jwks.at > 6 * 3600_000) {
+    const { resp, data } = await request(config.google.certs);
+    if (!resp.ok || !Array.isArray(data?.keys)) throw new GoogleError('Não foi possível obter as chaves do Google', { code: 'certs' });
+    jwks = { at: Date.now(), keys: data.keys };
+  }
+  return jwks.keys.find((k) => k.kid === kid);
+}
+
+/** Confere assinatura, emissor, destinatário, validade, nonce e e-mail verificado. */
+export async function verifyIdToken(idToken, { nonce }) {
+  const bad = (why) => new GoogleError(`id_token inválido: ${why}`, { code: 'invalid_id_token', permanent: true });
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) throw bad('ausente ou malformado');
+  let head, body;
+  try { [head, body] = parts.slice(0, 2).map((p) => JSON.parse(Buffer.from(p, 'base64url').toString('utf8'))); } catch { throw bad('conteúdo ilegível'); }
+  if (head.alg !== 'RS256') throw bad('algoritmo');
+  const jwk = await signingKey(head.kid);
+  if (!jwk) throw bad('chave desconhecida');
+  if (!verifySignature('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(parts[2], 'base64url'))) throw bad('assinatura');
+  const now = Date.now() / 1000;
+  if (!['https://accounts.google.com', 'accounts.google.com'].includes(body.iss)) throw bad('emissor');
+  if (body.aud !== config.googleClientId) throw bad('destinatário');
+  if (!(body.exp > now - 60) || body.iat > now + 300) throw bad('validade (confira o relógio do servidor)');
+  if (body.nonce !== nonce) throw bad('nonce');
+  if (!body.sub || !body.email) throw bad('sem identificação');
+  if (body.email_verified !== true && body.email_verified !== 'true') throw new GoogleError('E-mail do Google não verificado', { code: 'email_unverified', permanent: true });
+  return { sub: String(body.sub), email: body.email.toLowerCase(), name: String(body.name || body.email.split('@')[0]).slice(0, 120), picture: typeof body.picture === 'string' && body.picture.startsWith('https://') ? body.picture.slice(0, 500) : null };
+}
+
+/* ───────────── Agenda ───────────── */
+export const isLinked = (user) => Boolean(config.googleEnabled && user?.calendar_status === 'linked' && user.refresh_token);
+
+export function saveCalendarGrant(userId, tokens) {
+  db.prepare("UPDATE users SET refresh_token = COALESCE(?, refresh_token), access_token = ?, token_expiry = ?, calendar_linked = 1, calendar_status = 'linked', calendar_error = NULL WHERE id = ?")
+    .run(seal(tokens.refresh_token), seal(tokens.access_token), Date.now() + (Number(tokens.expires_in) || 3600) * 1000, userId);
+}
+
+function markBroken(user, message) {
+  db.prepare("UPDATE users SET calendar_status = 'error', calendar_error = ?, access_token = NULL, token_expiry = NULL WHERE id = ?").run(message, user.id);
+  log.warn('google.calendar_broken', { user: user.id, message });
+}
+
+/** Desconecta: revoga no Google (melhor esforço) e apaga os tokens daqui. */
+export async function disconnectCalendar(user) {
+  const t = open(user.refresh_token);
+  db.prepare("UPDATE users SET refresh_token = NULL, access_token = NULL, token_expiry = NULL, calendar_linked = 0, calendar_status = 'none', calendar_error = NULL WHERE id = ?").run(user.id);
+  db.prepare('DELETE FROM sync_jobs WHERE user_id = ?').run(user.id);
+  if (!t) return;
+  try { await request(config.google.revoke, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: t }) }); } catch (err) { log.warn('google.revoke', { message: err.message }); }
 }
 
 async function accessToken(user) {
-  if (user.access_token && user.token_expiry > Date.now() + 60_000) return user.access_token;
-  if (!user.refresh_token) throw new Error('Usuário sem agenda vinculada');
-  const t = await tokenRequest({ refresh_token: user.refresh_token, grant_type: 'refresh_token' });
-  const expiry = Date.now() + t.expires_in * 1000;
-  db.prepare('UPDATE users SET access_token = ?, token_expiry = ? WHERE id = ?').run(t.access_token, expiry, user.id);
-  user.access_token = t.access_token;
-  user.token_expiry = expiry;
-  return t.access_token;
+  const row = db.prepare('SELECT id, refresh_token, access_token, token_expiry FROM users WHERE id = ?').get(user.id);
+  const current = row?.token_expiry > Date.now() + 60_000 ? open(row.access_token) : null;
+  if (current) return current;
+  const refresh = open(row?.refresh_token);
+  if (!refresh) {
+    markBroken(user, 'Reconecte o Google Agenda.');
+    throw new GoogleError('Sem autorização de agenda', { code: 'invalid_grant', permanent: true });
+  }
+  try {
+    const t = await tokenRequest({ refresh_token: refresh, grant_type: 'refresh_token' });
+    db.prepare('UPDATE users SET access_token = ?, token_expiry = ? WHERE id = ?').run(seal(t.access_token), Date.now() + (Number(t.expires_in) || 3600) * 1000, user.id);
+    return t.access_token;
+  } catch (err) {
+    if (err.code === 'invalid_grant') markBroken(user, 'O acesso foi revogado ou expirou no Google. Reconecte a agenda.');
+    throw err;
+  }
 }
 
 async function calendar(user, method, path, { query, body } = {}) {
-  const token = await accessToken(user);
-  const url = `${CAL}${path}${query ? `?${new URLSearchParams(query)}` : ''}`;
-  const resp = await fetch(url, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (resp.status === 204) return null;
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    if (resp.status === 401) db.prepare('UPDATE users SET access_token = NULL WHERE id = ?').run(user.id);
-    if (resp.status === 410 || resp.status === 404) return null; // evento já removido
-    throw new Error(`Calendar ${method} ${path}: ${resp.status} ${data.error?.message || ''}`);
+  const url = `${config.google.calendar}${path}${query ? `?${new URLSearchParams(query)}` : ''}`;
+  for (let attempt = 0; ; attempt++) {
+    const { resp, data } = await request(url, {
+      method, headers: { Authorization: `Bearer ${await accessToken(user)}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (resp.ok) return data;
+    if (resp.status === 401 && attempt === 0) { db.prepare('UPDATE users SET access_token = NULL WHERE id = ?').run(user.id); continue; }
+    const reason = data?.error?.errors?.[0]?.reason || '';
+    if (resp.status === 403 && /insufficient|accessNotConfigured/i.test(reason + (data?.error?.status || ''))) {
+      markBroken(user, /accessNotConfigured/i.test(reason) ? 'A Google Calendar API não está ativada no projeto.' : 'A permissão da agenda não foi concedida. Reconecte e marque a opção da agenda.');
+      throw new GoogleError(`Calendar ${resp.status} ${reason}`, { status: 403, permanent: true });
+    }
+    throw new GoogleError(`Calendar ${method} ${resp.status} ${reason}`, { status: resp.status, permanent: resp.status >= 400 && resp.status < 500 && ![403, 408, 429].includes(resp.status) });
   }
-  return data;
 }
 
-export const isLinked = (user) => Boolean(config.googleEnabled && user?.refresh_token);
+const EVENTS = '/calendars/primary/events';
+/** Cria ou atualiza com identificador próprio: repetir a chamada nunca duplica o evento. */
+export async function upsertEvent(user, id, event) {
+  try { return await calendar(user, 'POST', EVENTS, { query: { sendUpdates: 'none' }, body: { ...event, id } }); } catch (err) {
+    if (err.status !== 409) throw err;
+    return calendar(user, 'PUT', `${EVENTS}/${encodeURIComponent(id)}`, { query: { sendUpdates: 'none' }, body: { ...event, status: 'confirmed' } });
+  }
+}
+export async function deleteEvent(user, id) {
+  try { await calendar(user, 'DELETE', `${EVENTS}/${encodeURIComponent(id)}`, { query: { sendUpdates: 'none' } }); } catch (err) {
+    if (![404, 410].includes(err.status)) throw err; // já removido
+  }
+}
 
-export const insertEvent = (user, event, sendUpdates = 'none') =>
-  calendar(user, 'POST', '/calendars/primary/events', { query: { sendUpdates }, body: event });
-
-export const deleteEvent = (user, eventId) =>
-  calendar(user, 'DELETE', `/calendars/primary/events/${encodeURIComponent(eventId)}`, { query: { sendUpdates: 'none' } });
-
-/* Compromissos pessoais do profissional bloqueiam horários. Cache curto para não estourar a cota. */
+/* Compromissos pessoais do colaborador bloqueiam horários. Cache curto para não estourar a cota. */
 const busyCache = new Map();
 export async function busyIntervals(user, from, to, { fresh = false } = {}) {
   if (!isLinked(user)) return [];
@@ -90,48 +166,20 @@ export async function busyIntervals(user, from, to, { fresh = false } = {}) {
   const items = [];
   let pageToken;
   do {
-    const data = await calendar(user, 'GET', '/calendars/primary/events', {
-      query: {
-        timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(),
-        singleEvents: 'true', maxResults: '250', ...(pageToken ? { pageToken } : {}),
-      },
+    const data = await calendar(user, 'GET', EVENTS, {
+      query: { timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), singleEvents: 'true', maxResults: '250', ...(pageToken ? { pageToken } : {}) },
     });
     items.push(...(data?.items || []));
     pageToken = data?.nextPageToken;
   } while (pageToken);
   const list = items
-    .filter((ev) => ev.status !== 'cancelled' && ev.transparency !== 'transparent')
-    .filter((ev) => ev.extendedProperties?.private?.app !== 'navalha-tinta') // os do próprio app já estão no banco
+    .filter((ev) => ev.status !== 'cancelled' && ev.transparency !== 'transparent' && ev.start && ev.end)
+    .filter((ev) => !['navalha-tinta', 'agenda'].includes(ev.extendedProperties?.private?.app)) // os do próprio app já estão no banco
     .map((ev) => ({
-      start: ev.start?.dateTime ? Date.parse(ev.start.dateTime) : Date.parse(`${ev.start.date}T00:00:00`),
-      end: ev.end?.dateTime ? Date.parse(ev.end.dateTime) : Date.parse(`${ev.end.date}T00:00:00`),
-      title: ev.summary || 'Ocupado',
+      start: Date.parse(ev.start.dateTime || `${ev.start.date}T00:00:00`),
+      end: Date.parse(ev.end.dateTime || `${ev.end.date}T00:00:00`),
     }));
-  busyCache.set(key, { at: Date.now(), list });
   if (busyCache.size > 500) busyCache.clear();
+  busyCache.set(key, { at: Date.now(), list });
   return list;
-}
-
-/** Cria ou atualiza o usuário (identidade Google). Não concede papel nenhum. */
-export function upsertGoogleUser(tokens) {
-  const profile = decodeIdToken(tokens.id_token);
-  if (!profile.email_verified) return { error: 'E-mail do Google não verificado.' };
-  const granted = (tokens.scope || '').includes('calendar.events');
-  const now = Date.now();
-  const existing = db.prepare('SELECT * FROM users WHERE google_sub = ? OR email = ? COLLATE NOCASE').get(profile.sub, profile.email);
-  let id;
-  if (existing) {
-    id = existing.id;
-    db.prepare(`UPDATE users SET google_sub = ?, name = ?, picture = ?, access_token = ?, token_expiry = ?,
-      refresh_token = COALESCE(?, refresh_token), calendar_linked = ?, demo = 0, last_login_at = ? WHERE id = ?`)
-      .run(profile.sub, profile.name || existing.name, profile.picture || null, tokens.access_token, now + tokens.expires_in * 1000,
-        granted ? tokens.refresh_token || null : null, granted ? 1 : existing.calendar_linked, now, id);
-  } else {
-    id = uid('u_');
-    db.prepare(`INSERT INTO users (id, email, name, picture, role, google_sub, refresh_token, access_token, token_expiry, calendar_linked, last_login_at, created_at)
-      VALUES (?,?,?,?, 'client', ?,?,?,?,?,?,?)`)
-      .run(id, profile.email, profile.name || profile.email, profile.picture || null, profile.sub,
-        granted ? tokens.refresh_token || null : null, tokens.access_token, now + tokens.expires_in * 1000, granted ? 1 : 0, now, now);
-  }
-  return { user: db.prepare('SELECT * FROM users WHERE id = ?').get(id), granted };
 }

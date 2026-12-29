@@ -1,355 +1,321 @@
-// Servidor HTTP: um único backend para o site público, o painel da equipe e a plataforma.
+// Servidor HTTP: um único backend para o site do cliente e as áreas da equipe (administrador e colaborador).
 import { config } from './config.js';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as admin from './admin.js';
 import { listAudit } from './audit.js';
 import * as site from './auth.js';
 import * as booking from './booking.js';
+import * as catalog from './catalog.js';
 import * as clients from './clients.js';
 import * as crm from './crm.js';
-import { db, getPros, getServices, getSettings } from './db.js';
+import { db, EST, getCategories, getPros, getServices, getSettings } from './db.js';
 import { stream } from './events.js';
+import { disconnectCalendar } from './google.js';
 import { HttpError } from './http-error.js';
+import { log } from './log.js';
+import * as media from './media.js';
+import * as oauth from './oauth.js';
 import { requirePerm } from './permissions.js';
-import * as platform from './platform.js';
-import { limit } from './ratelimit.js';
+import { clientIp, limit } from './ratelimit.js';
 import * as staff from './staff-auth.js';
-import { dashboard } from './stats.js';
-import * as team from './team.js';
-import { painelOrigin, resolveSurface, siteOrigin } from './tenancy.js';
+import * as stats from './stats.js';
+import * as sync from './sync.js';
 import * as waitlist from './waitlist.js';
 
-const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
-const TYPES = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
-};
-
-/* ───────────── Rotas ─────────────
- * surface: em que interface a rota existe. auth: 'site' | 'staff' | 'staff-pending' | 'platform'.
- */
+/* ───────────── Rotas da API ─────────────
+ * site: sessão do consumidor (auth: exige login) · staff: sessão da equipe (auth padrão; 'pending' aceita MFA por concluir; 'none' é pública) */
 const routes = [];
-const on = (surface, method, path, handler, { auth } = {}) => {
+const on = (area, method, path, handler, auth) => {
   const keys = [];
-  const re = new RegExp(`^${path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; })}$`);
-  routes.push({ surface, method, re, keys, handler, auth });
+  const re = new RegExp(`^/api/${area === 'staff' ? 'staff/' : ''}${path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([A-Za-z0-9_-]{1,64})'; })}$`);
+  routes.push({ area, method, re, keys, handler, auth });
 };
-const S = (m, p, h, o) => on('site', m, p, h, o);
-const P = (m, p, h, o) => on('painel', m, p, h, o);
-const X = (m, p, h, o) => on('platform', m, p, h, o);
+const S = (m, p, h, auth) => on('site', m, p, h, auth);
+const T = (m, p, h, auth) => on('staff', m, p, h, auth);
 
-/* ═════════════ Site público ═════════════ */
-S('GET', '/api/catalog', ({ est, user }) => {
-  const settings = getSettings(est.id);
-  const cats = settings.categories;
+/* ── Site ── */
+S('GET', 'catalog', ({ user }) => {
+  const s = getSettings(EST);
+  const cats = getCategories(EST, 'service').filter((c) => c.active), ids = new Set(cats.map((c) => c.id));
+  const pros = getPros(EST).map((p) => ({ id: p.id, name: p.name, title: p.title, bio: p.bio, photo: p.photo, services: p.services }));
+  const services = getServices(EST).filter((x) => ids.has(x.category_id) && pros.some((p) => p.services.includes(x.id)))
+    .map((x) => ({ id: x.id, categoryId: x.category_id, name: x.name, description: x.description, duration: x.duration, price: x.price }));
+  const used = new Set(services.map((x) => x.id));
+  const { crm: _crm, defaultCommission: _d, ...pub } = s;
   return {
-    establishment: { name: est.name, slug: est.slug },
-    settings: { ...settings, crm: undefined, requireMfaPrivileged: undefined, defaultCommission: undefined },
-    professionals: getPros(est.id).filter((p) => cats[p.category]).map(({ email, establishment_id, ...p }) => p),
-    services: getServices(est.id).filter((s) => cats[s.category]).map(({ establishment_id, ...s }) => s),
-    me: site.publicMe(user, est),
-    auth: { google: config.googleEnabled, demo: config.demoMode, demoUsers: site.demoUsers(est) },
-    timezone: config.timezone, holdMinutes: config.holdMinutes, bookingWindowDays: config.bookingWindowDays, cancelNoticeHours: settings.cancelNoticeHours,
+    settings: pub, categories: cats.filter((c) => services.some((x) => x.categoryId === c.id)), services, pros: pros.filter((p) => p.services.some((x) => used.has(x))),
+    products: catalog.publicProducts(), productCategories: getCategories(EST, 'product').filter((c) => c.active), me: site.publicMe(user),
+    auth: { google: config.googleEnabled, demo: config.demoMode, demoUsers: site.demoUsers() },
+    timezone: config.timezone, bookingWindowDays: config.bookingWindowDays,
   };
 });
-S('GET', '/api/availability', ({ est, query, user }) => booking.availability(est.id, {
-  proId: query.get('pro'), serviceId: query.get('service'), from: query.get('from'), days: query.get('days'),
-}, user));
-S('GET', '/api/stream', ({ req, res, est }) => { stream(req, res, { estId: est.id, surface: 'site' }); });
-S('GET', '/api/ref', ({ est, query }) => crm.resolvePublicRef(est.id, query.get('r')) || { valid: false });
+S('GET', 'availability', ({ query, user }) => booking.availability(query, user));
+S('GET', 'ref', ({ query }) => crm.publicRef(query.get('r')));
+S('GET', 'stream', ({ req, res }) => { stream(req, res, 'site'); });
+S('POST', 'auth/demo', ({ req, res, body }) => site.demoLogin(req, res, body));
+S('POST', 'auth/logout', ({ req, res }) => site.logout(req, res));
+S('PUT', 'me/consent', ({ user, body }) => clients.setOwnConsent(user, body), true);
+S('POST', 'me/calendar/connect', ({ req, res, user, body }) => ({ url: oauth.begin(req, res, { purpose: 'calendar', area: 'site', user, next: body.next }) }), true);
+S('POST', 'me/calendar/disconnect', async ({ user }) => { await disconnectCalendar(user); return { ok: true }; }, true);
+S('POST', 'holds', ({ user, body }) => booking.createHold(user, body), true);
+S('DELETE', 'holds/:id', ({ user, params }) => booking.releaseHold(user, params.id), true);
+S('POST', 'bookings', ({ user, body }) => booking.confirmHold(user, body), true);
+S('GET', 'bookings', ({ user }) => ({ bookings: booking.myBookings(user) }), true);
+S('DELETE', 'bookings/:id', ({ user, params }) => booking.cancelOwnBooking(user, params.id), true);
+S('POST', 'waitlist', ({ user, body }) => waitlist.publicJoin(user, body), true);
 
-S('GET', '/auth/google', ({ req, res, est, query }) => { site.googleStart(req, res, est, query); });
-S('GET', '/auth/ticket', ({ req, res, est, query }) => { site.consumeTicket(req, res, est, query); });
-S('POST', '/api/auth/demo', ({ req, res, est, body }) => site.demoLogin(req, res, est, body));
-S('POST', '/api/auth/demo-signup', ({ req, res, est, body }) => site.demoSignup(req, res, est, body));
-S('POST', '/api/auth/logout', ({ req, res }) => site.logout(req, res));
-S('GET', '/api/me', ({ user, est }) => ({ me: site.publicMe(user, est) }));
-S('PUT', '/api/me/consent', ({ est, user, body }) => clients.setOwnConsent(est.id, user, body.consent), { auth: 'site' });
+/* ── Equipe ── */
+T('GET', 'auth/options', () => ({ google: config.googleEnabled, demo: config.demoMode, demoUsers: staff.demoUsers(), name: getSettings(EST).name, logo: getSettings(EST).logo, brandColor: getSettings(EST).brandColor }), 'none');
+T('POST', 'auth/demo', ({ req, res, body }) => staff.demoLogin(req, res, body), 'none');
+T('POST', 'auth/logout', ({ req, res }) => staff.logout(req, res), 'none');
+T('GET', 'me', ({ ctx }) => staff.me(ctx), 'pending');
+T('POST', 'mfa/verify', ({ ctx, body }) => staff.mfaVerify(ctx, body), 'pending');
+T('POST', 'mfa/setup', ({ ctx }) => staff.mfaSetup(ctx));
+T('POST', 'mfa/enable', ({ ctx, body }) => staff.mfaEnable(ctx, body));
+T('POST', 'mfa/disable', ({ ctx, body }) => staff.mfaDisable(ctx, body));
+T('GET', 'sessions', ({ ctx }) => ({ sessions: staff.listSessions(ctx) }));
+T('POST', 'sessions/revoke-others', ({ ctx }) => staff.revokeOtherSessions(ctx));
+T('POST', 'calendar/connect', ({ req, res, ctx, body }) => ({ url: oauth.begin(req, res, { purpose: 'calendar', area: 'staff', user: ctx.user, next: body.next }) }));
+T('POST', 'calendar/disconnect', async ({ ctx }) => { await disconnectCalendar(ctx.user); return { ok: true }; });
+T('GET', 'stream', ({ req, res }) => { stream(req, res, 'staff', () => { try { staff.staffContext(req); return true; } catch { return false; } }); });
+T('GET', 'catalog', ({ ctx }) => ({ ...catalog.staffCatalog(ctx), timezone: config.timezone, siteUrl: config.publicOrigin }));
 
-S('POST', '/api/holds', ({ est, user, body }) => booking.createHold(est.id, user, body), { auth: 'site' });
-S('DELETE', '/api/holds/:id', ({ est, user, params }) => booking.releaseHold(est.id, user, params.id), { auth: 'site' });
-S('POST', '/api/holds/:id/release', ({ est, user, params }) => booking.releaseHold(est.id, user, params.id), { auth: 'site' });
-S('POST', '/api/bookings', ({ est, user, body }) => booking.confirmHold(est.id, user, body), { auth: 'site' });
-S('GET', '/api/bookings/mine', ({ est, user }) => ({ bookings: booking.myBookings(est.id, user) }), { auth: 'site' });
-S('DELETE', '/api/bookings/:id', ({ est, user, params }) => booking.cancelOwnBooking(est.id, user, params.id), { auth: 'site' });
-S('POST', '/api/waitlist', ({ est, user, body }) => {
-  const c = clients.findOrCreateClient(est.id, { userId: user.id, name: user.name, email: user.demo ? null : user.email, phone: body.phone });
-  return waitlist.publicJoinWaitlist(est.id, c.id, body);
-}, { auth: 'site' });
+T('GET', 'dashboard', ({ ctx }) => stats.dashboard(ctx));
+T('GET', 'finance', ({ ctx, query }) => stats.finance(ctx, query));
+T('GET', 'my/day', ({ ctx }) => stats.myDay(ctx));
+T('GET', 'my/history', ({ ctx, query }) => stats.myHistory(ctx, query));
+T('GET', 'my/commissions', ({ ctx, query }) => stats.myCommissions(ctx, query));
 
-/* ═════════════ Painel da equipe ═════════════ */
-P('GET', '/api/painel/auth/options', () => ({ google: config.googleEnabled, demo: config.demoMode, demoUsers: staff.demoUsers() }));
-P('GET', '/api/painel/auth/google', ({ req, res, query }) => { staff.googleStart(req, res, query); });
-P('GET', '/api/painel/auth/google/callback', ({ req, res, query }) => staff.googleCallback(req, res, query));
-P('POST', '/api/painel/auth/demo', ({ req, res, body }) => staff.demoLogin(req, res, body));
-P('POST', '/api/painel/auth/demo-invite', ({ req, res, body }) => staff.demoAcceptInvite(req, res, body));
-P('POST', '/api/painel/auth/logout', ({ req, res }) => staff.logout(req, res));
-P('GET', '/api/painel/invite/:token', ({ params }) => staff.invitePreview(params.token));
+T('GET', 'agenda', ({ ctx, query }) => booking.staffAgenda(ctx, query));
+T('GET', 'slots', ({ ctx, query }) => booking.staffSlots(ctx, query));
+T('POST', 'bookings', ({ ctx, body }) => booking.staffCreateBooking(ctx, body));
+T('GET', 'bookings/pending', ({ ctx }) => { requirePerm(ctx, 'agenda.all'); return { items: booking.pendingClose().map((b) => booking.toPublicBooking(b, true)) }; });
+T('POST', 'bookings/close-all', ({ ctx }) => booking.closeAllPending(ctx));
+T('PATCH', 'bookings/:id', ({ ctx, params, body }) => booking.staffSetStatus(ctx, params.id, body));
+T('POST', 'bookings/:id/reschedule', ({ ctx, params, body }) => booking.staffReschedule(ctx, params.id, body));
+T('POST', 'bookings/:id/cancel', ({ ctx, params, body }) => booking.staffCancel(ctx, params.id, body));
+T('POST', 'blocks', ({ ctx, body }) => booking.staffCreateBlock(ctx, body));
+T('DELETE', 'blocks/:id', ({ ctx, params }) => booking.staffDeleteBlock(ctx, params.id));
 
-P('GET', '/api/painel/me', ({ ctx }) => staff.me(ctx), { auth: 'staff-pending' });
-P('PUT', '/api/painel/me/prefs', ({ ctx, body }) => {
-  const prefs = JSON.stringify(body?.prefs ?? {});
-  if (prefs.length > 4000) throw new HttpError(400, 'Preferências muito grandes');
-  db.prepare('UPDATE users SET prefs = ? WHERE id = ?').run(prefs, ctx.user.id);
-  return { ok: true };
-}, { auth: 'staff' });
-P('POST', '/api/painel/session/establishment', ({ req, ctx, body }) => staff.chooseEstablishment(req, ctx, body.establishmentId), { auth: 'staff-pending' });
-P('POST', '/api/painel/mfa/setup', ({ ctx }) => staff.mfaSetup(ctx), { auth: 'staff-pending' });
-P('POST', '/api/painel/mfa/enable', ({ req, ctx, body }) => staff.mfaEnable(req, ctx, body.code), { auth: 'staff-pending' });
-P('POST', '/api/painel/mfa/verify', ({ req, ctx, body }) => staff.mfaVerify(req, ctx, body.code), { auth: 'staff-pending' });
-P('POST', '/api/painel/mfa/disable', ({ req, ctx, body }) => staff.mfaDisable(req, ctx, body.code), { auth: 'staff' });
-P('GET', '/api/painel/sessions', ({ ctx }) => ({ sessions: staff.listSessions(ctx) }), { auth: 'staff' });
-P('DELETE', '/api/painel/sessions/:id', ({ ctx, params }) => staff.revokeOwnSession(ctx, params.id), { auth: 'staff' });
-P('POST', '/api/painel/sessions/revoke-others', ({ ctx }) => staff.revokeOtherSessions(ctx), { auth: 'staff' });
-P('GET', '/api/painel/stream', ({ req, res, ctx }) => { stream(req, res, { estId: ctx.est.id, surface: 'painel' }); }, { auth: 'staff' });
+T('GET', 'clients', ({ ctx, query }) => clients.listClients(ctx, query));
+T('POST', 'clients', ({ ctx, body }) => clients.createClient(ctx, body));
+T('GET', 'clients/:id', ({ ctx, params }) => clients.getClient(ctx, params.id));
+T('PATCH', 'clients/:id', ({ ctx, params, body }) => clients.updateClient(ctx, params.id, body));
 
-P('GET', '/api/painel/catalog', ({ ctx }) => {
-  const data = admin.catalogData(ctx);
-  if (!ctx.perms.has('finance.view') && !ctx.perms.has('commissions.manage')) data.rules = [];
-  if (!ctx.perms.has('settings.manage')) data.settings = { ...data.settings, requireMfaPrivileged: undefined };
-  return { ...data, timezone: config.timezone, siteUrl: siteOrigin(ctx.est) };
-}, { auth: 'staff' });
-P('GET', '/api/painel/dashboard', ({ ctx, query }) => dashboard(ctx, query), { auth: 'staff' });
+T('GET', 'crm/returns', ({ ctx, query }) => crm.returns(ctx, query));
+T('POST', 'crm/contacts', ({ ctx, body }) => crm.prepareContact(ctx, body));
+T('POST', 'crm/contacts/register', ({ ctx, body }) => crm.registerContact(ctx, body));
+T('POST', 'crm/contacts/:id/open', ({ ctx, params, body }) => crm.openWhatsApp(ctx, params.id, body));
+T('PATCH', 'crm/contacts/:id', ({ ctx, params, body }) => crm.saveResult(ctx, params.id, body));
+T('GET', 'crm/templates', ({ ctx }) => crm.listTemplates(ctx));
+T('PUT', 'crm/templates/:id', ({ ctx, params, body }) => crm.saveTemplate(ctx, params.id, body));
+T('PUT', 'crm/rules', ({ ctx, body }) => crm.saveRules(ctx, body));
+T('GET', 'waitlist', ({ ctx }) => waitlist.listWaitlist(ctx));
+T('POST', 'waitlist', ({ ctx, body }) => waitlist.addToWaitlist(ctx, body));
+T('DELETE', 'waitlist/:id', ({ ctx, params }) => waitlist.removeFromWaitlist(ctx, params.id));
 
-P('GET', '/api/painel/agenda', ({ ctx, query }) => booking.staffAgenda(ctx, query), { auth: 'staff' });
-P('GET', '/api/painel/slots', ({ ctx, query }) => booking.staffSlots(ctx, query), { auth: 'staff' });
-P('POST', '/api/painel/bookings', ({ ctx, body }) => booking.staffCreateBooking(ctx, body), { auth: 'staff' });
-P('POST', '/api/painel/bookings/:id/reschedule', ({ ctx, params, body }) => booking.staffReschedule(ctx, params.id, body), { auth: 'staff' });
-P('POST', '/api/painel/bookings/:id/cancel', ({ ctx, params, body }) => booking.staffCancel(ctx, params.id, body.reason), { auth: 'staff' });
-P('PATCH', '/api/painel/bookings/:id', ({ ctx, params, body }) => booking.staffSetStatus(ctx, params.id, body), { auth: 'staff' });
-P('POST', '/api/painel/blocks', ({ ctx, body }) => booking.staffCreateBlock(ctx, body), { auth: 'staff' });
-P('DELETE', '/api/painel/blocks/:id', ({ ctx, params }) => booking.staffDeleteBlock(ctx, params.id), { auth: 'staff' });
-
-P('GET', '/api/painel/clients', ({ ctx, query }) => clients.listClients(ctx, query), { auth: 'staff' });
-P('POST', '/api/painel/clients', ({ ctx, body }) => clients.createClient(ctx, body), { auth: 'staff' });
-P('GET', '/api/painel/clients/:id', ({ ctx, params }) => clients.getClient(ctx, params.id), { auth: 'staff' });
-P('PATCH', '/api/painel/clients/:id', ({ ctx, params, body }) => clients.updateClient(ctx, params.id, body), { auth: 'staff' });
-
-P('GET', '/api/painel/crm/meta', ({ ctx }) => crm.crmMeta(ctx), { auth: 'staff' });
-P('GET', '/api/painel/crm/overview', ({ ctx, query }) => crm.overview(ctx, query), { auth: 'staff' });
-P('GET', '/api/painel/crm/opportunities', ({ ctx, query }) => crm.opportunities(ctx, query), { auth: 'staff' });
-P('POST', '/api/painel/crm/contacts', ({ ctx, body }) => crm.prepareContact(ctx, body), { auth: 'staff' });
-P('POST', '/api/painel/crm/interactions/:id/open', ({ ctx, params, body }) => crm.openWhatsApp(ctx, params.id, body), { auth: 'staff' });
-P('PATCH', '/api/painel/crm/interactions/:id', ({ ctx, params, body }) => crm.updateInteraction(ctx, params.id, body), { auth: 'staff' });
-P('GET', '/api/painel/crm/interactions', ({ ctx, query }) => crm.listInteractions(ctx, query), { auth: 'staff' });
-P('GET', '/api/painel/crm/templates', ({ ctx }) => crm.listTemplates(ctx), { auth: 'staff' });
-P('POST', '/api/painel/crm/templates', ({ ctx, body }) => crm.saveTemplate(ctx, null, body), { auth: 'staff' });
-P('PUT', '/api/painel/crm/templates/:id', ({ ctx, params, body }) => crm.saveTemplate(ctx, params.id, body), { auth: 'staff' });
-P('DELETE', '/api/painel/crm/templates/:id', ({ ctx, params }) => crm.deleteTemplate(ctx, params.id), { auth: 'staff' });
-P('PUT', '/api/painel/crm/rules', ({ ctx, body }) => crm.saveRules(ctx, body), { auth: 'staff' });
-P('PUT', '/api/painel/crm/services/:id/recurrence', ({ ctx, params, body }) => crm.serviceRecurrence(ctx, params.id, body), { auth: 'staff' });
-
-P('GET', '/api/painel/waitlist', ({ ctx }) => waitlist.listWaitlist(ctx), { auth: 'staff' });
-P('POST', '/api/painel/waitlist', ({ ctx, body }) => waitlist.addToWaitlist(ctx, body), { auth: 'staff' });
-P('DELETE', '/api/painel/waitlist/:id', ({ ctx, params }) => waitlist.removeFromWaitlist(ctx, params.id), { auth: 'staff' });
-P('POST', '/api/painel/waitlist/offers/:id/dismiss', ({ ctx, params }) => waitlist.dismissOffer(ctx, params.id), { auth: 'staff' });
-
-P('PUT', '/api/painel/settings', ({ ctx, body }) => admin.updateSettings(ctx, body), { auth: 'staff' });
-P('POST', '/api/painel/services', ({ ctx, body }) => admin.createService(ctx, body), { auth: 'staff' });
-P('PUT', '/api/painel/services/:id', ({ ctx, params, body }) => admin.updateService(ctx, params.id, body), { auth: 'staff' });
-P('POST', '/api/painel/professionals', ({ ctx, body }) => admin.createPro(ctx, body), { auth: 'staff' });
-P('PUT', '/api/painel/professionals/:id', ({ ctx, params, body }) => admin.updatePro(ctx, params.id, body), { auth: 'staff' });
-P('PUT', '/api/painel/commissions', ({ ctx, body }) => admin.saveCommissions(ctx, body), { auth: 'staff' });
-
-P('GET', '/api/painel/team', ({ ctx }) => team.teamData(ctx), { auth: 'staff' });
-P('POST', '/api/painel/team/invites', ({ ctx, body }) => team.invite(ctx, body), { auth: 'staff' });
-P('DELETE', '/api/painel/team/invites/:id', ({ ctx, params }) => team.revokeInvite(ctx, params.id), { auth: 'staff' });
-P('PATCH', '/api/painel/team/members/:userId', ({ ctx, params, body }) => team.updateMember(ctx, params.userId, body), { auth: 'staff' });
-P('DELETE', '/api/painel/team/members/:userId', ({ ctx, params }) => team.removeMember(ctx, params.userId), { auth: 'staff' });
-P('POST', '/api/painel/team/members/:userId/revoke-sessions', ({ ctx, params }) => team.revokeMemberSessions(ctx, params.userId), { auth: 'staff' });
-P('GET', '/api/painel/audit', ({ ctx, query }) => { requirePerm(ctx, 'audit.view'); return { items: listAudit(ctx.est.id, { before: Number(query.get('before')) || null }) }; }, { auth: 'staff' });
-
-/* ═════════════ Plataforma ═════════════ */
-X('GET', '/api/plataforma/auth/options', () => ({ google: config.googleEnabled, demo: config.demoMode }));
-X('GET', '/api/plataforma/auth/google', ({ req, res }) => { platform.googleStart(req, res); });
-X('GET', '/api/plataforma/auth/google/callback', ({ req, res, query }) => platform.googleCallback(req, res, query));
-X('POST', '/api/plataforma/auth/demo', ({ req, res }) => platform.demoLogin(req, res));
-X('POST', '/api/plataforma/auth/logout', ({ req, res }) => platform.logout(req, res));
-X('GET', '/api/plataforma/me', ({ pctx }) => ({ user: { name: pctx.user.name, email: pctx.user.email } }), { auth: 'platform' });
-X('GET', '/api/plataforma/establishments', () => ({ establishments: platform.listEstablishments() }), { auth: 'platform' });
-X('POST', '/api/plataforma/establishments', ({ pctx, body }) => platform.createEstablishment(pctx, body), { auth: 'platform' });
-X('PATCH', '/api/plataforma/establishments/:id', ({ pctx, params, body }) => platform.setStatus(pctx, params.id, body.status), { auth: 'platform' });
-X('POST', '/api/plataforma/establishments/:id/owner-invite', ({ pctx, params, body }) => platform.inviteOwner(pctx, params.id, body.email), { auth: 'platform' });
-
+T('GET', 'categories', ({ ctx, query }) => ({ categories: catalog.listCategories(ctx, query.get('kind')) }));
+T('POST', 'categories', ({ ctx, body }) => catalog.saveCategory(ctx, null, body));
+T('PATCH', 'categories/:id', ({ ctx, params, body }) => catalog.saveCategory(ctx, params.id, body));
+T('POST', 'services', ({ ctx, body }) => catalog.saveService(ctx, null, body));
+T('PATCH', 'services/:id', ({ ctx, params, body }) => catalog.saveService(ctx, params.id, body));
+T('GET', 'products', ({ ctx }) => catalog.listProducts(ctx));
+T('POST', 'products', ({ ctx, body }) => catalog.saveProduct(ctx, null, body));
+T('PATCH', 'products/:id', ({ ctx, params, body }) => catalog.saveProduct(ctx, params.id, body));
+T('GET', 'pros', ({ ctx }) => ({ pros: catalog.listPros(ctx) }));
+T('POST', 'pros', ({ ctx, body }) => catalog.savePro(ctx, null, body));
+T('PATCH', 'pros/:id', ({ ctx, params, body }) => catalog.savePro(ctx, params.id, body));
+T('GET', 'access', ({ ctx }) => ({ access: catalog.listAccess(ctx) }));
+T('POST', 'access', ({ ctx, body }) => catalog.saveAccess(ctx, null, body));
+T('PATCH', 'access/:id', ({ ctx, params, body }) => catalog.saveAccess(ctx, params.id, body));
+T('PUT', 'settings', ({ ctx, body }) => catalog.updateSettings(ctx, body));
+T('POST', 'media', ({ ctx, raw }) => media.saveImage(ctx, raw));
+T('GET', 'audit', ({ ctx, query }) => { requirePerm(ctx, 'audit.view'); return { items: listAudit(EST, { before: Number(query.get('before')) || null, limit: 60 }) }; });
 
 /* ───────────── HTTP ───────────── */
-async function readBody(req) {
+const PRIVATE_HOST = /^(localhost|127\.0\.0\.1|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/;
+/** Host → o que ele serve. Desconhecido = null (404). Sem HTTPS (desenvolvimento) aceita localhost e a rede local. */
+function resolveHost(req) {
+  const host = String(req.headers.host || '').toLowerCase();
+  const isPublic = host === config.publicHost, isAdmin = host === config.adminHost;
+  if (isPublic || isAdmin) return { site: isPublic, staff: isAdmin, alias: false };
+  if (!config.https && !config.production && PRIVATE_HOST.test(host)) return { site: true, staff: true, alias: true };
+  return null;
+}
+
+async function readRaw(req, max) {
   let size = 0;
   const chunks = [];
   for await (const c of req) {
     size += c.length;
-    if (size > 64 * 1024) throw new HttpError(413, 'Requisição muito grande');
+    if (size > max) throw new HttpError(413, max > 100_000 ? 'Imagem muito grande (máximo 2 MB)' : 'Requisição muito grande', { code: 'too_large' });
     chunks.push(c);
   }
-  if (!chunks.length) return {};
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'JSON inválido'); }
+  return Buffer.concat(chunks);
 }
 
-/** Mutação só da própria origem (proteção extra contra CSRF, além do SameSite). */
+/** Mutação só da própria origem (além do SameSite). */
 function sameOrigin(req) {
-  const origin = req.headers.origin;
+  const { origin } = req.headers;
   if (!origin) return !req.headers['sec-fetch-site'] || ['same-origin', 'none'].includes(req.headers['sec-fetch-site']);
   try { return new URL(origin).host === req.headers.host; } catch { return false; }
 }
 
 const SECURITY = {
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'X-Frame-Options': 'DENY',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
-  'Cross-Origin-Opener-Policy': 'same-origin',
-  ...(config.https ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
+  'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': 'DENY',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()', 'Cross-Origin-Opener-Policy': 'same-origin',
+  ...(config.https ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
 };
-const CSP = ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com",
-  "img-src 'self' data: https://*.googleusercontent.com", "connect-src 'self'", "manifest-src 'self'", "worker-src 'self'", "frame-ancestors 'none'", "base-uri 'none'",
-  "form-action 'self' https://accounts.google.com", "object-src 'none'"].join('; ');
+const CSP = ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'", "img-src 'self' data: blob: https://*.googleusercontent.com",
+  "connect-src 'self'", "manifest-src 'self'", "worker-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'"].join('; ');
 
-const send = (res, status, data) => {
+function send(res, status, data, headers = {}) {
   if (res.headersSent) return;
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY });
-  res.end(JSON.stringify(data));
-};
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY, ...headers }).end(JSON.stringify(data));
+}
+const text = (res, status, message) => { if (!res.headersSent) res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY }).end(message); };
+const redirect = (res, to) => { res.writeHead(302, { Location: to, 'Cache-Control': 'no-store' }).end(); };
 
-async function fileResponse(res, file, { status = 200, cache } = {}) {
-  const body = await readFile(file);
-  const ext = extname(file);
-  res.writeHead(status, {
-    'Content-Type': TYPES[ext] || 'application/octet-stream',
-    'Cache-Control': cache || (ext === '.html' || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=300'),
-    ...SECURITY,
-    ...(ext === '.html' ? { 'Content-Security-Policy': CSP } : {}),
-    ...(file.endsWith('sw.js') ? { 'Service-Worker-Allowed': '/' } : {}),
-  });
-  res.end(body);
+/* ── Arquivos ── */
+const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+
+async function file(req, res, rel) {
+  const path = normalize(join(PUBLIC, rel));
+  const info = path.startsWith(PUBLIC) && await stat(path).catch(() => null);
+  if (!info?.isFile()) return text(res, 404, 'Não encontrado');
+  const ext = extname(path), etag = `"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}"`;
+  const headers = { 'Content-Type': TYPES[ext] || 'application/octet-stream', ETag: etag, 'Cache-Control': ext === '.woff2' ? 'public, max-age=31536000, immutable' : 'no-cache', ...SECURITY, ...(ext === '.html' ? { 'Content-Security-Policy': CSP } : {}) };
+  if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
+  res.writeHead(200, headers).end(await readFile(path));
 }
 
-async function exists(file) { try { return (await stat(file)).isFile(); } catch { return false; } }
-
-/* ── Manifesto e ícone por estabelecimento (instalação como app) ── */
-function manifest(est, kind) {
-  const s = getSettings(est.id);
-  const dark = s.theme !== 'light';
-  if (kind === 'painel') {
-    return {
-      name: 'Painel da equipe', short_name: 'Painel', id: '/painel/', start_url: '/painel/#inicio', scope: '/painel/', display: 'standalone',
-      background_color: '#0c0b0a', theme_color: '#0c0b0a', lang: 'pt-BR',
-      icons: [{ src: '/icons/painel-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icons/painel-512.png', sizes: '512x512', type: 'image/png' }, { src: '/icons/painel-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
-      shortcuts: [
-        { name: 'Agenda de hoje', url: '/painel/#agenda', icons: [{ src: '/icons/painel-192.png', sizes: '192x192' }] },
-        { name: 'Novo agendamento', url: '/painel/#agenda/novo', icons: [{ src: '/icons/painel-192.png', sizes: '192x192' }] },
-        { name: 'CRM', url: '/painel/#crm', icons: [{ src: '/icons/painel-192.png', sizes: '192x192' }] },
-      ],
-    };
-  }
+function manifest(app) {
+  const s = getSettings(EST);
+  const base = { site: ['/', s.name, 'site', [['Agendar', '/#/agendar'], ['Meus agendamentos', '/#/agendamentos']]], admin: ['/admin/', `${s.name} · Gestão`, 'equipe', [['Agenda', '/admin/#/agenda'], ['CRM', '/admin/#/crm']]], equipe: ['/equipe/', `${s.name} · Equipe`, 'equipe', [['Minha agenda', '/equipe/#/agenda']]] }[app];
+  const icons = (size, purpose) => ({ src: `/icons/${base[2]}${purpose ? '-maskable' : ''}-${size}.png`, sizes: `${size}x${size}`, type: 'image/png', ...(purpose ? { purpose } : {}) });
   return {
-    name: s.studioName, short_name: s.studioName.slice(0, 12), id: '/', start_url: '/#inicio', scope: '/', display: 'standalone',
-    background_color: dark ? '#0c0b0a' : '#f7f3ee', theme_color: dark ? '#0c0b0a' : '#f7f3ee', lang: 'pt-BR',
-    icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml' }, { src: '/icons/site-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icons/site-512.png', sizes: '512x512', type: 'image/png' }, { src: '/icons/site-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
-    shortcuts: [
-      { name: 'Agendar', url: '/#agendar', icons: [{ src: '/icons/site-192.png', sizes: '192x192' }] },
-      { name: 'Meus horários', url: '/#meus', icons: [{ src: '/icons/site-192.png', sizes: '192x192' }] },
-    ],
+    id: base[0], start_url: base[0], scope: base[0], name: base[1], short_name: s.name.slice(0, 12), lang: 'pt-BR', display: 'standalone', background_color: '#f7f7f8', theme_color: '#ffffff',
+    icons: [icons(192), icons(512), icons(512, 'maskable')], shortcuts: base[3].map(([name, url]) => ({ name, url })),
   };
 }
 
-function iconSvg(est) {
-  const s = getSettings(est.id);
-  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#0c0b0a"/>
-<rect x="64" y="64" width="384" height="384" rx="88" fill="${esc(s.accentBarber)}"/>
-<text x="256" y="300" font-family="Georgia,serif" font-weight="700" font-size="${s.monogram.length > 2 ? 120 : 150}" text-anchor="middle" fill="#1c1206">${esc(s.monogram)}</text></svg>`;
+function serveStatic(req, res, path, host) {
+  if (path.startsWith('/media/')) {
+    const img = media.getImage(path.slice(7));
+    if (!img) return text(res, 404, 'Não encontrado');
+    return res.writeHead(200, { 'Content-Type': img.mime, 'Cache-Control': 'public, max-age=31536000, immutable', ...SECURITY, 'Content-Security-Policy': "default-src 'none'" }).end(img.bytes);
+  }
+  if (/^\/(shared|icons)\/[\w./-]+$/.test(path) || path === '/sw.js') return file(req, res, path);
+  const m = /^\/manifest-(site|admin|equipe)\.webmanifest$/.exec(path);
+  if (m) return res.writeHead(200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache', ...SECURITY }).end(JSON.stringify(manifest(m[1])));
+
+  const app = /^\/(admin|equipe)(\/.*)?$/.exec(path);
+  if (app) {
+    if (!host.staff) return redirect(res, `${config.adminOrigin}/${app[1]}/`);
+    if (!app[2]) return redirect(res, `/${app[1]}/`);
+    return file(req, res, extname(path) ? path : `/${app[1]}/index.html`);
+  }
+  if (/^\/painel(\/|$)/.test(path)) return redirect(res, `${host.staff ? '' : config.adminOrigin}/admin/`); // endereço da versão anterior
+  if (!host.site) return path === '/' ? redirect(res, '/admin/') : text(res, 404, 'Não encontrado');
+  if (path.startsWith('/site/')) return file(req, res, path);
+  return extname(path) ? text(res, 404, 'Não encontrado') : file(req, res, '/index.html');
 }
 
-async function serveStatic(req, res, pathname, surface) {
-  if (pathname.includes('\0')) { res.writeHead(400).end(); return; }
-  const rel = (p) => normalize(join(PUBLIC, decodeURIComponent(p)));
-  const inside = (f) => f.startsWith(PUBLIC);
-
-  if (surface.surface === 'site') {
-    if (!surface.est) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Estabelecimento não encontrado'); return; }
-    if (surface.est.status !== 'active') { res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Estabelecimento temporariamente indisponível'); return; }
-    if (pathname === '/manifest.webmanifest') {
-      res.writeHead(200, { 'Content-Type': TYPES['.webmanifest'], 'Cache-Control': 'no-cache', ...SECURITY }).end(JSON.stringify(manifest(surface.est, 'site')));
-      return;
-    }
-    if (pathname === '/icon.svg') { res.writeHead(200, { 'Content-Type': TYPES['.svg'], 'Cache-Control': 'public, max-age=3600', ...SECURITY }).end(iconSvg(surface.est)); return; }
-    // Em produção o painel não é servido nos hosts públicos
-    if (config.rootDomain && /^\/(painel|plataforma)(\/|$)/.test(pathname)) { res.writeHead(302, { Location: `${painelOrigin()}/` }).end(); return; }
-    if (/^\/(site|shared|icons)\//.test(pathname) || pathname === '/sw.js') {
-      const f = rel(pathname);
-      if (inside(f) && await exists(f)) return fileResponse(res, f);
-      res.writeHead(404).end(); return;
-    }
-    return fileResponse(res, join(PUBLIC, 'index.html'));
-  }
-
-  // Painel e plataforma: arquivos sob /painel/ ou /plataforma/ (também na raiz do host próprio)
-  const base = surface.surface === 'painel' ? 'painel' : 'plataforma';
-  if (pathname === `/${base}`) { res.writeHead(302, { Location: `/${base}/` }).end(); return; }
-  if (pathname === `/${base}/manifest.webmanifest`) {
-    const est = db.prepare('SELECT * FROM establishments LIMIT 1').get();
-    res.writeHead(200, { 'Content-Type': TYPES['.webmanifest'], 'Cache-Control': 'no-cache', ...SECURITY }).end(JSON.stringify(manifest(est || { id: '' }, 'painel')));
-    return;
-  }
-  if (/^\/(shared|icons)\//.test(pathname) || pathname.startsWith(`/${base}/`)) {
-    const f = rel(pathname);
-    if (inside(f) && extname(f) && await exists(f)) return fileResponse(res, f);
-    if (extname(pathname) && pathname !== `/${base}/`) { res.writeHead(404).end(); return; }
-  }
-  return fileResponse(res, join(PUBLIC, base, 'index.html'));
-}
-
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://local');
-  const surface = resolveSurface(req, url.pathname);
-  if (!surface) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Host não reconhecido'); return; }
-  const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/');
-  if (!isApi) return serveStatic(req, res, url.pathname, surface).catch((err) => { console.error(err); res.writeHead(500).end(); });
-
+async function handle(req, res) {
+  let url;
   try {
-    // Callback central do login público (host próprio em produção; mesmo host no desenvolvimento)
-    if (surface.auth && req.method === 'GET' && url.pathname === '/auth/google/callback') return await site.googleCallback(req, res, url.searchParams);
+    if (req.url.startsWith('/')) url = new URL(`http://agenda.local${req.url}`); else throw new Error();
+    url.path = decodeURIComponent(url.pathname);
+    if (url.path.includes('\0')) throw new Error();
+  } catch { throw new HttpError(400, 'Endereço inválido', { code: 'bad_request' }); }
+  const { path } = url;
+  if (path === '/healthz') { db.prepare('SELECT 1').get(); return send(res, 200, { ok: true }); }
+  const host = resolveHost(req);
+  if (!host) return text(res, 404, 'Endereço não reconhecido. Confira PUBLIC_URL e ADMIN_URL.');
 
-    const want = surface.surface === 'auth' ? null : surface.surface;
-    const route = routes.find((r) => r.surface === want && r.method === req.method && r.re.test(url.pathname));
-    if (!route) throw new HttpError(404, 'Rota não encontrada');
-    if (req.method !== 'GET' && !sameOrigin(req)) throw new HttpError(403, 'Origem não permitida');
-    limit(`api:${req.socket.remoteAddress}`, 600, 60_000);
+  if (path === '/auth/google' && req.method === 'GET') {
+    const area = url.searchParams.get('area') === 'staff' || !host.site ? 'staff' : 'site';
+    const origin = area === 'staff' ? config.adminOrigin : config.publicOrigin;
+    // Abriu por 127.0.0.1, IP ou outro domínio: o login começa e termina no endereço oficial, senão o cookie se perde
+    if (host.alias || !host[area]) return redirect(res, `${origin}/auth/google?area=${area}&next=${encodeURIComponent(oauth.safeNext(url.searchParams.get('next')))}`);
+    return redirect(res, oauth.begin(req, res, { purpose: 'login', area, next: url.searchParams.get('next') }));
+  }
+  if (path === '/auth/google/callback' && req.method === 'GET') return oauth.callback(req, res, url.searchParams, host.site ? 'site' : 'staff');
+  if (!path.startsWith('/api/')) {
+    if (!['GET', 'HEAD'].includes(req.method)) throw new HttpError(405, 'Método não permitido');
+    return serveStatic(req, res, path, host);
+  }
 
-    const c = { req, res, query: url.searchParams };
-    if (route.surface === 'site') {
-      if (!surface.est) throw new HttpError(404, 'Estabelecimento não encontrado');
-      if (surface.est.status !== 'active') throw new HttpError(503, 'Estabelecimento temporariamente indisponível');
-      c.est = surface.est;
-      c.user = site.siteUser(req, surface.est);
-      if (route.auth === 'site' && !c.user) throw new HttpError(401, 'Entre com sua conta para continuar', { code: 'login_required' });
+  const route = routes.find((r) => host[r.area] && r.method === req.method && r.re.test(path));
+  if (!route) throw new HttpError(404, 'Rota não encontrada');
+  if (req.method !== 'GET' && !sameOrigin(req)) throw new HttpError(403, 'Origem não permitida', { code: 'origin' });
+  const ip = clientIp(req);
+  limit(`api:${ip}`, 900, 60_000);
+  if (req.method !== 'GET') limit(`write:${ip}`, 240, 60_000);
+
+  const c = { req, res, query: url.searchParams, params: Object.fromEntries(route.keys.map((k, i) => [k, route.re.exec(path)[i + 1]])) };
+  if (route.area === 'site') {
+    c.user = site.siteUser(req);
+    if (route.auth && !c.user) throw new HttpError(401, 'Entre para continuar', { code: 'login_required' });
+  } else if (route.auth !== 'none') c.ctx = staff.staffContext(req, { allowPending: route.auth === 'pending' });
+
+  if (req.method !== 'GET') {
+    if (path === '/api/staff/media') c.raw = await readRaw(req, media.MAX_BYTES);
+    else {
+      const raw = await readRaw(req, 64 * 1024);
+      try { c.body = raw.length ? JSON.parse(raw.toString('utf8')) : {}; } catch { throw new HttpError(400, 'JSON inválido', { code: 'invalid_body' }); }
+      if (c.body === null || typeof c.body !== 'object' || Array.isArray(c.body)) throw new HttpError(400, 'Envie um objeto JSON', { code: 'invalid_body' });
     }
-    if (route.auth === 'staff') c.ctx = staff.staffContext(req);
-    if (route.auth === 'staff-pending') c.ctx = staff.staffContext(req, { allowPending: true });
-    if (route.auth === 'platform') c.pctx = platform.platformContext(req);
+  }
+  const result = await route.handler(c);
+  if (result !== undefined) send(res, 200, result);
+}
 
-    const m = route.re.exec(url.pathname);
-    c.params = Object.fromEntries(route.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
-    c.body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await readBody(req) : {};
-    const result = await route.handler(c);
-    if (result !== undefined) send(res, 200, result);
-  } catch (err) {
+const server = createServer((req, res) => {
+  const started = Date.now();
+  // Todo erro termina aqui: nenhuma requisição derruba o processo.
+  Promise.resolve().then(() => handle(req, res)).catch((err) => {
+    const api = !req.url.startsWith('/auth/');
     if (err instanceof HttpError) {
       const { status, ...extra } = err;
-      return send(res, status, { error: err.message, ...extra });
+      if (status === 429) log.warn('http.rate_limited', { path: req.url.split('?')[0], ip: clientIp(req) });
+      const headers = extra.retryAfter ? { 'Retry-After': String(extra.retryAfter) } : {};
+      return api ? send(res, status, { error: err.message, ...extra }, headers) : text(res, status, err.message);
     }
-    console.error(err);
-    send(res, 500, { error: 'Erro interno. Tente novamente.' });
-  }
+    const id = randomBytes(4).toString('hex');
+    log.error('http.error', { id, method: req.method, path: req.url.split('?')[0], message: err.message, stack: err.stack?.split('\n').slice(1, 4).join(' | ') });
+    return api ? send(res, 500, { error: `Algo deu errado do nosso lado. Tente de novo. (código ${id})`, code: 'internal' }) : text(res, 500, `Algo deu errado. Tente de novo. (código ${id})`);
+  }).catch((err) => { log.error('http.unhandled', { message: err.message }); res.destroy(); });
+  res.on('finish', () => log.debug('http', { method: req.method, path: req.url.split('?')[0], status: res.statusCode, ms: Date.now() - started }));
 });
+server.on('clientError', (err, socket) => { if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); });
+process.on('unhandledRejection', (err) => log.error('process.unhandled_rejection', { message: err?.message || String(err) }));
 
-setInterval(booking.sweep, 15_000).unref();
+const safely = (name, fn) => () => Promise.resolve().then(fn).catch((err) => log.error(name, { message: err.message }));
+setInterval(safely('job.sweep', booking.sweep), 15_000).unref();
+setInterval(safely('job.google', sync.processQueue), 30_000).unref();
+setInterval(safely('job.images', () => { const s = getSettings(EST); media.sweepImages([s.logo, s.cover]); }), 3600_000).unref();
 booking.sweep();
+sync.kick();
+
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    log.info('server.stop', { signal });
+    const close = () => { try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } catch { /* já fechado */ } process.exit(0); };
+    server.close(close);
+    server.closeAllConnections?.();
+    setTimeout(close, 3000).unref();
+  });
+}
 
 server.listen(config.port, () => {
-  console.log(`Agenda em ${config.baseUrl}  (painel: ${config.rootDomain ? painelOrigin() : `${config.baseUrl}/painel`})`);
-  console.log(`  Google: ${config.googleEnabled ? 'configurado' : 'não configurado'} · demonstração: ${config.demoMode ? 'ligada' : 'desligada'} · fuso: ${config.timezone}`);
+  console.log(`Agenda no ar\n  Cliente:       ${config.publicOrigin}/\n  Administrador: ${config.adminOrigin}/admin/\n  Colaborador:   ${config.adminOrigin}/equipe/`);
+  console.log(`  Modo: ${config.demoMode ? 'DEMONSTRAÇÃO (dados fictícios, login sem senha)' : config.production ? 'produção' : 'desenvolvimento'} · Google: ${config.googleEnabled ? 'configurado' : 'não configurado'} · banco: ${config.dbFile}`);
+  if (config.googleEnabled) console.log(`  URIs de redirecionamento no Google Cloud: ${[...new Set([oauth.callbackUrl('site'), oauth.callbackUrl('staff')])].join('  e  ')}`);
+  if (!config.demoMode && !config.googleEnabled) console.log('  Ninguém consegue entrar ainda: configure o Google (README) ou use "npm run demo".');
+  if (!config.demoMode && !db.prepare("SELECT 1 FROM staff WHERE role = 'owner' AND active = 1").get()) console.log('  Nenhum administrador: defina OWNER_EMAILS com o e-mail Google do proprietário e reinicie.');
 });

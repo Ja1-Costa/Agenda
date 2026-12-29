@@ -1,126 +1,137 @@
-// Painel: métricas da semana, comparação com a semana anterior, projeção e comissões.
-import { db, getPros, getServices, getSettings } from './db.js';
-import { busyIntervals } from './google.js';
+// Dashboard e financeiro. Três valores que nunca se misturam:
+//   realizado — atendimentos marcados como "realizado" (preço e comissão congelados);
+//   previsto  — confirmados que ainda vão acontecer;
+//   em aberto — confirmados cujo horário passou e ninguém deu baixa (não entram em nenhum dos dois).
+import { pendingClose, toPublicBooking } from './booking.js';
+import { returnStats } from './crm.js';
+import { commissionResolver, db, EST, getPros } from './db.js';
 import { HttpError } from './http-error.js';
-import { proUser, toPublicBooking } from './booking.js';
-import { proScope, requirePerm } from './permissions.js';
-import { addDays, dayKey, parseDay, startOfWeek, toMin } from './time.js';
+import { requirePerm } from './permissions.js';
+import { syncProblems } from './sync.js';
+import { addDays, dayKey, parseDay, startOfDay, startOfWeek, toMin } from './time.js';
 
-export function commissionResolver(estId) {
-  const settings = getSettings(estId);
-  const rules = new Map(db.prepare('SELECT * FROM commission_rules').all().map((r) => [`${r.pro_id}:${r.service_id}`, r.percent]));
-  return (proId, serviceId) => rules.get(`${proId}:${serviceId}`) ?? rules.get(`${proId}:*`) ?? settings.defaultCommission;
+const cents = (n) => Math.round(n * 100) / 100;
+const sum = (list, f) => cents(list.reduce((s, b) => s + f(b), 0));
+const between = (from, to, proId = null) => db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND start >= ? AND start < ? AND status <> 'cancelled' ${proId ? 'AND pro_id = ?' : ''} ORDER BY start`).all(...[EST, +from, +to, ...(proId ? [proId] : [])]);
+
+/** Separa uma lista de agendamentos nos três valores. */
+function split(rows, now = Date.now()) {
+  const done = rows.filter((b) => b.status === 'completed');
+  const ahead = rows.filter((b) => b.status === 'confirmed' && b.end > now);
+  const open = rows.filter((b) => b.status === 'confirmed' && b.end <= now);
+  return { done, ahead, open, noShow: rows.filter((b) => b.status === 'no_show') };
 }
 
-function openMinutes(pro, day) {
-  const h = pro.hours[day.getDay()];
-  if (!h) return 0;
-  return toMin(h[1]) - toMin(h[0]) - pro.breaks.reduce((s, [a, b]) => s + toMin(b) - toMin(a), 0);
+/** Minutos de trabalho oferecidos: expediente − intervalos − ausências − bloqueios. */
+function capacity(from, to) {
+  let min = 0;
+  for (const p of getPros(EST)) {
+    const off = db.prepare('SELECT date_from, date_to FROM time_off WHERE pro_id = ?').all(p.id);
+    for (let d = new Date(from); d < to; d = addDays(d, 1)) {
+      const h = p.hours[d.getDay()], k = dayKey(d);
+      if (!h || off.some((o) => o.date_from <= k && k <= o.date_to)) continue;
+      min += toMin(h[1]) - toMin(h[0]) - p.breaks.reduce((s, [a, b]) => s + Math.max(0, Math.min(toMin(b), toMin(h[1])) - Math.max(toMin(a), toMin(h[0]))), 0);
+    }
+  }
+  for (const b of db.prepare('SELECT start, end FROM blocks WHERE establishment_id = ? AND start < ? AND end > ?').all(EST, +to, +from)) min -= (Math.min(b.end, +to) - Math.max(b.start, +from)) / 60000;
+  return Math.max(0, min);
 }
+const occupancy = (from, to) => { const cap = capacity(from, to); return cap ? Math.min(1, sum(between(from, to), (b) => (b.end - b.start) / 60000) / cap) : null; };
 
-export async function dashboard(ctx, query) {
+export function dashboard(ctx) {
   requirePerm(ctx, 'dashboard.view');
-  const allPros = getPros(ctx.est.id);
-  const own = proScope(ctx);
-  let scope;
-  if (own) scope = allPros.filter((p) => p.id === own);
-  else {
-    const want = query.get('pro') || 'all';
-    scope = want === 'all' ? allPros : allPros.filter((p) => p.id === want);
-  }
-  if (!scope.length) throw new HttpError(404, 'Nenhum profissional na sua agenda');
-  // Valores financeiros: quem tem finance.view vê tudo; o profissional vê só os próprios.
-  const finance = ctx.perms.has('finance.view') || Boolean(own);
-  const ids = scope.map((p) => p.id);
-
-  const now = Date.now();
-  const ws = startOfWeek(parseDay(query.get('week')) || new Date());
-  const we = addDays(ws, 7);
-  const ps = addDays(ws, -7);
-  const marks = ids.map(() => '?').join(',');
-  const rows = db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND status IN ('confirmed','completed') AND pro_id IN (${marks}) AND start >= ? AND start < ? ORDER BY start`)
-    .all(ctx.est.id, ...ids, +ps, +we);
-  const pct = commissionResolver(ctx.est.id);
-
-  const days = [];
-  for (let i = 0; i < 7; i++) {
-    const d = addDays(ws, i), next = addDays(d, 1), prevD = addDays(d, -7), prevNext = addDays(prevD, 1);
-    const cur = rows.filter((b) => b.start >= +d && b.start < +next);
-    const prev = rows.filter((b) => b.start >= +prevD && b.start < +prevNext);
-    const sum = (list) => list.reduce((s, b) => s + b.price, 0);
-    const mins = (list) => list.reduce((s, b) => s + (b.end - b.start) / 60000, 0);
-    const revenue = sum(cur), prevRevenue = sum(prev);
-    const past = +next <= now;
-    days.push({
-      date: dayKey(d), past, today: +d <= now && now < +next,
-      revenue, count: cur.length, bookedMin: mins(cur),
-      prevRevenue, prevCount: prev.length, prevBookedMin: mins(prev),
-      openMin: scope.reduce((s, p) => s + openMinutes(p, d), 0),
-      // Projeção: dia encerrado = realizado; dia por vir = o maior entre o já agendado e o mesmo dia da semana anterior.
-      projected: past ? revenue : Math.max(revenue, prevRevenue),
-      projectedCount: past ? cur.length : Math.max(cur.length, prev.length),
-    });
-  }
-
-  const total = (k) => days.reduce((s, d) => s + d[k], 0);
-  const revenue = total('revenue'), prevRevenue = total('prevRevenue'), projected = total('projected');
-  const openMin = total('openMin');
-  const weekRows = rows.filter((b) => b.start >= +ws);
-
-  const commissions = scope.map((p) => {
-    const mine = weekRows.filter((b) => b.pro_id === p.id);
-    const rev = mine.reduce((s, b) => s + b.price, 0);
-    const com = mine.reduce((s, b) => s + (b.price * pct(p.id, b.service_id)) / 100, 0);
-    return {
-      proId: p.id, name: p.name, category: p.category, count: mine.length, revenue: rev,
-      commission: Math.round(com * 100) / 100, house: Math.round((rev - com) * 100) / 100,
-      effectivePct: rev ? Math.round((com / rev) * 1000) / 10 : pct(p.id, '*'),
-    };
-  });
-
-  let external = [];
-  if (scope.length === 1) {
-    try { external = await busyIntervals(proUser(scope[0].id), +ws, +we); } catch (err) { console.warn('[google] busy:', err.message); }
-  }
-
-  const upcoming = db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND status = 'confirmed' AND pro_id IN (${marks}) AND end > ? ORDER BY start LIMIT 8`)
-    .all(ctx.est.id, ...ids, now).map((b) => toPublicBooking(b, true));
-  const blocks = db.prepare(`SELECT * FROM blocks WHERE establishment_id = ? AND pro_id IN (${marks}) AND start < ? AND end > ?`).all(ctx.est.id, ...ids, +we, +ws)
-    .map((x) => ({ id: x.id, proId: x.pro_id, start: x.start, end: x.end, reason: x.reason }));
-
-  const todayKey = dayKey(new Date());
-  const today = days.find((d) => d.date === todayKey);
-
-  const result = {
-    finance,
-    scope: scope.length === 1 ? scope[0].id : 'all',
-    weekStart: dayKey(ws),
-    days,
-    totals: {
-      revenue, prevRevenue, projected,
-      projectedDelta: prevRevenue ? (projected - prevRevenue) / prevRevenue : null,
-      revenueDelta: prevRevenue ? (revenue - prevRevenue) / prevRevenue : null,
-      count: total('count'), prevCount: total('prevCount'), projectedCount: total('projectedCount'),
-      occupancy: openMin ? total('bookedMin') / openMin : 0,
-      prevOccupancy: openMin ? total('prevBookedMin') / openMin : 0,
-      ticket: weekRows.length ? revenue / weekRows.length : 0,
-      todayCount: today ? today.count : null,
-      commission: commissions.reduce((s, c) => s + c.commission, 0),
-    },
-    commissions,
-    appointments: weekRows.map((b) => toPublicBooking(b, true)),
-    external: external.map((e) => ({ start: e.start, end: e.end, title: e.title })),
-    blocks,
-    upcoming,
-    services: getServices(ctx.est.id, true).map((s) => ({ id: s.id, name: s.name })),
+  const now = Date.now(), today = startOfDay(new Date()), tomorrow = addDays(today, 1);
+  const day = between(today, tomorrow);
+  const s = split(day, now);
+  const back = returnStats(now);
+  const out = {
+    today: { total: day.length, done: s.done.length, ahead: s.ahead.length, occupancy: occupancy(today, tomorrow) },
+    next: db.prepare("SELECT * FROM bookings WHERE establishment_id = ? AND status = 'confirmed' AND end > ? ORDER BY start LIMIT 6").all(EST, now).map((b) => toPublicBooking(b, true)),
+    pending: pendingClose().length, overdueClients: back.overdue, returnRate: back.rate, returnBase: back.base, syncProblems: syncProblems(), finance: null,
   };
-  if (!finance) {
-    // Perfil operacional (ex.: recepção): sem valores financeiros
-    result.days = result.days.map((d) => ({ ...d, revenue: null, prevRevenue: null, projected: null }));
-    for (const k of ['revenue', 'prevRevenue', 'projected', 'projectedDelta', 'revenueDelta', 'ticket', 'commission']) result.totals[k] = null;
-    result.commissions = [];
-    result.appointments = result.appointments.map((a) => ({ ...a, price: null }));
-    result.upcoming = result.upcoming.map((a) => ({ ...a, price: null }));
+  if (ctx.perms.has('finance.view')) {
+    const from = new Date(today.getFullYear(), today.getMonth(), 1), to = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+    const m = split(between(from, to), now);
+    const prevFrom = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const sameDay = new Date(Math.min(+new Date(prevFrom.getFullYear(), prevFrom.getMonth(), today.getDate(), 23, 59, 59), +from - 1));
+    const pct = commissionResolver(EST);
+    out.finance = {
+      month: dayKey(from), realized: sum(m.done, (b) => b.price), realizedCount: m.done.length, previous: sum(split(between(prevFrom, sameDay), now).done, (b) => b.price),
+      forecast: sum(m.ahead, (b) => b.price), forecastCount: m.ahead.length, ticket: m.done.length ? cents(sum(m.done, (b) => b.price) / m.done.length) : null,
+      commissions: sum(m.done, (b) => b.commission_value ?? 0), commissionsForecast: sum(m.ahead, (b) => (b.price * pct(b.pro_id, b.service_id)) / 100), occupancy: occupancy(from, to),
+    };
   }
-  return result;
+  return out;
+}
+
+function range(q) {
+  const mode = q.get('period') === 'week' ? 'week' : 'month';
+  const base = parseDay(q.get('date')) || new Date();
+  const from = mode === 'week' ? startOfWeek(base) : new Date(base.getFullYear(), base.getMonth(), 1);
+  const to = mode === 'week' ? addDays(from, 7) : new Date(from.getFullYear(), from.getMonth() + 1, 1);
+  const prev = mode === 'week' ? addDays(from, -7) : new Date(from.getFullYear(), from.getMonth() - 1, 1);
+  return { mode, from, to, prev };
+}
+
+export function finance(ctx, q) {
+  requirePerm(ctx, 'finance.view');
+  const { mode, from, to, prev } = range(q);
+  const now = Date.now(), rows = between(from, to), before = between(prev, from), pct = commissionResolver(EST);
+  const s = split(rows, now), p = split(before, now);
+  const money = (list) => sum(list, (b) => b.price);
+  const days = [];
+  for (let d = new Date(from), i = 0; d < to; d = addDays(d, 1), i++) {
+    const on = (list, day) => list.filter((b) => b.start >= +day && b.start < +addDays(day, 1));
+    const prevDay = addDays(prev, i);
+    days.push({ date: dayKey(d), realized: money(on(s.done, d)), forecast: money(on(s.ahead, d)), previous: prevDay < from ? money(on(p.done, prevDay)) : 0 });
+  }
+  // Ritmo da semana anterior: dia que passou vale o realizado; dia por vir, o maior entre o marcado e o mesmo dia da semana anterior
+  const today = dayKey(new Date());
+  const projection = mode === 'week' ? cents(days.reduce((t, d) => t + (d.date < today ? d.realized : Math.max(d.realized + d.forecast, d.previous)), 0)) : null;
+  const pros = getPros(EST, true).map((pro) => {
+    const mine = split(rows.filter((b) => b.pro_id === pro.id), now);
+    return {
+      id: pro.id, name: pro.name, photo: pro.photo, active: pro.active, count: mine.done.length, realized: money(mine.done), commission: sum(mine.done, (b) => b.commission_value ?? 0),
+      forecast: money(mine.ahead), forecastCommission: sum(mine.ahead, (b) => (b.price * pct(b.pro_id, b.service_id)) / 100), rate: pct(pro.id, '*'),
+    };
+  }).filter((x) => x.active || x.count || x.forecast);
+  const services = new Map();
+  for (const b of s.done) { const x = services.get(b.service_id) || { name: b.service_name, count: 0, realized: 0 }; x.count++; x.realized = cents(x.realized + b.price); services.set(b.service_id, x); }
+  const realized = money(s.done), commissions = sum(s.done, (b) => b.commission_value ?? 0);
+  return {
+    period: mode, from: dayKey(from), to: dayKey(addDays(to, -1)), days, projection,
+    realized, realizedCount: s.done.length, previous: money(p.done), ticket: s.done.length ? cents(realized / s.done.length) : null, commissions, house: cents(realized - commissions),
+    forecast: money(s.ahead), forecastCount: s.ahead.length, open: money(s.open), openCount: s.open.length, noShow: s.noShow.length, occupancy: occupancy(from, to),
+    pros, services: [...services.values()].sort((a, b) => b.realized - a.realized).slice(0, 8),
+  };
+}
+
+/* ───────────── Colaborador: só o que é dele ───────────── */
+function ownPro(ctx) { if (!ctx.staff.pro_id) throw new HttpError(404, 'Sua conta não está ligada a uma agenda. Fale com o administrador.', { code: 'no_agenda' }); return ctx.staff.pro_id; }
+
+export function myDay(ctx) {
+  const proId = ownPro(ctx), now = Date.now(), today = startOfDay(new Date());
+  const s = split(between(today, addDays(today, 1), proId), now);
+  return {
+    today: { total: s.done.length + s.ahead.length + s.open.length + s.noShow.length, done: s.done.length, ahead: s.ahead.length },
+    next: db.prepare("SELECT * FROM bookings WHERE establishment_id = ? AND pro_id = ? AND status = 'confirmed' AND end > ? ORDER BY start LIMIT 8").all(EST, proId, now).map((b) => toPublicBooking(b, true)),
+    pending: pendingClose(proId).slice(0, 20).map((b) => toPublicBooking(b, true)),
+  };
+}
+
+export function myHistory(ctx, q) {
+  const proId = ownPro(ctx), offset = Math.max(0, Number(q.get('offset')) || 0);
+  const where = "establishment_id = ? AND pro_id = ? AND status IN ('completed','no_show','cancelled') AND start < ?";
+  const args = [EST, proId, Date.now()];
+  return { total: db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE ${where}`).get(...args).n, items: db.prepare(`SELECT * FROM bookings WHERE ${where} ORDER BY start DESC LIMIT 30 OFFSET ?`).all(...args, offset).map((b) => toPublicBooking(b, true)) };
+}
+
+export function myCommissions(ctx, q) {
+  const proId = ownPro(ctx), { mode, from, to } = range(q), now = Date.now(), pct = commissionResolver(EST);
+  const s = split(between(from, to, proId), now);
+  return {
+    period: mode, from: dayKey(from), to: dayKey(addDays(to, -1)), realized: sum(s.done, (b) => b.commission_value ?? 0), services: sum(s.done, (b) => b.price), count: s.done.length,
+    forecast: sum(s.ahead, (b) => (b.price * pct(b.pro_id, b.service_id)) / 100), forecastCount: s.ahead.length, open: s.open.length,
+    items: s.done.reverse().map((b) => ({ id: b.id, start: b.start, serviceName: b.service_name, clientName: b.client_name, price: b.price, pct: b.commission_pct, value: b.commission_value })),
+  };
 }

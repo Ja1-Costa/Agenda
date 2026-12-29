@@ -1,14 +1,19 @@
 // Banco SQLite embutido no Node (node:sqlite), sem dependências externas.
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
+import { DEFAULT_TEMPLATES } from './defaults.js';
+import { log } from './log.js';
 import { MIGRATIONS } from './migrations.js';
+import { seal } from './vault.js';
 
 mkdirSync(dirname(config.dbFile), { recursive: true });
+const isNewFile = !existsSync(config.dbFile);
 export const db = new DatabaseSync(config.dbFile);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+// WAL + synchronous FULL: uma confirmação respondida ao cliente já está gravada no disco.
+db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;');
 
 export const uid = (prefix = '') => prefix + randomBytes(9).toString('base64url');
 export const token = (bytes = 32) => randomBytes(bytes).toString('base64url');
@@ -30,93 +35,136 @@ export function tx(fn) {
 /* ───────────── Migrations ───────────── */
 function migrate() {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)');
-  // Bancos da v2 já têm as tabelas de base mas não têm o registro de migrations.
   const applied = new Set(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version));
+  const pending = MIGRATIONS.filter((m) => !applied.has(m.version));
+  if (!pending.length) return;
+  // Bancos da v2 já têm as tabelas de base mas não têm o registro de migrations.
   const v2Existing = !applied.size && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='slot_units'").get();
+  if ((applied.size || v2Existing) && !config.dbFile.includes(':memory:')) {
+    const copy = `${config.dbFile}.antes-da-v${pending[0].version}-${Date.now()}.bak`;
+    db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
+    log.info('db.backup', { file: copy });
+  }
   db.exec('PRAGMA foreign_keys = OFF'); // necessário para reconstruir tabelas
   let firstAdmin = false;
-  for (const m of MIGRATIONS) {
-    if (applied.has(m.version)) continue;
+  for (const m of pending) {
     tx(() => {
       if (!(m.version === 1 && v2Existing)) db.exec(m.sql);
       m.run?.(db, {
-        uid, defaultSlug: config.defaultEstablishment, legacyAdminEmails: config.legacyAdminEmails,
-        firstAdmin: () => (config.legacyAdminEmails.length || firstAdmin ? false : (firstAdmin = true)),
+        uid, seal, defaultSlug: 'principal', legacyAdminEmails: config.ownerEmails,
+        firstAdmin: () => (config.ownerEmails.length || firstAdmin ? false : (firstAdmin = true)),
       });
       db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)').run(m.version, m.name, Date.now());
     });
-    console.log(`[db] migration ${m.version} aplicada: ${m.name}`);
+    log.info('db.migration', { version: m.version, name: m.name });
   }
   const broken = db.prepare('PRAGMA foreign_key_check').all();
-  if (broken.length) console.warn('[db] referências inválidas após migration:', broken.slice(0, 5));
-  db.exec('PRAGMA foreign_keys = ON');
+  if (broken.length) log.warn('db.foreign_keys', { broken: broken.slice(0, 5) });
 }
 migrate();
+db.exec('PRAGMA foreign_keys = ON');
 
-/* ───────────── Estabelecimentos ───────────── */
-export const getEstablishment = (id) => db.prepare('SELECT * FROM establishments WHERE id = ?').get(id);
-export const establishmentBySlug = (slug) => db.prepare('SELECT * FROM establishments WHERE slug = ?').get(slug);
-export const establishmentByDomain = (host) => db.prepare('SELECT * FROM establishments WHERE custom_domain = ?').get(host);
+/* ───────────── Dados fictícios × reais ───────────── */
+const kindNow = config.demoMode ? 'demo' : 'real';
+const kindRow = db.prepare("SELECT value FROM instance WHERE key = 'kind'").get();
+if (kindRow && kindRow.value !== kindNow) {
+  throw new Error(`O banco ${config.dbFile} tem dados ${kindRow.value === 'demo' ? 'de demonstração' : 'reais'} e não pode ser aberto no modo ${kindNow === 'demo' ? 'demonstração' : 'real'}. Use outro DB_FILE.`);
+}
+if (!kindRow) {
+  const fake = db.prepare('SELECT 1 FROM users WHERE demo = 1 LIMIT 1').get();
+  if (fake && kindNow === 'real') throw new Error(`O banco ${config.dbFile} contém contas de demonstração. Comece com um banco novo (DB_FILE) para dados reais.`);
+  db.prepare("INSERT INTO instance (key, value) VALUES ('kind', ?)").run(kindNow);
+}
 
-/* ───────────── Catálogo (sempre filtrado por estabelecimento) ───────────── */
-const parsePro = (r) => r && ({
-  ...r, specialties: JSON.parse(r.specialties), hours: JSON.parse(r.hours), breaks: JSON.parse(r.breaks), active: !!r.active,
-});
+/* ───────────── Estabelecimento (um por instância) ───────────── */
+if (!db.prepare('SELECT 1 FROM establishments LIMIT 1').get()) {
+  if (config.demoMode) {
+    const { seedDemo } = await import('./seed.js');
+    tx(() => seedDemo(db));
+    log.info('db.demo_seed');
+  } else {
+    tx(() => {
+      db.prepare("INSERT INTO establishments (id, slug, name, created_at) VALUES ('est', 'principal', ?, ?)").run(config.establishmentName, Date.now());
+      db.prepare("INSERT INTO settings (establishment_id, key, value) VALUES ('est', 'app', ?)").run(JSON.stringify({ name: config.establishmentName }));
+      DEFAULT_TEMPLATES.forEach((t, i) => db.prepare('INSERT INTO message_templates (id, establishment_id, reason, name, body, sort, updated_at) VALUES (?,?,?,?,?,?,?)')
+        .run(uid('t_'), 'est', t.reason, t.name, t.body, i, Date.now()));
+    });
+    log.info('db.new_establishment', { name: config.establishmentName, newFile: isNewFile });
+  }
+}
+/** O estabelecimento desta instância. As consultas continuam filtrando por ele. */
+export const EST = db.prepare("SELECT id FROM establishments WHERE status = 'active' ORDER BY created_at, rowid LIMIT 1").get()?.id;
+if (!EST) throw new Error('Nenhum estabelecimento ativo neste banco.');
+
+// OWNER_EMAILS: garante o acesso do(s) proprietário(s), inclusive na primeira execução
+for (const email of config.demoMode ? [] : config.ownerEmails) {
+  db.prepare(`INSERT INTO staff (id, establishment_id, email, role, created_at, created_by) VALUES (?,?,?, 'owner', ?, 'OWNER_EMAILS')
+    ON CONFLICT(establishment_id, email) DO UPDATE SET role = 'owner', active = 1`).run(uid('st_'), EST, email, Date.now());
+}
+
+/* ───────────── Catálogo ───────────── */
 const parseSvc = (r) => r && ({ ...r, active: !!r.active });
+const linksOf = () => {
+  const map = new Map();
+  for (const r of db.prepare('SELECT pro_id, service_id FROM professional_services').all()) {
+    if (!map.has(r.pro_id)) map.set(r.pro_id, []);
+    map.get(r.pro_id).push(r.service_id);
+  }
+  return map;
+};
+const parsePro = (r, links) => r && ({ ...r, hours: JSON.parse(r.hours), breaks: JSON.parse(r.breaks), active: !!r.active, services: links.get(r.id) || [] });
 
-export const getPros = (est, all = false) => db.prepare(`SELECT * FROM professionals WHERE establishment_id = ? ${all ? '' : 'AND active = 1'} ORDER BY sort, name`).all(est).map(parsePro);
-export const getPro = (est, id) => parsePro(db.prepare('SELECT * FROM professionals WHERE id = ? AND establishment_id = ?').get(id, est));
+export const getPros = (est, all = false) => { const l = linksOf(); return db.prepare(`SELECT * FROM professionals WHERE establishment_id = ? ${all ? '' : 'AND active = 1'} ORDER BY sort, name`).all(est).map((r) => parsePro(r, l)); };
+export const getPro = (est, id) => parsePro(db.prepare('SELECT * FROM professionals WHERE id = ? AND establishment_id = ?').get(id, est), linksOf());
 export const getServices = (est, all = false) => db.prepare(`SELECT * FROM services WHERE establishment_id = ? ${all ? '' : 'AND active = 1'} ORDER BY sort, name`).all(est).map(parseSvc);
 export const getService = (est, id) => parseSvc(db.prepare('SELECT * FROM services WHERE id = ? AND establishment_id = ?').get(id, est));
+export const getCategories = (est, kind) => db.prepare('SELECT * FROM categories WHERE establishment_id = ? AND kind = ? ORDER BY sort, name').all(est, kind)
+  .map((c) => ({ id: c.id, name: c.name, active: !!c.active, asksDetails: !!c.asks_details, sort: c.sort }));
 
 /* ───────────── Configurações ───────────── */
 export const DEFAULT_CRM = {
-  minVisitsForHabit: 3,        // atendimentos realizados para usar o intervalo pessoal
-  defaultIntervalDays: 30,     // quando nem o serviço tem frequência definida
-  tolerancePct: 0.25,          // folga sobre o intervalo antes de considerar atraso
-  toleranceMinDays: 3,
-  dueSoonDays: 5,              // "próximo do retorno" começa N dias antes da data provável
-  inactiveMultiplier: 3,       // inativo quando passa de N × intervalo …
-  inactiveMinDays: 60,         // … e de pelo menos estes dias
-  recoveredWindowDays: 60,     // "recuperado" vale por estes dias após o retorno
-  contactCooldownDays: 7,      // evita contatos repetidos
-  attributionWindowDays: 14,   // retorno "assistido" até N dias após o contato
-  requireConsentForMarketing: true,
-  autoCompleteHours: 2,        // atendimento passado vira "realizado" após N horas (se não marcado como falta)
+  minVisitsForHabit: 3,        // atendimentos realizados para usar a frequência do próprio cliente
+  toleranceDays: 3,            // folga antes de considerar atraso
+  dueSoonDays: 7,              // "retorno próximo" começa N dias antes da data esperada
+  inactiveDays: 90,            // sem voltar há mais de N dias (e mais de 2× a frequência)
+  contactCooldownDays: 7,      // avisa se o cliente foi contatado há pouco
+  attributionWindowDays: 14,   // retorno conta para o contato até N dias depois
+  requireConsent: true,        // convites de retorno só para quem autorizou
 };
 
 export const DEFAULT_SETTINGS = {
-  studioName: 'Meu estabelecimento',
-  monogram: 'AG',
-  heroTitle: 'Seu horário na régua, do corte à tattoo.',
-  heroHighlight: 'na régua',
-  heroSubtitle: 'Escolha o profissional, o serviço e o melhor horário. A confirmação cai direto no seu Google Agenda.',
-  theme: 'dark',
-  accentBarber: '#e0a84f',
-  accentTattoo: '#ec4a7b',
-  radius: 'soft',
-  font: 'classic',
-  categories: { barber: true, tattoo: true },
+  name: 'Meu estabelecimento',
+  logo: null,
+  cover: null,
+  brandColor: '#1f5f4a',
+  headline: 'Seu próximo horário a poucos toques.',
+  about: 'Escolha o serviço, o profissional e o melhor horário para você.',
+  phone: '', whatsapp: '', email: '',
+  address: '', city: '', mapUrl: '',
+  instagram: '', facebook: '', tiktok: '', website: '',
+  hours: { 0: null, 1: ['09:00', '19:00'], 2: ['09:00', '19:00'], 3: ['09:00', '19:00'], 4: ['09:00', '19:00'], 5: ['09:00', '19:00'], 6: ['09:00', '17:00'] },
   defaultCommission: 40,
-  tattooDepositNote: true,
-  cancelNoticeHours: 2,        // cliente pode cancelar/reagendar até N horas antes
-  requireMfaPrivileged: false, // exige MFA de proprietário e gerente
+  cancelNoticeHours: 2,
   crm: DEFAULT_CRM,
 };
 
 export function getSettings(est) {
   const row = db.prepare("SELECT value FROM settings WHERE establishment_id = ? AND key = 'app'").get(est);
   const saved = row ? JSON.parse(row.value) : {};
-  return { ...DEFAULT_SETTINGS, ...saved, crm: { ...DEFAULT_CRM, ...(saved.crm || {}) } };
+  const crm = {};
+  for (const k of Object.keys(DEFAULT_CRM)) crm[k] = saved.crm?.[k] ?? DEFAULT_CRM[k];
+  const out = {};
+  for (const k of Object.keys(DEFAULT_SETTINGS)) out[k] = saved[k] ?? DEFAULT_SETTINGS[k];
+  return { ...out, crm };
 }
 export function saveSettings(est, s) {
   db.prepare("INSERT INTO settings (establishment_id, key, value) VALUES (?, 'app', ?) ON CONFLICT(establishment_id, key) DO UPDATE SET value = excluded.value")
     .run(est, JSON.stringify(s));
 }
 
-/* ───────────── Dados de demonstração (nunca em produção) ───────────── */
-if (config.demoMode && !db.prepare('SELECT 1 FROM establishments LIMIT 1').get()) {
-  const { seedDemo } = await import('./seed.js');
-  tx(() => seedDemo(db));
-  console.log('[db] dados de demonstração criados');
+/** Comissão em vigor: regra do serviço → padrão do colaborador → padrão da casa. */
+export function commissionResolver(est) {
+  const { defaultCommission } = getSettings(est);
+  const rules = new Map(db.prepare('SELECT * FROM commission_rules').all().map((r) => [`${r.pro_id}:${r.service_id}`, r.percent]));
+  return (proId, serviceId) => rules.get(`${proId}:${serviceId}`) ?? rules.get(`${proId}:*`) ?? defaultCommission;
 }
