@@ -1,129 +1,134 @@
-// Sessões, login com Google (que já vincula a agenda) e login de demonstração.
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+// Login do SITE PÚBLICO (consumidores). Não concede nenhum acesso ao painel.
+//
+// Vários subdomínios × um callback: o Google não aceita curinga em URIs de redirecionamento.
+// O subdomínio inicia o login e grava um "nonce" num cookie próprio. O callback central troca o
+// código e cria um ticket de uso único (60 s). O subdomínio só aceita o ticket se o nonce do cookie
+// bater (impede login forçado/CSRF) e então grava a sessão no próprio host.
+import { timingSafeEqual } from 'node:crypto';
 import { config } from './config.js';
-import { db, uid } from './db.js';
-import { authUrl, decodeIdToken, exchangeCode } from './google.js';
+import { db, getEstablishment, sha256, token, uid } from './db.js';
+import { authUrl, exchangeCode, upsertGoogleUser } from './google.js';
 import { HttpError } from './http-error.js';
+import { limit } from './ratelimit.js';
+import { appendCookie, cookie, createSession, destroySession, parseCookies, readSession } from './sessions.js';
+import { publicAuthOrigin, siteOrigin } from './tenancy.js';
+import { formatPhone } from './phone.js';
 
-const SESSION_DAYS = 30;
-const secure = config.baseUrl.startsWith('https://');
+const states = new Map(); // state → { estId, next, nonce, exp }  (vida curta, em memória)
+const sweep = () => { const now = Date.now(); for (const [k, v] of states) if (v.exp < now) states.delete(k); };
+const OAUTH_COOKIE = { name: 'nt_oauth', path: '/auth', sameSite: 'Lax' };
 
-export function parseCookies(req) {
-  const out = {};
-  for (const part of (req.headers.cookie || '').split(';')) {
-    const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+export const safeNext = (n) => (typeof n === 'string' && /^\/(?!\/)[\w\-./#?=&%]*$/.test(n) && !n.startsWith('/painel') ? n : '/');
+export const eq = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+export function siteUser(req, est) {
+  const s = readSession(req, 'site');
+  if (!s) return null;
+  if (s.session.establishment_id && s.session.establishment_id !== est.id) return null; // sessão é do host de outro estabelecimento
+  return s.user;
+}
+
+/** Cliente do CRM vinculado a esta conta (criado/ligado no primeiro login ou agendamento). */
+export function linkClientToUser(estId, user) {
+  let c = db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id = ?').get(estId, user.id);
+  if (c) return c;
+  // Liga a um cadastro feito pela equipe com o mesmo e-mail (verificado pelo Google) e ainda sem conta
+  c = db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND email = ? COLLATE NOCASE AND user_id IS NULL').get(estId, user.email);
+  if (c) {
+    db.prepare('UPDATE clients SET user_id = ?, updated_at = ? WHERE id = ?').run(user.id, Date.now(), c.id);
+    return { ...c, user_id: user.id };
   }
-  return out;
+  return null;
 }
 
-function cookie(name, value, maxAgeSec) {
-  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
-}
-
-export function currentUser(req) {
-  const sid = parseCookies(req).sid;
-  if (!sid) return null;
-  const row = db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > ?`).get(sid, Date.now());
-  return row || null;
-}
-
-function startSession(res, userId) {
-  const sid = randomBytes(32).toString('base64url');
-  db.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?,?,?)').run(sid, userId, Date.now() + SESSION_DAYS * 86400_000);
-  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-  res.setHeader('Set-Cookie', cookie('sid', sid, SESSION_DAYS * 86400));
-}
-
-export function logout(req, res) {
-  const sid = parseCookies(req).sid;
-  if (sid) db.prepare('DELETE FROM sessions WHERE id = ?').run(sid);
-  res.setHeader('Set-Cookie', cookie('sid', '', 0));
-  return { ok: true };
-}
-
-/** Papel do usuário: e-mail de admin → admin; e-mail cadastrado num profissional → profissional; senão cliente. */
-function resolveRole(email, current) {
-  const pro = db.prepare('SELECT id FROM professionals WHERE email = ? COLLATE NOCASE AND active = 1').get(email);
-  // admin por variável de ambiente ou promovido pelo painel
-  if (config.adminEmails.includes(email.toLowerCase()) || current?.role === 'admin') return { role: 'admin', pro_id: pro?.id || null };
-  if (pro) return { role: 'professional', pro_id: pro.id };
-  return { role: 'client', pro_id: null };
-}
-
-/** Chamado quando o admin altera o e-mail de um profissional. */
-export function refreshRoles() {
-  for (const u of db.prepare('SELECT * FROM users').all()) {
-    const { role, pro_id } = resolveRole(u.email, u);
-    if (role !== u.role || pro_id !== u.pro_id) db.prepare('UPDATE users SET role = ?, pro_id = ? WHERE id = ?').run(role, pro_id, u.id);
-  }
-}
-
-export function publicUser(u) {
-  if (!u) return null;
+export function publicMe(user, est) {
+  if (!user) return null;
+  const c = db.prepare('SELECT consent, phone_e164 FROM clients WHERE establishment_id = ? AND user_id = ?').get(est.id, user.id);
   return {
-    id: u.id, name: u.name, email: u.email, picture: u.picture, phone: u.phone,
-    role: u.role, proId: u.pro_id, calendarLinked: Boolean(u.refresh_token) && config.googleEnabled,
-    demo: Boolean(u.demo), prefs: JSON.parse(u.prefs || '{}'),
+    id: user.id, name: user.name, email: user.email, picture: user.picture,
+    phone: c?.phone_e164 ? formatPhone(c.phone_e164) : user.phone || '',
+    calendarLinked: Boolean(user.refresh_token) && config.googleEnabled,
+    consent: c?.consent || 'unknown', demo: Boolean(user.demo),
   };
 }
 
-const safeNext = (n) => (typeof n === 'string' && /^\/(?!\/)[\w\-./#?=&%]*$/.test(n) ? n : '/');
-
-/* ───────────── Google ───────────── */
-export function googleStart(req, res, query) {
+/* ── Google ── */
+export function googleStart(req, res, est, query) {
   if (!config.googleEnabled) throw new HttpError(404, 'Login com Google não configurado');
-  const state = randomBytes(24).toString('base64url');
-  const next = safeNext(query.get('next'));
-  res.setHeader('Set-Cookie', cookie('oauth', `${state}|${next}`, 600));
-  res.writeHead(302, { Location: authUrl(state) }).end();
+  limit(`oauth:${req.socket.remoteAddress}`, 20, 60_000);
+  sweep();
+  const state = token(24), nonce = token(18);
+  states.set(state, { estId: est.id, next: safeNext(query.get('next')), nonce, exp: Date.now() + 10 * 60_000 });
+  appendCookie(res, cookie(OAUTH_COOKIE.name, nonce, 600, OAUTH_COOKIE));
+  res.writeHead(302, { Location: authUrl(state, `${publicAuthOrigin()}/auth/google/callback`) }).end();
 }
 
 export async function googleCallback(req, res, query) {
-  const [state, next] = (parseCookies(req).oauth || '').split('|');
-  const got = query.get('state') || '';
-  const ok = state && got.length === state.length && timingSafeEqual(Buffer.from(got), Buffer.from(state));
-  if (!ok) throw new HttpError(400, 'Sessão de login inválida. Tente de novo.');
-  if (query.get('error')) { res.writeHead(302, { Location: `/?login=cancelled` }).end(); return; }
+  const st = states.get(query.get('state') || '');
+  states.delete(query.get('state') || '');
+  if (!st || st.exp < Date.now()) throw new HttpError(400, 'Sessão de login inválida ou expirada. Tente de novo.');
+  const est = getEstablishment(st.estId);
+  if (!est || est.status !== 'active') throw new HttpError(404, 'Estabelecimento indisponível');
+  const origin = siteOrigin(est);
+  if (query.get('error')) { res.writeHead(302, { Location: `${origin}/?login=cancelled` }).end(); return; }
 
-  const tokens = await exchangeCode(query.get('code'));
-  const profile = decodeIdToken(tokens.id_token);
-  if (!profile.email_verified) throw new HttpError(403, 'E-mail do Google não verificado.');
-  const granted = (tokens.scope || '').includes('calendar.events');
+  const tokens = await exchangeCode(query.get('code'), `${publicAuthOrigin()}/auth/google/callback`);
+  const { user, error, granted } = upsertGoogleUser(tokens);
+  if (error) throw new HttpError(403, error);
+  const t = token(32);
+  db.prepare('INSERT INTO login_tickets (token_hash, user_id, establishment_id, next, expires_at) VALUES (?,?,?,?,?)')
+    .run(sha256(`${t}|${st.nonce}`), user.id, est.id, granted ? st.next : `${st.next}${st.next.includes('?') ? '&' : '?'}calendar=denied`, Date.now() + 60_000);
+  res.writeHead(302, { Location: `${origin}/auth/ticket?t=${encodeURIComponent(t)}` }).end();
+}
 
-  const existing = db.prepare('SELECT * FROM users WHERE google_sub = ? OR email = ? COLLATE NOCASE').get(profile.sub, profile.email);
-  const { role, pro_id } = resolveRole(profile.email, existing);
+/** Consome o ticket no host do estabelecimento e cria a sessão pública ali. */
+export function consumeTicket(req, res, est, query) {
+  limit(`ticket:${req.socket.remoteAddress}`, 30, 60_000);
+  const nonce = parseCookies(req)[OAUTH_COOKIE.name] || '';
+  const hash = sha256(`${query.get('t') || ''}|${nonce}`);
+  const row = db.prepare('SELECT * FROM login_tickets WHERE token_hash = ?').get(hash);
   const now = Date.now();
-  let userId;
-  if (existing) {
-    userId = existing.id;
-    db.prepare(`UPDATE users SET google_sub = ?, name = ?, picture = ?, role = ?, pro_id = ?, access_token = ?, token_expiry = ?,
-      refresh_token = COALESCE(?, refresh_token), calendar_linked = ?, demo = 0 WHERE id = ?`)
-      .run(profile.sub, profile.name || existing.name, profile.picture || null, role, pro_id, tokens.access_token,
-        now + tokens.expires_in * 1000, granted ? tokens.refresh_token || null : null, granted ? 1 : 0, userId);
-  } else {
-    userId = uid('u_');
-    db.prepare(`INSERT INTO users (id, email, name, picture, role, pro_id, google_sub, refresh_token, access_token, token_expiry, calendar_linked, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(userId, profile.email, profile.name || profile.email, profile.picture || null, role, pro_id, profile.sub,
-        granted ? tokens.refresh_token || null : null, tokens.access_token, now + tokens.expires_in * 1000, granted ? 1 : 0, now);
+  if (!row || row.used_at || row.expires_at < now || row.establishment_id !== est.id) {
+    throw new HttpError(400, 'Link de login inválido ou expirado. Entre de novo.');
   }
-  startSession(res, userId);
-  res.setHeader('Set-Cookie', [res.getHeader('Set-Cookie'), cookie('oauth', '', 0)].flat());
-  const sep = next.includes('?') ? '&' : '?';
-  res.writeHead(302, { Location: granted ? next : `${next}${sep}calendar=denied` }).end();
+  db.prepare('UPDATE login_tickets SET used_at = ? WHERE token_hash = ?').run(now, hash);
+  db.prepare('DELETE FROM login_tickets WHERE expires_at < ?').run(now - 3600_000);
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(row.user_id);
+  linkClientToUser(est.id, user);
+  createSession(req, res, { kind: 'site', userId: user.id, establishmentId: est.id });
+  appendCookie(res, cookie(OAUTH_COOKIE.name, '', 0, OAUTH_COOKIE));
+  res.writeHead(302, { Location: row.next }).end();
 }
 
-/* ───────────── Demo ───────────── */
-export function demoUsers() {
-  if (!config.demoLogin) return [];
-  return db.prepare("SELECT id, name, email, role, pro_id AS proId FROM users WHERE demo = 1 ORDER BY CASE role WHEN 'client' THEN 0 WHEN 'professional' THEN 1 ELSE 2 END, name").all();
+export function logout(req, res) {
+  destroySession(req, res, 'site');
+  return { ok: true };
 }
 
-export function demoLogin(res, body) {
-  if (!config.demoLogin) throw new HttpError(404, 'Login de demonstração desativado');
-  const user = db.prepare('SELECT * FROM users WHERE id = ? AND demo = 1').get(body?.userId);
+/* ── Demonstração: só consumidores (contas sem vínculo de equipe) ── */
+export function demoUsers(est) {
+  if (!config.demoMode) return [];
+  return db.prepare(`SELECT u.id, u.name, u.email FROM users u JOIN clients c ON c.user_id = u.id AND c.establishment_id = ?
+    WHERE u.demo = 1 AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM platform_admins p WHERE p.user_id = u.id)
+    ORDER BY u.name`).all(est.id);
+}
+
+export function demoLogin(req, res, est, body) {
+  if (!config.demoMode) throw new HttpError(404, 'Login de demonstração desativado');
+  const user = demoUsers(est).find((u) => u.id === body?.userId);
   if (!user) throw new HttpError(404, 'Usuário de demonstração não encontrado');
-  startSession(res, user.id);
-  return { user: publicUser(user) };
+  createSession(req, res, { kind: 'site', userId: user.id, establishmentId: est.id });
+  const full = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+  return { me: publicMe(full, est) };
+}
+
+/** Visitante cria conta de demonstração (sem Google) para testar o agendamento. */
+export function demoSignup(req, res, est, body) {
+  if (!config.demoMode) throw new HttpError(404, 'Cadastro de demonstração desativado');
+  const name = String(body?.name || '').trim().slice(0, 80);
+  if (name.length < 2) throw new HttpError(400, 'Informe seu nome');
+  const id = uid('u_');
+  db.prepare("INSERT INTO users (id, email, name, role, demo, created_at) VALUES (?,?,?, 'client', 1, ?)").run(id, `${id}@visitante.demo`, name, Date.now());
+  createSession(req, res, { kind: 'site', userId: id, establishmentId: est.id });
+  return { me: publicMe(db.prepare('SELECT * FROM users WHERE id = ?').get(id), est) };
 }

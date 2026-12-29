@@ -2,11 +2,12 @@
 import { db, getPros, getServices, getSettings } from './db.js';
 import { busyIntervals } from './google.js';
 import { HttpError } from './http-error.js';
-import { toPublicBooking } from './booking.js';
+import { proUser, toPublicBooking } from './booking.js';
+import { proScope, requirePerm } from './permissions.js';
 import { addDays, dayKey, parseDay, startOfWeek, toMin } from './time.js';
 
-export function commissionResolver() {
-  const settings = getSettings();
+export function commissionResolver(estId) {
+  const settings = getSettings(estId);
   const rules = new Map(db.prepare('SELECT * FROM commission_rules').all().map((r) => [`${r.pro_id}:${r.service_id}`, r.percent]));
   return (proId, serviceId) => rules.get(`${proId}:${serviceId}`) ?? rules.get(`${proId}:*`) ?? settings.defaultCommission;
 }
@@ -17,16 +18,19 @@ function openMinutes(pro, day) {
   return toMin(h[1]) - toMin(h[0]) - pro.breaks.reduce((s, [a, b]) => s + toMin(b) - toMin(a), 0);
 }
 
-export async function dashboard(user, query) {
-  if (user.role === 'client') throw new HttpError(403, 'Área restrita à equipe');
-  const allPros = getPros();
+export async function dashboard(ctx, query) {
+  requirePerm(ctx, 'dashboard.view');
+  const allPros = getPros(ctx.est.id);
+  const own = proScope(ctx);
   let scope;
-  if (user.role === 'professional') scope = allPros.filter((p) => p.id === user.pro_id);
+  if (own) scope = allPros.filter((p) => p.id === own);
   else {
     const want = query.get('pro') || 'all';
     scope = want === 'all' ? allPros : allPros.filter((p) => p.id === want);
   }
-  if (!scope.length) throw new HttpError(404, 'Profissional não encontrado');
+  if (!scope.length) throw new HttpError(404, 'Nenhum profissional na sua agenda');
+  // Valores financeiros: quem tem finance.view vê tudo; o profissional vê só os próprios.
+  const finance = ctx.perms.has('finance.view') || Boolean(own);
   const ids = scope.map((p) => p.id);
 
   const now = Date.now();
@@ -34,9 +38,9 @@ export async function dashboard(user, query) {
   const we = addDays(ws, 7);
   const ps = addDays(ws, -7);
   const marks = ids.map(() => '?').join(',');
-  const rows = db.prepare(`SELECT * FROM bookings WHERE status = 'confirmed' AND pro_id IN (${marks}) AND start >= ? AND start < ? ORDER BY start`)
-    .all(...ids, +ps, +we);
-  const pct = commissionResolver();
+  const rows = db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND status IN ('confirmed','completed') AND pro_id IN (${marks}) AND start >= ? AND start < ? ORDER BY start`)
+    .all(ctx.est.id, ...ids, +ps, +we);
+  const pct = commissionResolver(ctx.est.id);
 
   const days = [];
   for (let i = 0; i < 7; i++) {
@@ -76,17 +80,19 @@ export async function dashboard(user, query) {
 
   let external = [];
   if (scope.length === 1) {
-    const owner = db.prepare('SELECT * FROM users WHERE pro_id = ? AND refresh_token IS NOT NULL LIMIT 1').get(scope[0].id);
-    try { external = await busyIntervals(owner, +ws, +we); } catch (err) { console.warn('[google] busy:', err.message); }
+    try { external = await busyIntervals(proUser(scope[0].id), +ws, +we); } catch (err) { console.warn('[google] busy:', err.message); }
   }
 
-  const upcoming = db.prepare(`SELECT * FROM bookings WHERE status = 'confirmed' AND pro_id IN (${marks}) AND end > ? ORDER BY start LIMIT 8`)
-    .all(...ids, now).map((b) => toPublicBooking(b, true));
+  const upcoming = db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND status = 'confirmed' AND pro_id IN (${marks}) AND end > ? ORDER BY start LIMIT 8`)
+    .all(ctx.est.id, ...ids, now).map((b) => toPublicBooking(b, true));
+  const blocks = db.prepare(`SELECT * FROM blocks WHERE establishment_id = ? AND pro_id IN (${marks}) AND start < ? AND end > ?`).all(ctx.est.id, ...ids, +we, +ws)
+    .map((x) => ({ id: x.id, proId: x.pro_id, start: x.start, end: x.end, reason: x.reason }));
 
   const todayKey = dayKey(new Date());
   const today = days.find((d) => d.date === todayKey);
 
-  return {
+  const result = {
+    finance,
     scope: scope.length === 1 ? scope[0].id : 'all',
     weekStart: dayKey(ws),
     days,
@@ -104,7 +110,17 @@ export async function dashboard(user, query) {
     commissions,
     appointments: weekRows.map((b) => toPublicBooking(b, true)),
     external: external.map((e) => ({ start: e.start, end: e.end, title: e.title })),
+    blocks,
     upcoming,
-    services: getServices(true).map((s) => ({ id: s.id, name: s.name })),
+    services: getServices(ctx.est.id, true).map((s) => ({ id: s.id, name: s.name })),
   };
+  if (!finance) {
+    // Perfil operacional (ex.: recepção): sem valores financeiros
+    result.days = result.days.map((d) => ({ ...d, revenue: null, prevRevenue: null, projected: null }));
+    for (const k of ['revenue', 'prevRevenue', 'projected', 'projectedDelta', 'revenueDelta', 'ticket', 'commission']) result.totals[k] = null;
+    result.commissions = [];
+    result.appointments = result.appointments.map((a) => ({ ...a, price: null }));
+    result.upcoming = result.upcoming.map((a) => ({ ...a, price: null }));
+  }
+  return result;
 }

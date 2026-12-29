@@ -2,25 +2,24 @@
 // O refresh token fica no banco: a agenda do profissional continua sincronizada
 // mesmo quando ele não está com o site aberto.
 import { config } from './config.js';
-import { db } from './db.js';
+import { db, uid } from './db.js';
 
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const CAL = 'https://www.googleapis.com/calendar/v3';
 export const SCOPES = ['openid', 'email', 'profile', 'https://www.googleapis.com/auth/calendar.events'];
 
-export const redirectUri = () => `${config.baseUrl}/auth/google/callback`;
-
-export function authUrl(state) {
+export function authUrl(state, redirectUri, { loginHint } = {}) {
   const p = new URLSearchParams({
     client_id: config.googleClientId,
-    redirect_uri: redirectUri(),
+    redirect_uri: redirectUri,
     response_type: 'code',
     scope: SCOPES.join(' '),
     access_type: 'offline',        // devolve refresh token
     include_granted_scopes: 'true',
     prompt: 'consent select_account',
     state,
+    ...(loginHint ? { login_hint: loginHint } : {}),
   });
   return `${AUTH_URL}?${p}`;
 }
@@ -36,7 +35,7 @@ async function tokenRequest(params) {
   return data;
 }
 
-export const exchangeCode = (code) => tokenRequest({ code, grant_type: 'authorization_code', redirect_uri: redirectUri() });
+export const exchangeCode = (code, redirectUri) => tokenRequest({ code, grant_type: 'authorization_code', redirect_uri: redirectUri });
 
 /** O id_token veio direto do endpoint de token do Google via TLS, então só decodificamos o payload. */
 export function decodeIdToken(idToken) {
@@ -111,4 +110,28 @@ export async function busyIntervals(user, from, to, { fresh = false } = {}) {
   busyCache.set(key, { at: Date.now(), list });
   if (busyCache.size > 500) busyCache.clear();
   return list;
+}
+
+/** Cria ou atualiza o usuário (identidade Google). Não concede papel nenhum. */
+export function upsertGoogleUser(tokens) {
+  const profile = decodeIdToken(tokens.id_token);
+  if (!profile.email_verified) return { error: 'E-mail do Google não verificado.' };
+  const granted = (tokens.scope || '').includes('calendar.events');
+  const now = Date.now();
+  const existing = db.prepare('SELECT * FROM users WHERE google_sub = ? OR email = ? COLLATE NOCASE').get(profile.sub, profile.email);
+  let id;
+  if (existing) {
+    id = existing.id;
+    db.prepare(`UPDATE users SET google_sub = ?, name = ?, picture = ?, access_token = ?, token_expiry = ?,
+      refresh_token = COALESCE(?, refresh_token), calendar_linked = ?, demo = 0, last_login_at = ? WHERE id = ?`)
+      .run(profile.sub, profile.name || existing.name, profile.picture || null, tokens.access_token, now + tokens.expires_in * 1000,
+        granted ? tokens.refresh_token || null : null, granted ? 1 : existing.calendar_linked, now, id);
+  } else {
+    id = uid('u_');
+    db.prepare(`INSERT INTO users (id, email, name, picture, role, google_sub, refresh_token, access_token, token_expiry, calendar_linked, last_login_at, created_at)
+      VALUES (?,?,?,?, 'client', ?,?,?,?,?,?,?)`)
+      .run(id, profile.email, profile.name || profile.email, profile.picture || null, profile.sub,
+        granted ? tokens.refresh_token || null : null, tokens.access_token, now + tokens.expires_in * 1000, granted ? 1 : 0, now, now);
+  }
+  return { user: db.prepare('SELECT * FROM users WHERE id = ?').get(id), granted };
 }

@@ -1,127 +1,82 @@
-// Testes de ponta a ponta da trava de horários: sobe o servidor com um banco temporário
-// e dispara requisições simultâneas de vários clientes para o mesmo horário.
+// Testes da trava de horários (v2), mantidos na v3. Mudanças em relação à v2:
+// - os clientes simultâneos são contas de demonstração criadas no próprio teste;
+// - o painel e a administração agora exigem sessão de EQUIPE (/api/painel/*).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { firstFree, siteLogin, siteSignup, staffLogin, startServer } from './helpers.js';
 
-const port = 5300 + Math.floor(Math.random() * 500);
-const base = `http://localhost:${port}`;
-const dir = mkdtempSync(join(tmpdir(), 'agenda-test-'));
-let proc;
+let server;
+before(async () => { server = await startServer(); });
+after(() => server.stop());
 
-before(async () => {
-  proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.js'], {
-    env: { ...process.env, PORT: String(port), DB_FILE: join(dir, 'test.db'), DEMO_LOGIN: 'true', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '' },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  await new Promise((res) => proc.stdout.on('data', (d) => d.toString().includes('Navalha') && res()));
-});
-after(() => { proc.kill(); rmSync(dir, { recursive: true, force: true }); });
-
-async function api(path, { method = 'GET', body, cookie } = {}) {
-  const r = await fetch(base + path, {
-    method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  return { status: r.status, data: await r.json(), cookie: r.headers.get('set-cookie')?.split(';')[0] };
-}
-
-async function loginAll() {
-  const { data } = await api('/api/catalog');
-  const clients = data.auth.demoUsers;
-  return Promise.all(clients.map(async (u) => ({ ...u, cookie: (await api('/api/auth/demo', { method: 'POST', body: { userId: u.id } })).cookie })));
-}
-
-async function firstFree(pro, service) {
-  const { data } = await api(`/api/availability?pro=${pro}&service=${service}`);
-  for (const d of data.days) for (const s of d.slots) if (s.status === 'free') return s;
-  throw new Error('sem horário livre');
-}
+const many = (n) => Promise.all(Array.from({ length: n }, (_, i) => siteSignup(server, `Cliente ${i + 1}`)));
 
 test('visitante anônimo vê preços mas não consegue reservar', async () => {
-  const cat = await api('/api/catalog');
+  const anon = server.browser();
+  const cat = await anon.get('/api/catalog');
   assert.equal(cat.status, 200);
-  assert.ok(cat.data.services.every((s) => typeof s.price === 'number'));
-  const slot = await firstFree('rafael', 'corte');
-  const r = await api('/api/holds', { method: 'POST', body: { proId: 'rafael', serviceId: 'corte', start: slot.start } });
+  assert.ok(cat.data.services.length && cat.data.services.every((s) => typeof s.price === 'number'));
+  const slot = await firstFree(anon, 'rafael', 'corte');
+  const r = await anon.post('/api/holds', { proId: 'rafael', serviceId: 'corte', start: slot.start });
   assert.equal(r.status, 401);
   assert.equal(r.data.code, 'login_required');
 });
 
 test('requisições simultâneas: só uma pessoa leva o horário', async () => {
-  const users = await loginAll();
-  const slot = await firstFree('rafael', 'combo');
-  const results = await Promise.all(users.map((u) =>
-    api('/api/holds', { method: 'POST', cookie: u.cookie, body: { proId: 'rafael', serviceId: 'combo', start: slot.start } })));
-  const ok = results.filter((r) => r.status === 200);
-  assert.equal(ok.length, 1, `esperava 1 vencedor, veio ${ok.length}`);
-  assert.ok(results.filter((r) => r.status === 409).length === users.length - 1);
-
-  // Quem perdeu vê o horário como "held"
+  const users = await many(7);
+  const slot = await firstFree(users[0], 'rafael', 'combo');
+  const results = await Promise.all(users.map((u) => u.post('/api/holds', { proId: 'rafael', serviceId: 'combo', start: slot.start })));
+  assert.equal(results.filter((r) => r.status === 200).length, 1, 'esperava exatamente 1 vencedor');
+  assert.equal(results.filter((r) => r.status === 409).length, users.length - 1);
   const loser = users[results.findIndex((r) => r.status !== 200)];
-  const after = await api(`/api/availability?pro=rafael&service=combo`, { cookie: loser.cookie });
-  const s = after.data.days.flatMap((d) => d.slots).find((x) => x.start === slot.start);
-  assert.equal(s.status, 'held');
+  const after = await loser.get('/api/availability?pro=rafael&service=combo');
+  assert.equal(after.data.days.flatMap((d) => d.slots).find((x) => x.start === slot.start).status, 'held');
 });
 
 test('serviço sobreposto (duração diferente) também é bloqueado', async () => {
-  const [a, b] = await loginAll();
-  const slot = await firstFree('leo', 'combo'); // 75 min
-  const r1 = await api('/api/holds', { method: 'POST', cookie: a.cookie, body: { proId: 'leo', serviceId: 'combo', start: slot.start } });
-  assert.equal(r1.status, 200);
-  // 30 min depois cai dentro dos 75 min do combo
-  const r2 = await api('/api/holds', { method: 'POST', cookie: b.cookie, body: { proId: 'leo', serviceId: 'barba', start: slot.start + 30 * 60000 } });
+  const [a, b] = await many(2);
+  const slot = await firstFree(a, 'leo', 'combo');
+  assert.equal((await a.post('/api/holds', { proId: 'leo', serviceId: 'combo', start: slot.start })).status, 200);
+  const r2 = await b.post('/api/holds', { proId: 'leo', serviceId: 'barba', start: slot.start + 30 * 60000 });
   assert.equal(r2.status, 409);
 });
 
 test('confirmação converte a reserva e bloqueia o horário para sempre', async () => {
-  const [a, b] = await loginAll();
-  const slot = await firstFree('bia', 'flash');
-  const hold = await api('/api/holds', { method: 'POST', cookie: a.cookie, body: { proId: 'bia', serviceId: 'flash', start: slot.start } });
+  const [a, b] = await many(2);
+  const slot = await firstFree(a, 'bia', 'flash');
+  const hold = await a.post('/api/holds', { proId: 'bia', serviceId: 'flash', start: slot.start });
   assert.equal(hold.status, 200);
   const [c1, c2] = await Promise.all([
-    api('/api/bookings', { method: 'POST', cookie: a.cookie, body: { holdId: hold.data.holdId, phone: '(11) 91234-5678', name: 'Teste' } }),
-    api('/api/bookings', { method: 'POST', cookie: a.cookie, body: { holdId: hold.data.holdId, phone: '(11) 91234-5678', name: 'Teste' } }),
+    a.post('/api/bookings', { holdId: hold.data.holdId, phone: '(11) 91234-5678', name: 'Teste' }),
+    a.post('/api/bookings', { holdId: hold.data.holdId, phone: '(11) 91234-5678', name: 'Teste' }),
   ]);
   assert.deepEqual([c1.status, c2.status].sort(), [200, 410], 'a mesma reserva não pode virar dois agendamentos');
-  const steal = await api('/api/holds', { method: 'POST', cookie: b.cookie, body: { proId: 'bia', serviceId: 'flash', start: slot.start } });
-  assert.equal(steal.status, 409);
-  // Cliente não pode confirmar reserva de outra pessoa
-  const other = await api('/api/bookings', { method: 'POST', cookie: b.cookie, body: { holdId: hold.data.holdId, phone: '(11) 91234-5678' } });
-  assert.equal(other.status, 410);
+  assert.equal((await b.post('/api/holds', { proId: 'bia', serviceId: 'flash', start: slot.start })).status, 409);
+  assert.equal((await b.post('/api/bookings', { holdId: hold.data.holdId, phone: '(11) 91234-5678' })).status, 410);
 });
 
 test('cancelar libera o horário', async () => {
-  const [a, b] = await loginAll();
-  const slot = await firstFree('caio', 'consulta');
-  const hold = await api('/api/holds', { method: 'POST', cookie: a.cookie, body: { proId: 'caio', serviceId: 'consulta', start: slot.start } });
-  const bk = await api('/api/bookings', { method: 'POST', cookie: a.cookie, body: { holdId: hold.data.holdId, phone: '(11) 91234-5678' } });
+  const [a, b] = await many(2);
+  const slot = await firstFree(a, 'caio', 'consulta');
+  const hold = await a.post('/api/holds', { proId: 'caio', serviceId: 'consulta', start: slot.start });
+  const bk = await a.post('/api/bookings', { holdId: hold.data.holdId, phone: '(11) 91234-5679' });
   assert.equal(bk.status, 200);
-  assert.equal((await api(`/api/bookings/${bk.data.id}`, { method: 'DELETE', cookie: b.cookie })).status, 403);
-  assert.equal((await api(`/api/bookings/${bk.data.id}`, { method: 'DELETE', cookie: a.cookie })).status, 200);
-  const again = await api('/api/holds', { method: 'POST', cookie: b.cookie, body: { proId: 'caio', serviceId: 'consulta', start: slot.start } });
-  assert.equal(again.status, 200);
+  assert.equal((await b.del(`/api/bookings/${bk.data.id}`)).status, 404, 'outra pessoa não enxerga o agendamento');
+  assert.equal((await a.del(`/api/bookings/${bk.data.id}`)).status, 200);
+  assert.equal((await b.post('/api/holds', { proId: 'caio', serviceId: 'consulta', start: slot.start })).status, 200);
 });
 
-test('painel: cliente bloqueado, admin vê projeção e comissões', async () => {
-  const users = await loginAll();
-  const client = users.find((u) => u.role === 'client');
-  const admin = users.find((u) => u.role === 'admin');
-  assert.equal((await api('/api/dashboard', { cookie: client.cookie })).status, 403);
-  assert.equal((await api('/api/admin', { cookie: client.cookie })).status, 403);
-  const d = await api('/api/dashboard?pro=all', { cookie: admin.cookie });
+test('painel: consumidor bloqueado, proprietário vê projeção e comissões', async () => {
+  const consumer = await siteLogin(server, 'Ana Ribeiro');
+  assert.equal((await consumer.get('/api/painel/dashboard')).status, 401, 'sessão do site não vale no painel');
+  const owner = await staffLogin(server, 'Marina Prado');
+  const d = await owner.get('/api/painel/dashboard?pro=all');
   assert.equal(d.status, 200);
   assert.equal(d.data.days.length, 7);
   assert.ok(d.data.totals.projected >= d.data.totals.revenue);
   assert.equal(d.data.commissions.length, 4);
-
-  // Comissão muda e o painel recalcula
   const before = d.data.commissions.find((c) => c.proId === 'leo');
-  await api('/api/admin/commissions', { method: 'PUT', cookie: admin.cookie, body: { rules: [{ proId: 'leo', serviceId: '*', percent: 10 }] } });
-  const d2 = await api('/api/dashboard?pro=all', { cookie: admin.cookie });
-  const now = d2.data.commissions.find((c) => c.proId === 'leo');
+  await owner.put('/api/painel/commissions', { rules: [{ proId: 'leo', serviceId: '*', percent: 10 }] });
+  const now = (await owner.get('/api/painel/dashboard?pro=all')).data.commissions.find((c) => c.proId === 'leo');
   if (before.revenue > 0) assert.ok(now.commission < before.commission);
 });
