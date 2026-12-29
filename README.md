@@ -9,7 +9,7 @@ Plataforma para barbearias e estúdios de tatuagem. Tem três interfaces sobre o
 | **Plataforma SaaS** | `plataforma.SEU-DOMINIO` | `http://localhost:5173/plataforma` |
 
 Node.js puro + SQLite embutido (`node:sqlite`): **nenhuma dependência para rodar**. O Playwright é
-usado só na validação visual (`npm run test:ui`).
+usado só na validação visual (`npm run test:ui`), como dependência de desenvolvimento.
 
 ## Rodando
 
@@ -20,6 +20,17 @@ npm start          # servidor em http://localhost:5173
 npm test           # 40 testes: trava de horários, segurança, isolamento, recorrência, CRM, migrations
 npm run test:ui    # Playwright em 6 resoluções, com capturas em test-results/ui/
 ```
+
+O `npm run test:ui` precisa do Playwright, que é a única dependência de desenvolvimento: rode
+`npm install` e `npx playwright install chromium` antes. Ele cobre:
+- 320×568, 360×800, 390×844, 430×932, 768×1024 e 1440×900;
+- os fluxos de agendar, remarcar e cancelar no site;
+- no painel: login, agenda, novo atendimento, ficha do cliente, CRM com WhatsApp e resultado,
+  financeiro, comissões, administração e conta;
+- checagem automática de rolagem horizontal, alvos de toque menores que 44 px, erros de JS, formato
+  do link `wa.me` e contraste WCAG AA nos temas claro e escuro.
+
+Algumas capturas estão em `docs/screens/`.
 
 Sem Google configurado e fora de produção, o app sobe em **modo demonstração**, com dois
 estabelecimentos fictícios e contas de teste (proprietário, gerente, recepção, profissionais,

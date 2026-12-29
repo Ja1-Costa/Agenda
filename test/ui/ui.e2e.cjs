@@ -13,7 +13,8 @@ const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
-const VIEWPORTS = [[320, 568], [360, 800], [390, 844], [430, 932], [768, 1024], [1440, 900]];
+// UI_SKIP_MAIN=1 roda só a checagem de contraste dos temas
+const VIEWPORTS = process.env.UI_SKIP_MAIN ? [] : [[320, 568], [360, 800], [390, 844], [430, 932], [768, 1024], [1440, 900]];
 const OUT = process.env.UI_OUT || join(__dirname, '../../test-results/ui');
 const port = 6100 + Math.floor(Math.random() * 500);
 const BASE = `http://localhost:${port}`;
@@ -75,7 +76,7 @@ async function run() {
       const page = await ctx.newPage();
       page.on('pageerror', (e) => note(vp, 'js', e.message));
       const shot = async (name, { full = false } = {}) => {
-        await page.waitForTimeout(250);
+        await page.waitForTimeout(450); // espera animações de abertura terminarem
         await page.screenshot({ path: join(dir, `${name}.png`), fullPage: full });
       };
       const check = (where) => audit(page, vp, where, { touch });
@@ -171,8 +172,8 @@ async function run() {
       await page.click('#nb-slots .slot.free >> nth=0');
       await shot('painel-05-novo-atendimento'); await check('painel/novo atendimento');
       await page.click('#nb-save');
-      await page.waitForTimeout(900);
-      if (await page.$('#nb-save')) note(vp, 'painel/novo atendimento', `não salvou: ${(await page.$$eval('.toast', (t) => t.map((x) => x.innerText))).join(' | ')}`);
+      await page.waitForTimeout(1200);
+      if (await page.$('#modal-root #nb-save')) note(vp, 'painel/novo atendimento', `não salvou: ${(await page.$$eval('.toast', (t) => t.map((x) => x.innerText))).join(' | ')}`);
 
       await page.goto(`${BASE}/painel/#clientes`); await page.waitForSelector(narrow ? '.client-card' : '.clients-table tbody tr');
       await shot('painel-06-clientes'); await check('painel/clientes');
@@ -227,13 +228,67 @@ async function run() {
       await ctx.close();
       console.log(`✓ ${vp}`);
     }
+
+    /* ── Temas claro e escuro: contraste dos textos (WCAG AA ≥ 4,5:1; títulos grandes ≥ 3:1) ── */
+    for (const [W, H, theme] of [[390, 844, 'light'], [1440, 900, 'light'], [390, 844, 'dark']]) {
+      const vp = `${W}x${H}-${theme === 'light' ? 'claro' : 'escuro'}`;
+      const dir = join(OUT, vp);
+      mkdirSync(dir, { recursive: true });
+      const ctx = await browser.newContext({ viewport: { width: W, height: H }, isMobile: W < 800, hasTouch: W < 800 });
+      await ctx.route(/https:\/\/(wa\.me|api\.whatsapp\.com)\/.*/, (r) => r.fulfill({ status: 200, body: 'ok' }));
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => note(vp, 'js', e.message));
+      await page.goto(`${BASE}/painel/`); await page.waitForSelector('.demo-user');
+      await page.click('.demo-user:has-text("Marina Prado")'); await page.waitForSelector('#ov .kpis');
+      await page.evaluate((t) => fetch('/api/painel/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: t }) }), theme);
+      const screens = [['site-inicio', `${BASE}/`, '.home-hero'], ['site-horarios', `${BASE}/#agendar`, '.pro-card'], ['painel-visao-geral', `${BASE}/painel/#inicio`, '#ov .kpis'],
+        ['painel-agenda', `${BASE}/painel/#agenda`, '.date-nav'], ['painel-crm', `${BASE}/painel/#crm`, '.opp'], ['painel-clientes', `${BASE}/painel/#clientes`, W < 800 ? '.client-card' : '.clients-table']];
+      for (const [name, url, sel] of screens) {
+        await page.goto(url); await page.waitForSelector(sel); await page.waitForTimeout(500);
+        await page.screenshot({ path: join(dir, `${name}.png`) });
+        const bad = await page.evaluate(() => {
+          const parse = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const [r, g, b, a = 1] = m[1].split(',').map(Number); return { r, g, b, a }; };
+          const lum = ({ r, g, b }) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const bgOf = (el) => {
+            const layers = [];
+            for (let e = el; e; e = e.parentElement) { const c = parse(getComputedStyle(e).backgroundColor); if (c && c.a > 0) { layers.push(c); if (c.a >= 0.95) break; } }
+            let base = { r: 255, g: 255, b: 255 };
+            for (const c of layers.reverse()) base = { r: c.r * c.a + base.r * (1 - c.a), g: c.g * c.a + base.g * (1 - c.a), b: c.b * c.a + base.b * (1 - c.a) };
+            return base;
+          };
+          const out = [];
+          for (const el of document.querySelectorAll('body *')) {
+            if (!el.childNodes.length || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+            const st = getComputedStyle(el);
+            if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) < 0.9 || el.closest('[disabled], .past, .off, .busy, .sk, .bg-glow')) continue;
+            const r = el.getBoundingClientRect();
+            if (!r.width || r.bottom < 0 || r.top > innerHeight) continue;
+            // Texto sobre gradiente (botões principais, selos): o cálculo por cor sólida não se aplica; conferido nas capturas
+            let grad = false;
+            for (let e = el, i = 0; e && i < 4; e = e.parentElement, i++) if (getComputedStyle(e).backgroundImage.includes('gradient') && getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)') { grad = true; break; }
+            if (grad) continue;
+            const fg = parse(st.color); if (!fg) continue;
+            const bg = bgOf(el);
+            const [a, b] = [lum(fg) + 0.05, lum(bg) + 0.05];
+            const ratio = Math.max(a, b) / Math.min(a, b);
+            const large = parseFloat(st.fontSize) >= 24 || (parseFloat(st.fontSize) >= 18.6 && Number(st.fontWeight) >= 700);
+            if (ratio < (large ? 3 : 4.5)) out.push(`"${el.textContent.trim().slice(0, 30)}" ${ratio.toFixed(2)}:1`);
+          }
+          return [...new Set(out)].slice(0, 6);
+        });
+        for (const b of bad) note(vp, name, `contraste baixo: ${b}`);
+      }
+      await page.evaluate(() => fetch('/api/painel/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: 'dark' }) }));
+      await ctx.close();
+      console.log(`✓ ${vp}`);
+    }
   } finally {
     await browser.close();
     stop();
   }
   writeFileSync(join(OUT, 'relatorio.txt'), problems.join('\n') || 'Sem problemas encontrados.');
   if (problems.length) { console.log(`\n${problems.length} problema(s):\n${problems.join('\n')}`); process.exitCode = 1; }
-  else console.log('\nSem problemas: sem rolagem horizontal, alvos de toque ≥ 44 px, sem erros de JS.');
+  else console.log('\nSem problemas: sem rolagem horizontal, alvos de toque ≥ 44 px, contraste AA nos dois temas, sem erros de JS.');
 }
 
 run().catch((e) => { console.error(e); process.exit(1); });

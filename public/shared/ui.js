@@ -20,11 +20,13 @@ export function toast(message, type = 'ok') {
 
 let sheetClose = null;
 let lastFocus = null;
+let sheetSeq = 0;
 export function openSheet(html, { onClose, wide = false, label = 'Detalhes' } = {}) {
   const root = $('#modal-root');
   if (root.innerHTML) closeSheet({ silent: true });
   sheetClose = onClose || null;
   lastFocus = document.activeElement;
+  sheetSeq += 1;
   root.innerHTML = `
     <div class="modal-backdrop" data-action="close-modal"></div>
     <div class="modal ${wide ? 'modal--wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(label)}">
@@ -46,8 +48,8 @@ export function closeSheet({ silent = false } = {}) {
   document.documentElement.classList.remove('sheet-open');
   const cb = sheetClose;
   sheetClose = null;
-  const html = root.innerHTML;
-  setTimeout(() => { if (root.innerHTML === html) root.innerHTML = ''; }, 220);
+  const seq = sheetSeq;
+  setTimeout(() => { if (seq === sheetSeq && !root.classList.contains('open')) root.innerHTML = ''; }, 220);
   lastFocus?.focus?.({ preventScroll: true });
   if (!silent) cb?.();
 }

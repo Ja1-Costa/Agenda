@@ -1,6 +1,6 @@
 // Service worker do PAINEL: só arquivos estáticos do próprio painel e compartilhados.
 // Nenhuma resposta da API (dados de clientes, agenda, financeiro) é guardada em cache.
-const VERSION = 'painel-v3-1';
+const VERSION = 'painel-v3-2';
 const STATIC = ['/painel/', '/painel/painel.css', '/painel/app.js', '/painel/state.js', '/shared/base.css', '/shared/mobile.css', '/shared/api.js', '/shared/ui.js', '/shared/utils.js', '/shared/icons.js', '/shared/theme.js',
   '/painel/views/overview.js', '/painel/views/agenda.js', '/painel/views/clients.js', '/painel/views/crm.js', '/painel/views/finance.js', '/painel/views/commissions.js', '/painel/views/settings.js', '/painel/views/account.js'];
 

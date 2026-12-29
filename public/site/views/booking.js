@@ -218,7 +218,7 @@ function tickTimer() {
     const left = Math.max(0, B.hold.expiresAt - Date.now());
     const el = $('#hold-timer');
     if (el) {
-      el.textContent = `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}`;
+      el.textContent = timeLeft();
       el.closest('.hold-banner')?.classList.toggle('urgent', left < 60_000);
       const bar = $('#hold-bar');
       if (bar) bar.style.width = `${(left / (B.hold.holdMinutes * 60000)) * 100}%`;
@@ -301,10 +301,10 @@ function footer() {
   let main;
   if (B.step < 3) main = `<button class="btn btn--primary" data-action="next" ${canAdvance() ? '' : 'disabled'}>Continuar ${icon('arrow')}</button>`;
   else if (B.step === 3) {
-    const label = B.holding ? '<span class="spinner"></span> Reservando…' : state.me ? `${icon('lock')} Reservar` : `${icon('login')} Entrar e reservar`;
+    const label = B.holding ? '<span class="spinner"></span> Reservando…' : state.me ? `${icon('lock')} Reservar` : `${icon('login')} <span class="hide-xs">Entrar e&nbsp;</span>reservar`;
     main = `<button class="btn btn--primary" data-action="take" ${canAdvance() && !B.holding ? '' : 'disabled'}>${label}</button>`;
   } else {
-    main = `<button class="btn btn--primary btn--lg" data-action="confirm" ${canAdvance() && !B.submitting ? '' : 'disabled'}>${icon('check')} ${B.reschedule ? 'Confirmar troca' : 'Confirmar'}</button>`;
+    main = `<button class="btn btn--primary btn--lg" data-action="confirm" ${canAdvance() && !B.submitting ? '' : 'disabled'}>${icon('check')} ${B.reschedule ? 'Confirmar<span class="hide-xs">&nbsp;troca</span>' : 'Confirmar'}</button>`;
   }
   return `${back}${barSummary()}${main}`;
 }
@@ -413,6 +413,11 @@ function stepDateTime() {
 
 const waitlistButton = () => `<button class="btn btn--ghost sm" data-action="waitlist">${icon('bell')} Avise-me se abrir horário</button>`;
 
+const timeLeft = () => {
+  const left = Math.max(0, (B.hold?.expiresAt || 0) - Date.now());
+  return `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}`;
+};
+
 function stepDetails() {
   const c = B.client;
   const tattoo = state.mode === 'tattoo';
@@ -420,7 +425,7 @@ function stepDetails() {
     <div class="hold-banner" role="status">
       <span class="hb-ico">${icon('timer')}</span>
       <span class="hb-txt"><b>Horário reservado para você</b><small>Ninguém mais pega enquanto você confirma.</small></span>
-      <span class="hb-time" id="hold-timer" aria-label="Tempo restante">--:--</span>
+      <span class="hb-time" id="hold-timer" aria-label="Tempo restante">${timeLeft()}</span>
       <span class="hb-bar"><i id="hold-bar"></i></span>
     </div>
     <form class="form" id="client-form" novalidate>

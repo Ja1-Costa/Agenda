@@ -104,7 +104,9 @@
 @media (max-width: 360px) {
   .stepper { margin: -4px -10px 0; }
   .day-strip { margin: 0 -10px; padding-left: 10px; padding-right: 10px; }
-  .book-bar .bar-sum small { display: none; }
+  .book-bar { gap: 8px; }
+  .book-bar .btn--primary { padding: 0 12px; }
+  .hide-xs { display: none; }
 }
 @media (max-width: 760px) {
   .stepper { grid-template-columns: repeat(4, auto); justify-content: space-between; }

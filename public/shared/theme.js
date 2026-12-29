@@ -16,7 +16,7 @@ export function accentVars(hex, theme = 'dark') {
   return {
     '--acc': css(rgb),
     // No tema claro, o tom "2" (usado em textos) escurece para manter contraste
-    '--acc-2': css(theme === 'light' ? mix(rgb, [0, 0, 0], 0.32) : mix(rgb, [255, 255, 255], 0.38)),
+    '--acc-2': css(theme === 'light' ? mix(rgb, [0, 0, 0], 0.48) : mix(rgb, [255, 255, 255], 0.38)),
     '--acc-rgb': rgb.join(', '),
     '--acc-ink': light ? css(mix(rgb, [0, 0, 0], 0.85)) : '#ffffff',
   };

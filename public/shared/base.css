@@ -13,7 +13,7 @@
   --line-2: rgba(var(--fg-rgb), 0.14);
   --text: #f4ede4;
   --text-2: #b9afa3;
-  --text-3: #7d746a;
+  --text-3: #968c80; /* ≥ 4,5:1 sobre o fundo escuro */
   --fg-rgb: 255, 248, 238;
   --input-bg: rgba(0, 0, 0, .25);
   --header-bg: rgba(12, 11, 10, .72);
@@ -627,14 +627,14 @@ html[data-theme='light'] {
   --fg-rgb: 40, 28, 14;
   --text: #1d1710;
   --text-2: #5f564b;
-  --text-3: #8d8376;
+  --text-3: #635b51; /* ≥ 4,5:1 sobre o fundo claro */
   --input-bg: #fffdfa;
   --header-bg: rgba(247, 243, 238, .82);
   --head-bg: rgba(250, 247, 243, .96);
   --raised: #fffdfa;
   --raised-2: #ffffff;
-  --ok: #1f9d62;
-  --danger: #d64545;
+  --ok: #137046;
+  --danger: #b02a2a;
   --shadow: 0 1px 2px rgba(40, 28, 14, .06), 0 14px 34px -22px rgba(40, 28, 14, .35);
 }
 html[data-theme='light'] .card { background: #fffdfa; }

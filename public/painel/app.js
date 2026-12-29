@@ -136,9 +136,9 @@ function renderNav() {
   const visible = Object.entries(ROUTES).filter(([, r]) => r.show());
   $('#side').innerHTML = `
     <div class="side-brand"><span class="brand-mark">${esc(P.catalog.settings.monogram || 'AG')}</span><div><b>${esc(P.me.establishment.name)}</b><small>Painel da equipe</small></div></div>
-    <nav class="side-nav">${visible.filter(([k]) => k !== 'conta').map(([k, r]) => `<a href="#${k}" class="${P.route === k ? 'active' : ''}" ${P.route === k ? 'aria-current="page"' : ''}>${icon(r.icon)}<span>${r.label}</span>${k === 'crm' && waitlistBadge ? `<b class="count">${waitlistBadge}</b>` : ''}</a>`).join('')}</nav>
+    <nav class="side-nav">${visible.filter(([k]) => k !== 'conta').map(([k, r]) => `<a href="#${k}" class="${P.route === k ? 'active' : ''}" ${P.route === k ? 'aria-current="page"' : ''} aria-label="${r.label}" title="${r.label}">${icon(r.icon)}<span>${r.label}</span>${k === 'crm' && waitlistBadge ? `<b class="count">${waitlistBadge}</b>` : ''}</a>`).join('')}</nav>
     <div class="side-foot">
-      <a href="#conta" class="side-user ${P.route === 'conta' ? 'active' : ''}">${avatar(P.me.user, 'sm')}<span><b>${esc(P.me.user.name)}</b><small>${esc(P.me.roleLabel)}</small></span></a>
+      <a href="#conta" class="side-user ${P.route === 'conta' ? 'active' : ''}" aria-label="Minha conta" title="Minha conta">${avatar(P.me.user, 'sm')}<span><b>${esc(P.me.user.name)}</b><small>${esc(P.me.roleLabel)}</small></span></a>
       <a class="side-link" href="${esc(P.catalog.siteUrl)}/" target="_blank" rel="noopener">${icon('external')} Ver site público</a>
     </div>`;
   const bottom = BOTTOM.filter((k) => ROUTES[k].show());

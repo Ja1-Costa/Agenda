@@ -1,6 +1,6 @@
 // Service worker do SITE. Só guarda arquivos estáticos; NUNCA respostas da API
 // (agendar, cancelar e ver horários exigem conexão). O painel tem o próprio worker.
-const VERSION = 'site-v3-1';
+const VERSION = 'site-v3-2';
 const STATIC = ['/shared/base.css', '/shared/mobile.css', '/site/site.css', '/site/app.js', '/site/state.js', '/site/views/booking.js', '/site/views/home.js',
   '/site/views/mine.js', '/site/views/profile.js', '/shared/api.js', '/shared/ui.js', '/shared/utils.js', '/shared/icons.js', '/shared/theme.js', '/icons/site-192.png'];
 
