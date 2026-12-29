@@ -52,7 +52,7 @@ try {
   await go('/admin/'); await shot('gestao-entrar');
   await signIn({ email: 'dona@exemplo.com', cancel: true }); await see('Login cancelado');
   await signIn({ email: 'intruso@exemplo.com' }); await see('não tem acesso'); await shot('gestao-sem-acesso');
-  await signIn({ email: 'dona@exemplo.com', name: 'Dona Silva' }); await page.waitForSelector('.stats'); await see('Primeiros passos'); await shot('gestao-inicio-vazio');
+  await signIn({ email: 'dona@exemplo.com', name: 'Dona Silva' }); await page.waitForSelector('.stats'); await see('Configuração inicial'); await see('Ainda não dá para agendar'); await shot('gestao-inicio-vazio');
   for (const r of ['agenda', 'crm', 'crm/espera', 'financeiro', 'comissoes', 'clientes', 'servicos', 'produtos', 'colaboradores', 'categorias']) { await go(`/admin/#/${r}`); expect((await page.innerText('#view')).trim().length > 20, `${r}: tela vazia sem explicação`); await shot(`vazio-${r.replace('/', '-')}`); }
 
   /* 2. Cadastros, só pela interface */
@@ -71,13 +71,16 @@ try {
   }
   await shot('colaboradores');
 
+  await go('/admin/#/horarios'); await page.fill('[name=cancelNoticeHours]', '1'); await page.click('main [type=submit]'); await see('Horários salvos');
+  await go('/admin/#/inicio'); await see('já conseguem agendar'); await shot('gestao-configuracao-quase-pronta');
+
   /* 3. Identidade: nome, cor, logotipo, capa, textos e contato */
   await go('/admin/#/identidade'); await page.fill('[name=name]', 'Clínica Horizonte');
   await page.locator('input[type=file]').nth(0).setInputFiles(png([20, 90, 160])); await see('Imagem enviada'); await page.waitForTimeout(300); await page.locator('input[type=file]').nth(1).setInputFiles(png([90, 160, 200], 640, 360)); await page.waitForTimeout(600);
   await page.evaluate(() => { const i = document.querySelector('[name=brandColor]'); i.value = '#7a1f5c'; i.dispatchEvent(new Event('input', { bubbles: true })); });
   await page.fill('[name=headline]', 'Cuidado com hora marcada'); await page.fill('[name=about]', 'Atendimento individual.'); await page.fill('[name=whatsapp]', '11911112222'); await page.fill('[name=address]', 'Rua das Flores, 10'); await page.fill('[name=city]', 'Campinas, SP');
-  await page.click('main [type=submit]'); await see('Identidade salva'); await shot('identidade');
-  await go('/admin/#/inicio'); await page.waitForSelector('.stats'); expect(!await page.locator('text=Primeiros passos').count(), 'primeiros passos não sumiu');
+  expect((await page.locator('.preview').innerText()).includes('Cuidado com hora marcada') && await page.locator('.preview .cover').count() === 2, 'a prévia não mostrou as mudanças antes de salvar'); expect((await (await page.context().request.get(`${server.base}/api/catalog`)).json()).settings.name !== 'Clínica Horizonte', 'a prévia mudou o aplicativo do cliente antes de salvar'); await page.click('main [type=submit]'); await see('Identidade salva'); await shot('identidade');
+  await go('/admin/#/inicio'); await page.waitForSelector('.stats'); expect(!await page.locator('text=Configuração inicial').count(), 'configuração inicial não sumiu');
 
   /* 4. O aplicativo de Agendamento reflete tudo */
   const client = page = await open();
@@ -94,7 +97,7 @@ try {
   expect(logo.width === logo.height && logo.width <= 48 && brand.height <= 32, `logotipo ou nome deformado: ${JSON.stringify([logo, brand])}`);
 
   /* 5. Agendamento do cliente, com login só na confirmação */
-  await page.click('[data-service]:has-text("Retorno")'); await page.locator('[data-pro=any]').waitFor(); await page.click('[data-pro]:has-text("Zeca")'); await page.click('.day:not(:disabled) >> nth=1'); await page.click('.time >> nth=2'); const when = Number(await page.getAttribute('.time[aria-pressed=true]', 'data-start'));
+  await page.click('[data-service]:has-text("Retorno")'); await page.locator('[data-pro=any]').waitFor(); await page.click('[data-pro]:has-text("Zeca")'); await page.click('.day:not(:disabled) >> nth=1'); await page.click('.time >> nth=2'); let when = Number(await page.getAttribute('.time[aria-pressed=true]', 'data-start'));
   await page.click('[data-take]:visible'); await shot('agendamento-entrar'); await signIn({ email: 'cliente@exemplo.com', name: 'Cliente Real' }); await page.waitForSelector('#count b'); // voltou do Google no mesmo ponto
   await page.fill('[name=phone]', '11988887777'); await page.check('[name=consent]'); await page.click('[form=confirm]:visible'); await page.waitForSelector('.done-mark'); await shot('agendamento-confirmado');
   await go('/#/perfil'); await page.waitForSelector('[data-connect]'); google.answer = { email: 'cliente@exemplo.com', calendar: false }; await page.click('[data-connect]'); await see('a agenda não foi autorizada'); expect(await page.locator('#out').count(), 'recusar a agenda desconectou o cliente');
@@ -102,11 +105,20 @@ try {
   for (let i = 0; i < 40 && !google.events('cliente@exemplo.com').length; i++) await page.waitForTimeout(100);
   expect(google.events('cliente@exemplo.com').length === 1, 'o horário marcado não chegou ao Google Agenda');
 
+  // O cadastro muda depois de vendido; a remarcação mantém o combinado (R$ 80, 45 min)
+  page = admin; const setService = async (price, dur) => { await go('/admin/#/servicos'); await page.click('#list [data-id]:has-text("Retorno")'); await page.fill('dialog [name=price]', price); await page.selectOption('dialog [name=duration]', dur); await page.click('dialog [type=submit]'); await see('Serviço salvo'); };
+  await setService('150', '90');
+  page = client; await go('/#/horarios'); await page.reload(); await page.click('[data-move]'); await see('Escolha o novo horário'); await page.click('.day:not(:disabled):not([aria-pressed=true]) >> nth=2'); await page.click('.time >> nth=3'); when = Number(await page.getAttribute('.time[aria-pressed=true]', 'data-start'));
+  const resume = (await page.locator(phone ? '#bar' : '#side').innerText()).replace(/\u00a0/g, ' '); expect(/R\$ 80/.test(resume) && /45 min/.test(resume), `resumo da remarcação: ${resume}`); await shot('agendamento-remarcar');
+  await page.click('[data-take]:visible'); await page.waitForSelector('#count b'); await page.click('[form=confirm]:visible'); await see('Horário remarcado');
+  expect(JSON.stringify(server.db((d) => d.prepare("SELECT price, (end - start) / 60000 AS min FROM bookings WHERE status = 'confirmed'").all())) === '[{"price":80,"min":45}]', 'a remarcação mudou o combinado');
+  page = admin; await setService('80', '45');
+
   /* 6. Apareceu na Gestão, para a proprietária e para o colaborador */
   page = admin; await go('/admin/#/inicio'); await page.locator('[data-appt]:has-text("Cliente Real")').waitFor(); await go('/admin/#/financeiro'); await page.waitForSelector('.stat'); await shot('gestao-previsto');
   const amounts = async () => (await page.locator('.stats').first().innerText()).replace(/\s+/g, ' ');
   const month = (ms) => new Date(ms).getMonth(); if (month(when) !== month(Date.now())) { await page.click('[data-go="1"]'); await page.waitForTimeout(400); }
-  expect(/Realizado R\$ 0 .*Previsto R\$ 80/.test(await amounts()), `antes de atender: ${await amounts()}`);
+  expect(/realizados R\$ 0 .*Previsto R\$ 80/.test(await amounts()), `antes de atender: ${await amounts()}`);
   const zeca = page = await open(); await go('/admin/'); await signIn({ email: 'zeca@exemplo.com', name: 'Zeca Lima' }); await page.locator('.next-up:has-text("Cliente Real")').waitFor(); await shot('gestao-colaborador');
 
   /* 7. O horário chega (relógio adiantado no servidor e no navegador): concluir o atendimento */
@@ -114,7 +126,7 @@ try {
   const later = async (old) => { const state = await old.context().storageState(); const p = await open(); await p.context().addCookies(state.cookies); await old.context().close(); return p; };
   await zeca.context().close(); page = await later(admin); await go('/admin/#/inicio'); await page.click('[data-pending]'); await page.click('[data-st=completed]'); await page.waitForTimeout(500);
   await go('/admin/#/financeiro'); await page.waitForSelector('.stat'); await page.waitForTimeout(300); await shot('gestao-realizado');
-  expect(/Realizado R\$ 80 .*Previsto R\$ 0/.test(await amounts()), `depois de atender: ${await amounts()}`);
+  expect(/realizados R\$ 80 .*Previsto R\$ 0/.test(await amounts()), `depois de atender: ${await amounts()}`);
   await go('/admin/#/comissoes'); await see('Zeca Lima'); await shot('gestao-comissoes'); const row = (await page.locator(phone ? '.list-narrow li:has-text("Zeca")' : 'tbody tr:has-text("Zeca")').innerText()).replace(/\s+/g, ' '); expect(/40%/.test(row) && /R\$ 32/.test(row), `comissão de 40% sobre R$ 80: ${row}`);
   await go('/admin/#/clientes'); await page.click('#list a:has-text("Cliente Real")'); await see('Histórico de atendimentos'); const card = (await page.innerText('#view')).replace(/\u00a0/g, ' '); expect(/Realizado/.test(card) && /Retorno/.test(card) && /20 dias/.test(card) && /R\$ 80/.test(card), 'histórico do CRM incompleto'); await shot('gestao-ficha-cliente');
 
@@ -123,6 +135,11 @@ try {
   server.db((d) => d.prepare("UPDATE sessions SET last_seen = last_seen + ?, expires_at = expires_at + ? WHERE kind = 'staff'").run(25 * 86400_000, 25 * 86400_000)); // a sessão venceria antes; aqui interessa o CRM
   page = await later(page); await go('/admin/#/crm'); const li = page.locator('.people-list li:has-text("Cliente Real")'); await li.waitFor(); expect(/5 dias de atraso/.test(await li.innerText()), `situação no CRM: ${await li.innerText()}`); await shot('gestao-crm-atrasado');
   await li.locator('[data-contact]').click(); await page.waitForSelector('#wa'); const wa = new URL(await page.getAttribute('#wa', 'href')); expect(wa.origin + wa.pathname === 'https://wa.me/5511988887777' && /Olá, Cliente!/.test(wa.searchParams.get('text')), `link do WhatsApp: ${wa}`); await shot('gestao-whatsapp');
+  /* 9. Aparência: escolhida por cada pessoa, mantida ao recarregar */
+  await page.keyboard.press('Escape'); await go('/admin/#/conta'); await page.click('[data-set-theme=dark]'); await page.reload(); await page.waitForSelector('[data-set-theme=dark][aria-pressed=true]'); await go('/admin/#/crm'); await li.waitFor(); await shot('gestao-crm-escuro');
+  page = client; await go('/'); expect(await page.evaluate(() => document.documentElement.dataset.theme) === 'light', 'o tema da administradora mudou o do cliente');
+  await go('/#/perfil'); await page.click('[data-set-theme=dark]'); await go('/'); await page.reload(); await page.waitForSelector('.hero'); expect(await page.evaluate(() => document.documentElement.dataset.theme) === 'dark', 'tema do cliente não foi mantido'); await shot('agendamento-escuro');
+  await go('/#/perfil'); await page.click('[data-set-theme=auto]'); expect(await page.evaluate(() => document.documentElement.dataset.theme) === 'light', 'automático não seguiu o aparelho');
   await client.context().close();
 } catch (e) { problems.push(`interrompido: ${e.message.split('\n').slice(0, 4).join(' | ')} em ${e.stack.match(/first-day\.e2e\.mjs:(\d+)/)?.[1]}`); await page.screenshot({ path: `${OUT}falha.png` }).catch(() => {}); }
 await browser.close();

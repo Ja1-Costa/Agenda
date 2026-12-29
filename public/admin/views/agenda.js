@@ -3,7 +3,7 @@
 import { addDays, date, dayOf, esc, first, monday, plural, timeOf, todayKey, toMin, weekday } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, avatar, empty, fail, loading, onSeg, seg, swipe } from '../../shared/ui.js';
-import { blockSheet, cancel, dayList, detail, unblock } from '../appointments.js';
+import { blockSheet, cancel, dayList, detail, mark, unblock } from '../appointments.js';
 import { contact } from '../contact.js';
 import { api, can, T } from '../session.js';
 import { newBooking, reschedule } from './booking-form.js';
@@ -83,7 +83,7 @@ function dayGrid(d) {
   const col = (p) => {
     const h = p.hours[wd], away = d.timeOff.some((t) => t.proId === p.id);
     const bg = !h || away ? shade(from * 60, to * 60, away ? 'Ausente' : 'Não atende') : shade(from * 60, toMin(h[0])) + shade(toMin(h[1]), to * 60) + p.breaks.map(([a, b]) => shade(toMin(a), toMin(b), 'Intervalo')).join('');
-    const ev = shown.filter((b) => b.proId === p.id).map((b) => { const ht = Math.max(24, y(mins(b.start) + (b.end - b.start) / 60000) - y(mins(b.start)) - 3); return `<button class="ev ${b.status}" data-appt="${esc(b.id)}" style="top:${y(mins(b.start)) + 1}px;height:${ht}px"><b>${timeOf(b.start)} ${esc(b.clientName)}</b>${ht > 40 ? `<span>${esc(b.serviceName)}</span>` : ''}</button>`; }).join('');
+    const ev = shown.filter((b) => b.proId === p.id).map((b) => { const ht = Math.max(24, y(mins(b.start) + (b.end - b.start) / 60000) - y(mins(b.start)) - 3), [st, label] = mark(b); return `<button class="ev ${st}" ${label ? `title="${label}"` : ''} data-appt="${esc(b.id)}" style="top:${y(mins(b.start)) + 1}px;height:${ht}px"><b>${timeOf(b.start)} ${esc(b.clientName)}</b>${ht > 40 ? `<span>${label ? `<span class="st">${label}</span> · ` : ''}${esc(b.serviceName)}</span>` : label ? `<span class="sr">${label}</span>` : ''}</button>`; }).join('');
     const bl = d.blocks.filter((x) => x.proId === p.id).map((x) => { const a = Math.max(from * 60, mins(x.start)); return `<button class="ev block" data-block="${esc(x.id)}" style="top:${y(a) + 1}px;height:${Math.max(24, Math.min(H, ((x.end - x.start) / 3600_000) * HOUR) - 3)}px"><b>Bloqueado</b>${x.reason ? `<span>${esc(x.reason)}</span>` : ''}</button>`; }).join('');
     const n = mins(Date.now());
     return `<div class="col" style="height:${H}px;--hour:${HOUR}px">${bg}${ev}${bl}${A.day === todayKey() && n > from * 60 && n < to * 60 ? `<div class="now-line" style="top:${y(n)}px"></div>` : ''}</div>`;
@@ -92,5 +92,5 @@ function dayGrid(d) {
     <div class="hours" style="height:${H}px">${Array.from({ length: to - from }, (_, i) => (i ? `<span style="top:${i * HOUR}px">${String(from + i).padStart(2, '0')}:00</span>` : '')).join('')}</div>${d.pros.map(col).join('')}</div>`;
 }
 const weekDays = (d) => Array.from({ length: 7 }, (_, i) => { const k = addDays(d.date, i); return [k, d.bookings.filter((b) => dayOf(b.start) === k && (A.cancelled || b.status !== 'cancelled'))]; });
-const weekGrid = (d) => `<div class="week">${weekDays(d).map(([k, list]) => `<div class="wday ${k === todayKey() ? 'today' : ''}"><button class="whead" data-day="${k}"><span>${date.wd(k)} ${date.num(k)}</span><span class="small muted">${list.length || ''}</span></button>${list.map((b) => `<button class="wev" data-appt="${esc(b.id)}"><span class="soft num">${timeOf(b.start)}${A.pro || !all() ? '' : ` · ${esc(first(T.cat.pros.find((p) => p.id === b.proId)?.name))}`}</span><b>${esc(b.clientName)}</b><span class="soft">${esc(b.serviceName)}</span></button>`).join('')}</div>`).join('')}</div>`;
+const weekGrid = (d) => `<div class="week">${weekDays(d).map(([k, list]) => `<div class="wday ${k === todayKey() ? 'today' : ''}"><button class="whead" data-day="${k}"><span>${date.wd(k)} ${date.num(k)}</span><span class="small muted">${list.length || ''}</span></button>${list.map((b) => `<button class="wev" data-appt="${esc(b.id)}"><span class="soft num">${timeOf(b.start)}${A.pro || !all() ? '' : ` · ${esc(first(T.cat.pros.find((p) => p.id === b.proId)?.name))}`}</span><b>${esc(b.clientName)}</b><span class="soft">${esc(b.serviceName)}</span>${mark(b)[1] ? `<span class="tag ${{ late: 'warn', no_show: 'warn', completed: 'ok', cancelled: '' }[mark(b)[0]]}">${mark(b)[1]}</span>` : ''}</button>`).join('')}</div>`).join('')}</div>`;
 const weekList = (d, o) => { const h = weekDays(d).filter(([, l]) => l.length).map(([k]) => `<section class="stack tight"><h2>${date.near(k)}</h2>${dayList(d, k, o)}</section>`).join(''); return h ? `<div class="stack">${h}</div>` : `<div class="card">${empty('calendar', 'Nenhum atendimento nesta semana.')}</div>`; };

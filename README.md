@@ -10,16 +10,20 @@ Categorias, serviços, produtos, preços, colaboradores, nome, logotipo, cor e t
 
 ## Começar
 
-Requer Node 22.13 ou mais novo. Não há dependências para instalar.
+Requer Node 22.13 ou mais novo. Não há dependências para instalar. A versão atual está na branch `versao-comercial`:
 
-Para **uso real ou homologação**, copie `.env.example` para `.env`, preencha e rode `npm start`. O banco começa vazio e a Gestão mostra os primeiros passos.
+```bash
+git clone --branch versao-comercial https://github.com/Ja1-Costa/Agenda.git
+```
+
+Para **uso real ou homologação**, copie `.env.example` para `.env`, preencha e rode `npm start`. O banco começa vazio, e o Início da Gestão mostra o que falta configurar até um cliente conseguir agendar.
 
 - Agendamento: http://localhost:5173
 - Gestão: http://localhost:5173/admin/
 
 Para **apresentar com dados fictícios**, sem Google e sem senha, rode `npm run demo`. A demonstração usa outro banco e não liga em produção.
 
-Guias: [Google](docs/GOOGLE.md), [hospedagem e homologação](docs/HOSPEDAGEM.md), [roteiro de apresentação](docs/DEMONSTRACAO.md).
+Guias: [Google](docs/GOOGLE.md), [hospedagem e homologação](docs/HOSPEDAGEM.md), [checklist de homologação](docs/HOMOLOGACAO.md), [roteiro de apresentação](docs/DEMONSTRACAO.md).
 
 ## Agendamento
 
@@ -39,11 +43,26 @@ No computador, menu lateral. No celular, Início, Agenda, CRM e Mais. O menu mos
 ## Regras que o sistema garante
 
 - **Um horário, uma pessoa.** Cada 15 minutos de um profissional é uma linha com chave única no banco, ocupada em transação exclusiva.
-- **Preço combinado.** O valor é fixado ao reservar. Se mudar antes, o cliente é avisado e decide.
-- **Realizado não é previsto.** Só atendimento marcado como *Realizado* vira faturamento.
+- **Conferência na confirmação.** Expediente, intervalos, ausências, bloqueios, serviço, categoria, duração e agenda Google são conferidos de novo ao confirmar. Se algo mudou, a reserva é desfeita, o horário é liberado e o cliente é avisado.
+- **O combinado vale.** Preço e duração ficam gravados no agendamento. Remarcar não os altera, mesmo que o cadastro do serviço mude.
+- **Telefone não é identidade.** Só a conta Google dá acesso ao histórico. Cadastros com o mesmo número aparecem para um gerente, que junta ou marca como pessoas diferentes.
+- **Realizado não é previsto.** Só atendimento marcado como *Realizado* entra no financeiro e nas comissões. São valores de serviços, não de pagamentos recebidos.
 - **Comissão congelada.** Percentual e valor são gravados na conclusão; mudar a regra depois não altera o passado.
-- **Retorno sem adivinhação.** A frequência é a mediana dos intervalos entre atendimentos realizados. Com pouco histórico, vale o intervalo do serviço. Serviço sem intervalo não gera cobrança de retorno.
+- **Retorno sem adivinhação.** Cada serviço tem a própria frequência: a mediana dos intervalos entre as visitas daquele cliente àquele serviço. Com pouco histórico, vale o intervalo do cadastro, mostrado como estimativa. Serviço já marcado não gera convite.
 - **WhatsApp manual.** O sistema abre `wa.me` com o texto editável. Não envia nem marca como enviado sozinho.
+
+## Aparência
+
+Claro, escuro ou automático, em **Perfil** (Agendamento, mesmo sem login) e em **Minha conta** (Gestão). A escolha é de cada pessoa e fica no navegador, separada por aplicativo.
+
+## Backup
+
+```bash
+npm run backup                       # com o servidor ligado; grava em data/backups/
+npm run restore -- caminho/copia.db  # com o servidor parado
+```
+
+Detalhes em [hospedagem](docs/HOSPEDAGEM.md#backup-e-restauração).
 
 ## Estrutura
 
@@ -57,7 +76,7 @@ test/              servidor; test/ui: navegador
 docs/
 ```
 
-**Visual:** `public/shared/tokens.css` concentra medidas, tipografia e cores neutras; a cor da empresa vem do cadastro e o contraste do texto é ajustado em `brand.js`. O administrador muda a marca, nunca a estrutura.
+**Visual:** `public/shared/tokens.css` concentra medidas, tipografia e as cores dos dois temas, com nomes de função (fundo, superfície, texto, alerta). A cor da empresa vem do cadastro, e `brand.js` gera uma versão legível para cada tema. `theme.js` aplica a escolha antes da primeira pintura. O administrador muda a marca, nunca a estrutura.
 
 ## Testes
 
@@ -67,11 +86,13 @@ npm i && npx playwright install chromium   # uma vez
 npm run test:ui                            # navegador
 ```
 
-`test:ui` percorre os dois aplicativos em 320, 360, 390, 430, 768, 1280 e 1920 px, conferindo conteúdo, rolagem horizontal, texto cortado, área de toque, contraste e erros no console. Depois roda o ciclo completo de um estabelecimento novo, em celular e computador: banco vazio, cadastros e identidade pela interface, agendamento do cliente, conclusão, financeiro e CRM.
+`test:ui` percorre os dois aplicativos em 320, 360, 390, 430, 768, 1280 e 1920 px, conferindo conteúdo, rolagem horizontal, texto cortado, área de toque, contraste (nos dois temas) e erros no console. Depois roda o ciclo completo de um estabelecimento novo, em celular e computador: banco vazio, cadastros e identidade pela interface, agendamento do cliente, remarcação, conclusão, financeiro e CRM.
 
 ## Limitações
 
 - O login com uma conta Google real ainda não foi validado: faltam as credenciais (`docs/GOOGLE.md`).
+- O Google e o banco são sistemas separados: um compromisso criado no Google no mesmo instante da confirmação pode escapar da conferência (`docs/GOOGLE.md`).
+- Quem alterna entre serviços parecidos pode aparecer como atrasado no que deixou de fazer, porque cada serviço é analisado sozinho.
 - Um estabelecimento por instância.
 - Não envia mensagens nem lembretes sozinho.
 - Produtos são vitrine: sem venda, estoque ou pagamento.

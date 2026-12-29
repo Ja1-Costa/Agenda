@@ -4,9 +4,9 @@ import { icon } from '../shared/icons.js';
 import { $, busy, fail, field, sheet, toast } from '../shared/ui.js';
 import { api } from './session.js';
 
-export async function contact({ clientId, reason = 'recovery', bookingId = null, offerId = null, onDone = () => {} }) {
+export async function contact({ clientId, reason = 'recovery', bookingId = null, offerId = null, serviceId = null, onDone = () => {} }) {
   let c;
-  try { c = await api('crm/contacts', { method: 'POST', body: { clientId, reason, bookingId, offerId } }); } catch (err) { fail(err); return; }
+  try { c = await api('crm/contacts', { method: 'POST', body: { clientId, reason, bookingId, offerId, serviceId } }); } catch (err) { fail(err); return; }
   const s = sheet({
     title: `Mensagem para ${c.client.name}`, sub: esc(c.client.phone),
     body: `${c.warning ? `<div class="notice warn">${icon('info')}<span>${esc(c.warning)}. Evite mensagens repetidas.</span></div>` : ''}

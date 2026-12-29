@@ -1,6 +1,6 @@
 // Cadastro de cliente (novo e edição).
 import { maskPhone } from '../../shared/core.js';
-import { $, field, onSubmit, sheet, toast } from '../../shared/ui.js';
+import { $, decide, field, onSubmit, sheet, toast } from '../../shared/ui.js';
 import { api } from '../session.js';
 
 export function clientForm(c, onDone) {
@@ -15,10 +15,17 @@ export function clientForm(c, onDone) {
   p.addEventListener('input', () => { p.value = maskPhone(p.value); });
   const read = (f) => ({ name: f.name.value, phone: f.phone.value, email: f.email.value, notes: f.notes.value, consent: f.consent.value, doNotContact: f.consent.value === 'denied' });
   const before = read((s.el.matches('form') ? s.el : $('form', s.el)).elements);
+  let shared = false;
   onSubmit(s.el, async (f) => {
     // Na edição vai só o que mudou: um campo que a tela não carregou nunca apaga o que está salvo
-    const now = read(f), body = c ? Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== before[k])) : now;
-    const r = await api(c ? `clients/${c.id}` : 'clients', { method: c ? 'PATCH' : 'POST', body });
+    const now = read(f), body = c ? Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== before[k])) : { ...now, ...(shared ? { shared } : {}) };
+    shared = false;
+    let r;
+    try { r = await api(c ? `clients/${c.id}` : 'clients', { method: c ? 'PATCH' : 'POST', body }); } catch (err) {
+      if (c || err.code !== 'duplicate') throw err;
+      decide(s.form, `${err.message} Se duas pessoas usam o mesmo número, cadastre mesmo assim.`, [['Cadastrar mesmo assim', true]], (x) => { shared = x; });
+      return;
+    }
     s.close(true); toast(c ? 'Cliente salvo.' : 'Cliente cadastrado.'); onDone(r.id || c.id);
   });
 }

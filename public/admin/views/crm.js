@@ -27,7 +27,7 @@ async function returns() {
   const none = { overdue: 'Ninguém com retorno atrasado.', due_soon: 'Ninguém perto da data de voltar.', inactive: 'Nenhum cliente inativo.' }[C.cls];
   box.innerHTML = `<div class="stack"><div class="toolbar">${seg('cls', [['due_soon', `Próximo <span class="n">${r.counts.due_soon}</span>`], ['overdue', `Atrasado <span class="n">${r.counts.overdue}</span>`], ['inactive', `Inativo <span class="n">${r.counts.inactive}</span>`]], C.cls, 'fill')}
       <div class="cluster filters"><select class="input" id="p" aria-label="Filtrar por colaborador">${opts(T.cat.pros, C.pro, 'Colaborador')}</select><select class="input" id="s" aria-label="Filtrar por serviço">${opts(T.cat.services.filter((x) => x.expected_days), C.service, 'Serviço')}</select></div></div>
-    ${r.items.length ? `<div class="card"><div class="people-head" aria-hidden="true"><span>Cliente</span><span>Último atendimento</span><span>Volta a cada</span><span>Costuma fazer</span><span>Situação</span></div><ul class="people-list">${r.items.map(clientRow).join('')}</ul></div>${r.items.length < r.total ? '<button class="btn block" data-more>Mostrar mais</button>' : ''}` : `<div class="card">${empty('check-circle', none)}</div>`}
+    ${r.items.length ? `<div class="card"><div class="people-head" aria-hidden="true"><span>Cliente</span><span>Fez pela última vez</span><span>Volta a cada</span><span>Serviço</span><span>Situação</span></div><ul class="people-list">${r.items.map(clientRow).join('')}</ul></div>${r.items.length < r.total ? '<button class="btn block" data-more>Mostrar mais</button>' : ''}` : `<div class="card">${empty('check-circle', none)}</div>`}
     ${r.results.contacted ? `<p class="small muted">Últimos 30 dias: ${plural(r.results.contacted, 'cliente contatado', 'clientes contatados')}, ${r.results.booked} ${r.results.booked === 1 ? 'agendou' : 'agendaram'}${r.results.revenue ? ` (${money(r.results.revenue)} já realizados)` : ''}.</p>` : ''}</div>`;
   onSeg(box, 'cls', (v) => { C.cls = v; C.limit = 30; returns().catch(fail); });
   $('#p', box).onchange = (e) => { C.pro = e.target.value; returns().catch(fail); };
@@ -39,17 +39,17 @@ async function returns() {
 const situation = (c) => (c.cls === 'overdue' ? ['bad', `${plural(c.daysLate, 'dia')} de atraso`] : c.cls === 'due_soon' ? ['warn', c.daysLate ? 'Na hora de voltar' : `Volta ${date.near(dayOf(c.nextExpected)).toLowerCase()}`] : ['', 'Inativo']);
 /** Uma linha por cliente: no computador vira tabela; no celular, três linhas de texto e o botão. */
 export const clientRow = (c) => {
-  const [tone, label] = situation(c), usual = [svcOf(c.habitualService)?.name, proOf(c.habitualPro) && first(proOf(c.habitualPro).name)].filter(Boolean).map(esc);
-  const action = c.contact.ok ? `<button class="btn wa" data-contact="${esc(c.id)}" aria-label="Chamar ${esc(c.name)} no WhatsApp" ${c.contact.warning ? `title="${esc(c.contact.warning)}"` : ''}>${icon('whatsapp')}<span>Chamar</span></button>`
+  const [tone, label] = situation(c), usual = [svcOf(c.returnService || c.habitualService)?.name, proOf(c.returnPro) && first(proOf(c.returnPro).name)].filter(Boolean).map(esc);
+  const action = c.contact.ok ? `<button class="btn wa" data-contact="${esc(c.id)}" data-for="${esc(c.returnService || '')}" aria-label="Chamar ${esc(c.name)} no WhatsApp" ${c.contact.warning ? `title="${esc(c.contact.warning)}"` : ''}>${icon('whatsapp')}<span>Chamar</span></button>`
     : ['no_consent', 'no_phone'].includes(c.contact.code) ? `<button class="btn" data-auth="${esc(c.id)}" title="${esc(c.contact.why)}">${c.contact.code === 'no_phone' ? 'Pôr telefone' : 'Autorizar'}</button>` : '<span class="small muted">Não contatar</span>';
   return `<li><a class="who" href="#/clientes/${esc(c.id)}"><span class="title">${esc(c.name)}</span><span class="small muted num">${esc(c.phone || 'Sem WhatsApp')}</span></a>
-    <span class="last"><span class="lbl">Último </span>${ago(c.daysSince)}</span><span class="freq"><span class="lbl">Volta a cada </span>${plural(c.interval, 'dia')}</span><span class="usual">${usual.join(' · ')}</span>
+    <span class="last"><span class="lbl">Último </span>${ago(c.returnSince)}</span><span class="freq"><span class="lbl">Volta a cada </span>${plural(c.interval, 'dia')}${c.intervalSource === 'servico' ? '<span class="xs muted"> (estimativa)</span>' : ''}</span><span class="usual">${usual.join(' · ')}</span>
     <span class="sit"><span class="tag ${tone}">${label}</span>${c.contact.warning ? `<span class="xs muted">${esc(c.contact.warning)}</span>` : ''}</span><span class="act">${action}</span></li>`;
 };
 export function bindClients(box, onDone) {
   box.addEventListener('click', (e) => {
     const c = e.target.closest('[data-contact]'), a = e.target.closest('[data-auth]');
-    if (c) busy(c, () => contact({ clientId: c.dataset.contact, onDone }));
+    if (c) busy(c, () => contact({ clientId: c.dataset.contact, serviceId: c.dataset.for || null, onDone }));
     if (a) busy(a, async () => { try { clientForm(await api(`clients/${a.dataset.auth}`), onDone); } catch (err) { fail(err); } });
   });
 }
@@ -95,7 +95,7 @@ async function messages() {
   if (!el || C.view !== 'mensagens') return;
   const num = (k, label, hint) => field(k, label, { value: d.rules[k], suffix: 'dias', attrs: 'inputmode="numeric"', hint });
   el.innerHTML = `<div class="stack"><section><h2>Textos do WhatsApp</h2><ul class="card">${d.templates.map((t) => `<li><button class="row" data-t="${esc(t.id)}"><span class="grow"><span class="title">${esc(t.name)}</span><span class="small muted">${esc(t.body)}</span></span>${icon('right')}</button></li>`).join('')}</ul></section>
-    <form class="form" novalidate><fieldset class="card pad"><h2>Quando chamar o cliente</h2><p class="small soft">O intervalo de cada serviço é definido no cadastro do serviço. Com histórico, vale a frequência do próprio cliente.</p>
+    <form class="form" novalidate><fieldset class="card pad"><h2>Quando chamar o cliente</h2><p class="small soft">O intervalo de cada serviço é definido no cadastro do serviço. Com histórico, vale a frequência do próprio cliente naquele serviço.</p>
       ${field('minVisitsForHabit', 'Usar a frequência do cliente a partir de', { value: d.rules.minVisitsForHabit, suffix: 'atendimentos', attrs: 'inputmode="numeric"' })}${num('dueSoonDays', '“Retorno próximo” começa', 'Dias antes da data esperada.')}${num('toleranceDays', '“Retorno atrasado” começa', 'Dias depois da data esperada.')}${num('inactiveDays', '“Cliente inativo” depois de', 'Dias sem voltar.')}${num('contactCooldownDays', 'Avisar se já houve contato há menos de', '')}
       ${toggle('requireConsent', 'Convidar só quem autorizou', d.rules.requireConsent, 'Recomendado pela LGPD para mensagens de divulgação.')}</fieldset><button class="btn primary" type="submit" style="justify-self:start;min-width:160px">Salvar</button></form></div>`;
   el.onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) template(d.templates.find((t) => t.id === b.dataset.t), d.variables, () => messages().catch(fail)); };

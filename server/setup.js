@@ -1,7 +1,7 @@
 // Configuração inicial: o que falta para o cliente conseguir agendar, pelas MESMAS regras do catálogo público.
 import { anyBookable } from './booking.js';
 import { publicOffer } from './catalog.js';
-import { db, EST, getPros, getServices, getSettings, setupDone } from './db.js';
+import { db, DEFAULT_SETTINGS, EST, getPros, getServices, getSettings, setupDone } from './db.js';
 
 export function setupStatus(ctx) {
   if (!ctx.perms.has('catalog.manage')) return null;
@@ -17,9 +17,9 @@ export function setupStatus(ctx) {
   return {
     ready: bookable, why,
     steps: [
-      { key: 'identity', done: saved.includes('brandColor'), href: 'identidade' },
+      { key: 'identity', done: saved.includes('brandColor') || Boolean(s.logo) || s.brandColor !== DEFAULT_SETTINGS.brandColor, href: 'identidade' },
       { key: 'contact', done: Boolean(s.whatsapp || s.phone || s.address), href: 'identidade' },
-      { key: 'hours', done: saved.includes('hours'), href: 'horarios' },
+      { key: 'hours', done: saved.includes('hours') || JSON.stringify(s.hours) !== JSON.stringify(DEFAULT_SETTINGS.hours), href: 'horarios' },
       { key: 'services', done: offer.services.length > 0 || services > 0, href: 'servicos' },
       { key: 'pros', done: offer.pros.length > 0, href: 'colaboradores' },
       { key: 'products', done: has('products'), href: 'produtos', optional: true },

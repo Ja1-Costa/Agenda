@@ -7,6 +7,9 @@ import { api, proOf, T } from './session.js';
 export const STATUS = { confirmed: ['brand', 'Confirmado'], completed: ['ok', 'Realizado'], cancelled: ['', 'Cancelado'], no_show: ['warn', 'Não compareceu'] };
 export const statusTag = (b) => { const open = b.status === 'confirmed' && b.end < Date.now(); const [c, l] = open ? ['warn', 'Dar baixa'] : STATUS[b.status]; return `<span class="tag ${c}">${l}</span>`; };
 
+/** Marca curta para a grade: a situação aparece em texto, não só na cor. */
+export const mark = (b) => (b.status === 'confirmed' ? (b.end < Date.now() ? ['late', 'Dar baixa'] : ['confirmed', '']) : { completed: ['completed', 'Realizado'], no_show: ['no_show', 'Faltou'], cancelled: ['cancelled', 'Cancelado'] }[b.status]);
+
 export const row = (b, { showPro = false, showDay = false } = {}) => `<button class="row appt ${b.status} ${b.end < Date.now() ? 'past' : ''}" data-appt="${esc(b.id)}">
   <span class="at">${timeOf(b.start)}<small>${showDay ? date.short(dayOf(b.start)) : timeOf(b.end)}</small></span>
   <span class="grow"><span class="title">${esc(b.clientName)}</span><span class="small soft">${esc(b.serviceName)}${showPro ? ` · ${esc(first(proOf(b.proId)?.name))}` : ''}</span></span>${b.status === 'confirmed' && b.end > Date.now() ? '' : statusTag(b)}</button>`;

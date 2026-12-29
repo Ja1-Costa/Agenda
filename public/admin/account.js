@@ -2,7 +2,7 @@
 import { esc } from '../shared/core.js';
 import { calendarCard, bindCalendar } from '../shared/calendar-card.js';
 import { icon } from '../shared/icons.js';
-import { $, avatar, busy, fail, field, onSubmit, sheet, toast } from '../shared/ui.js';
+import { $, appearance, avatar, busy, fail, field, onSubmit, sheet, toast } from '../shared/ui.js';
 import { api, logout, T } from './session.js';
 
 export async function render(el) {
@@ -11,6 +11,7 @@ export async function render(el) {
     <div class="card pad" style="display:flex;gap:16px;align-items:center">${avatar(me, 'lg')}<div class="grow"><p class="strong">${esc(me.name)}</p><p class="small muted">${me.demo ? 'Conta de demonstração' : esc(me.email)}</p><span class="tag brand">${esc(me.roleLabel)}</span></div></div>
     ${me.proId ? calendarCard(me.calendar, 'Seus atendimentos aparecem no seu Google Agenda, e seus compromissos pessoais bloqueiam horários no site.') : ''}
     <div class="card pad stack"><div class="between"><h2>Verificação em duas etapas</h2><span class="tag ${me.mfa ? 'ok' : ''}">${me.mfa ? 'Ativa' : 'Desativada'}</span></div><p class="small soft">Além do Google, pede um código do aplicativo autenticador ao entrar.</p><div><button class="btn" id="mfa">${me.mfa ? 'Desativar' : 'Ativar'}</button></div></div>
+    ${appearance()}
     <div class="card pad stack"><h2>Aparelhos conectados</h2><div id="sess" class="small soft">Carregando…</div></div>
     <button class="btn" id="out">${icon('logout')} Sair</button></div>`;
   bindCalendar(el, '/api/staff/calendar', () => { me.calendar = { ...me.calendar, status: 'none', error: null }; render(el); });

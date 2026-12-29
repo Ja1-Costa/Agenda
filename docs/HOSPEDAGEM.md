@@ -4,7 +4,7 @@ Cada estabelecimento é uma instância: um processo Node, um arquivo `.env` e um
 
 ```
 agenda.com.br                        página do produto (fora deste repositório)
-empresa.agenda.com.br              aplicativo de Agendamento
+empresa.agenda.com.br                aplicativo de Agendamento
 admin.empresa.agenda.com.br          aplicativo de Gestão
 ```
 
@@ -23,7 +23,7 @@ Requer Node 22.13+ e disco persistente. Hospedagem "serverless" ou com disco tem
 
 ```bash
 sudo useradd --system --create-home --home-dir /srv/agenda agenda
-sudo -u agenda git clone https://github.com/Ja1-Costa/Agenda.git /srv/agenda/app
+sudo -u agenda git clone --branch versao-comercial https://github.com/Ja1-Costa/Agenda.git /srv/agenda/app
 sudo install -d -o agenda -m 700 /var/lib/agenda /etc/agenda
 ```
 
@@ -70,7 +70,7 @@ curl -s localhost:5201/healthz     # {"ok":true}
 
 ## Homologação
 
-Homologue num ambiente igual ao de produção, não na demonstração: mesma instalação, em um endereço como `homologacao.agenda.com.br`, com banco próprio e `NODE_ENV=production`. No Google Cloud, deixe o app "Em teste" e liste os e-mails de quem vai homologar. Roteiro: cadastrar tudo pela Gestão a partir do banco vazio, mudar a identidade, agendar como cliente em outro aparelho, concluir o atendimento e conferir financeiro e CRM.
+Homologue num ambiente igual ao de produção, não na demonstração: mesma instalação, em um endereço como `homologacao.agenda.com.br`, com banco próprio e `NODE_ENV=production`. No Google Cloud, deixe o app "Em teste" e liste os e-mails de quem vai homologar. Siga o [checklist de homologação](HOMOLOGACAO.md).
 
 ## HTTPS
 
@@ -98,12 +98,45 @@ O endereço administrativo é organização, não segurança: cada rota confere 
 
 ## Produção recusa configuração insegura
 
-O servidor não inicia com `NODE_ENV=production` se faltar HTTPS, credenciais do Google ou chave de cifra, ou se `DEMO_MODE=true`. Bancos de demonstração também não abrem no modo real, nem o contrário.
+O servidor não inicia com `NODE_ENV=production` se faltar HTTPS, credenciais do Google ou chave de cifra, ou se `DEMO_MODE=true`. Bancos de demonstração também não abrem no modo real, nem o contrário, então contas fictícias não chegam à produção. Erros internos aparecem para o usuário como uma mensagem genérica; o detalhe fica no log (`journalctl -u agenda@empresa`).
 
-## Backup e atualização
+## Backup e restauração
+
+Um arquivo contém tudo: cadastros, agendamentos, configurações, logotipo e fotos.
 
 ```bash
-sqlite3 /var/lib/agenda/empresa.db ".backup '/backup/empresa-$(date +%F).db'"
+cd /srv/agenda/app
+sudo -u agenda npm run backup -- /var/lib/agenda/backups/empresa-$(date +%F).db --db /var/lib/agenda/empresa.db
 ```
 
-Guarde a `TOKEN_ENCRYPTION_KEY` em outro lugar. Para atualizar: `git pull` e `systemctl restart agenda@empresa`. Migrações rodam ao iniciar e antes salvam uma cópia `.antes-da-v*.bak` ao lado do banco. Bancos de versões antigas tinham tokens do Google sem cifra, então **essa cópia ainda os contém**: apague-a depois de conferir a atualização.
+Pode rodar com o servidor ligado. A cópia é aberta e conferida antes de ser dada como boa; se falhar, o comando termina com erro. Não copie o `.db` com `cp`: com o servidor ligado, parte dos dados está no arquivo `-wal`.
+
+Todo dia às 3h (`sudo crontab -u agenda -e`):
+
+```
+0 3 * * * cd /srv/agenda/app && npm run --silent backup -- /var/lib/agenda/backups/empresa-$(date +\%F).db --db /var/lib/agenda/empresa.db
+```
+
+Leve as cópias para **outra máquina** e guarde a `TOKEN_ENCRYPTION_KEY` separada delas. Sem a chave, o restante é recuperado, mas cada pessoa precisa reconectar o Google Agenda e refazer a verificação em duas etapas.
+
+Para restaurar:
+
+```bash
+sudo systemctl stop agenda@empresa
+sudo -u agenda npm run restore -- /var/lib/agenda/backups/empresa-2027-01-10.db --db /var/lib/agenda/empresa.db
+sudo systemctl start agenda@empresa
+```
+
+O comando recusa arquivo danificado, recusa rodar com o servidor ligado e guarda o banco atual ao lado (`.antes-da-restauracao-…`). O que foi feito depois do backup não volta. Teste uma restauração antes de abrir ao público e de tempos em tempos.
+
+**Queda de energia ou do processo:** o que o sistema respondeu como confirmado já está em disco. Ao iniciar, o SQLite se recupera sozinho e o systemd religa o serviço.
+
+## Atualização
+
+```bash
+sudo -u agenda npm run backup -- --db /var/lib/agenda/empresa.db
+sudo -u agenda git pull
+sudo systemctl restart agenda@empresa
+```
+
+Migrações rodam ao iniciar e antes salvam uma cópia `.antes-da-v*.bak` ao lado do banco. Para voltar atrás, restaure o backup **e** a versão anterior do código. Bancos de versões antigas tinham tokens do Google sem cifra, então **essa cópia ainda os contém**: apague-a depois de conferir a atualização.

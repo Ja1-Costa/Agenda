@@ -1,7 +1,7 @@
 // Service worker único dos três ambientes. Guarda SÓ arquivos estáticos (sempre conferindo a rede primeiro);
 // respostas da API, imagens e dados de clientes nunca vão para o cache. Sem conexão, mostra um aviso.
-const CACHE = 'agenda-v4';
-const OFFLINE = new Response('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sem conexão</title><body style="font:16px system-ui;display:grid;place-content:center;min-height:90vh;text-align:center;padding:24px;color:#16181d"><h1 style="font-size:22px">Sem conexão</h1><p>A agenda precisa de internet para mostrar horários atualizados.</p><p><a href="" style="color:inherit;font-weight:600">Tentar de novo</a></p>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+const CACHE = 'agenda-v5';
+const OFFLINE = new Response('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>Sem conexão</title><body style="font:16px system-ui;display:grid;place-content:center;min-height:90vh;text-align:center;padding:24px;"><h1 style="font-size:22px">Sem conexão</h1><p>A agenda precisa de internet para mostrar horários atualizados.</p><p><a href="" style="color:inherit;font-weight:600">Tentar de novo</a></p>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== CACHE).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

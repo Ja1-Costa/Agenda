@@ -15,8 +15,9 @@
 3. **Gestão.** O horário surge na Agenda sem recarregar. Abra, remarque, alterne dia e semana.
 4. **CRM.** João Martins volta a cada 30 dias, o último foi há 38: 8 de atraso. *Chamar*, editar, abrir o WhatsApp e registrar o resultado.
 5. **Colaborador.** Entre na Gestão como Rafael: só a própria agenda. Conclua um atendimento e mostre a comissão.
-6. **Financeiro.** Realizado separado do previsto.
-7. **Identidade.** Mude a cor e o nome: o aplicativo do cliente muda na hora.
+6. **Financeiro.** Serviços realizados separados do previsto. Se perguntarem: não controla pagamentos.
+7. **Identidade.** Mude a cor e o nome: a prévia mostra os temas claro e escuro, e o aplicativo do cliente muda ao salvar.
+8. **Modo escuro.** Perfil › Aparência, sem login. A escolha é de cada pessoa.
 
 ## Não prometa ainda
 

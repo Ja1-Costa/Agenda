@@ -20,6 +20,7 @@ export function seedDemo(db) {
 
   run('INSERT INTO establishments (id, slug, name, created_at) VALUES (?,?,?,?)', est, 'principal', 'Empresa Exemplo', now);
   const week = { 0: ['09:00', '15:00'], 1: ['09:00', '20:00'], 2: ['09:00', '20:00'], 3: ['09:00', '20:00'], 4: ['09:00', '20:00'], 5: ['09:00', '21:00'], 6: ['09:00', '18:00'] };
+  run("INSERT INTO settings (establishment_id, key, value) VALUES (?, 'setup', ?)", est, JSON.stringify(['brandColor', 'hours']));
   run("INSERT INTO settings (establishment_id, key, value) VALUES (?, 'app', ?)", est, JSON.stringify({
     name: 'Empresa Exemplo', headline: 'Agende seu horário', about: 'Escolha o serviço, o profissional e o melhor horário para você.',
     phone: '(11) 3000-0000', whatsapp: '+5511900000000', email: 'contato@empresa.example', address: 'Avenida Central, 100', city: 'São Paulo, SP', hours: week,

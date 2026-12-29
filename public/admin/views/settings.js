@@ -3,7 +3,7 @@ import { date, dayOf, esc, maskPhone, timeOf } from '../../shared/core.js';
 import { applyBrand } from '../../shared/brand.js';
 import { bindCalendar, calendarCard } from '../../shared/calendar-card.js';
 import { icon } from '../../shared/icons.js';
-import { $, avatar, bindPhotos, busy, fail, field, invalid, loading, onSubmit, parseNumber, photoField, sheet, toast, toggle } from '../../shared/ui.js';
+import { $, $$, avatar, bindPhotos, busy, fail, field, invalid, loading, onSubmit, parseNumber, photoField, sheet, toast, toggle } from '../../shared/ui.js';
 import { api, can, loadCatalog, T } from '../session.js';
 import { bindHours, hoursEditor, readHours } from './hours.js';
 
@@ -16,19 +16,26 @@ const TEXT = ['headline', 'about', 'whatsapp', 'phone', 'email', 'address', 'cit
 export const identity = {
   render(el) {
     const s = T.cat.settings, user = (u) => esc((u || '').replace(/^https:\/\/(www\.)?(instagram|facebook|tiktok)\.com\/@?/, '').replace(/\/$/, ''));
-    el.innerHTML = `<div class="page"><div class="page-head"><h1>Identidade</h1><a class="btn" href="${esc(T.cat.siteUrl)}/" target="_blank" rel="noopener">${icon('external')} Abrir página</a></div><div class="two"><form class="form" novalidate>
+    el.innerHTML = `<div class="page"><div class="page-head"><h1>Identidade</h1><a class="btn" href="${esc(T.cat.siteUrl)}/" target="_blank" rel="noopener">${icon('external')} Abrir página</a></div><div><form class="form id-form" novalidate>
       ${box('Marca', `${field('name', 'Nome', { value: s.name, attrs: 'maxlength="60"' })}${photoField('logo', 'Logotipo', { name: s.name, photo: s.logo }, { shape: 'sq', hint: 'De preferência quadrado. JPG, PNG ou WebP, até 2 MB.' })}
         <div class="field" data-field="brandColor"><label for="bc">Cor</label><div class="cluster"><input id="bc" class="color" name="brandColor" type="color" value="${s.brandColor}" /><code id="hex">${s.brandColor}</code></div><p class="hint">Usada nos botões e destaques. O contraste do texto é ajustado sozinho.</p></div>
         ${photoField('cover', 'Imagem de capa', { name: '+', photo: s.cover }, { shape: 'sq', hint: 'Opcional. Foto horizontal do espaço ou da equipe.' })}`)}
+      <aside class="preview" aria-label="Prévia da página do cliente"><h2>Prévia</h2>${['light', 'dark'].map((t) => `<div data-theme="${t}"><div class="hero-mini"><div class="id" data-pt></div><h3 data-ph></h3><p class="small" data-pa></p><span class="cta">Agendar horário</span></div><div class="mini"><span>Tema ${t === 'dark' ? 'escuro' : 'claro'}</span><span class="btn primary" aria-hidden="true">Botão</span></div></div>`).join('')}<p class="small muted">Só muda para os clientes depois de salvar.</p></aside>
       ${box('Apresentação', `${field('headline', 'Título', { value: s.headline, attrs: 'maxlength="80"' })}${field('about', 'Texto', { type: 'textarea', value: s.about, optional: true, attrs: 'maxlength="400"' })}`)}
       ${box('Contato', `<div class="cols">${field('whatsapp', 'WhatsApp', { type: 'tel', value: s.whatsapp ? maskPhone(s.whatsapp.replace(/^\+55/, '')) : '', attrs: 'inputmode="tel" placeholder="(11) 90000-0000"' })}${field('phone', 'Telefone', { type: 'tel', value: s.phone, optional: true, attrs: 'maxlength="30"' })}</div>${field('email', 'E-mail', { type: 'email', value: s.email, optional: true })}
         ${field('address', 'Endereço', { value: s.address, attrs: 'maxlength="160" placeholder="Rua, número"' })}${field('city', 'Cidade', { value: s.city, attrs: 'maxlength="80" placeholder="Cidade, UF"' })}
         <details><summary class="link">Redes sociais, site e mapa</summary><div class="form" style="margin-top:12px">${field('instagram', 'Instagram', { value: user(s.instagram), optional: true, prefix: '@', attrs: 'autocapitalize="off"' })}${field('facebook', 'Facebook', { value: user(s.facebook), optional: true, attrs: 'autocapitalize="off"' })}${field('tiktok', 'TikTok', { value: user(s.tiktok), optional: true, prefix: '@', attrs: 'autocapitalize="off"' })}${field('website', 'Site', { type: 'url', value: s.website, optional: true, attrs: 'placeholder="https://"' })}${field('mapUrl', 'Link do mapa', { type: 'url', value: s.mapUrl, optional: true, hint: 'Se vazio, o mapa é aberto pelo endereço.' })}</div></details>`)}
-      ${submit}</form>
-      <aside class="card preview hide-sm" aria-label="Prévia da página do cliente"><div class="hero-mini"><div id="pt"></div><h3 id="ph"></h3><p id="pa"></p><span class="cta">Agendar horário</span></div></aside></div></div>`;
+      ${submit}</form></div></div>`;
     const f = $('form', el).elements, w = f.whatsapp;
-    const show = () => { $('#hex', el).textContent = f.brandColor.value; $('#pt', el).innerHTML = `${avatar({ name: f.name.value, photo: f.logo.value }, 'sq')}<span>${esc(f.name.value)}</span>`; $('#ph', el).textContent = f.headline.value; $('#pa', el).textContent = f.about.value; applyBrand(f.brandColor.value, $('.preview', el)); };
-    bindPhotos(el, 'logo', { max: 512, onChange: show }); bindPhotos(el, 'cover', { max: 1600 });
+    const each = (sel, fn) => $$(sel, el).forEach(fn);
+    const show = () => {
+      $('#hex', el).textContent = f.brandColor.value;
+      each('[data-pt]', (x) => { x.innerHTML = `${avatar({ name: f.name.value, photo: f.logo.value }, 'sq')}<span>${esc(f.name.value)}</span>`; });
+      each('[data-ph]', (x) => { x.textContent = f.headline.value; }); each('[data-pa]', (x) => { x.textContent = f.about.value; x.hidden = !f.about.value; });
+      each('.hero-mini', (x) => { $('.cover', x)?.remove(); if (f.cover.value) x.insertAdjacentHTML('afterbegin', `<img class="cover" src="/media/${esc(f.cover.value)}" alt="" />`); });
+      applyBrand(f.brandColor.value, '.preview');
+    };
+    bindPhotos(el, 'logo', { max: 512, onChange: show }); bindPhotos(el, 'cover', { max: 1600, onChange: show });
     w.addEventListener('input', () => { w.value = maskPhone(w.value); });
     $('form', el).addEventListener('input', show); show();
     onSubmit(el, async (x) => {

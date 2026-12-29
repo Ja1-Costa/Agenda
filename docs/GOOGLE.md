@@ -37,10 +37,20 @@ O login e o Google Agenda são autorizações separadas. O cliente entra com nom
 | `redirect_uri_mismatch` (tela do Google) | A URI cadastrada difere da usada. Compare com a que o servidor imprime ao iniciar |
 | "Login cancelado" | A pessoa recusou ou fechou a tela do Google. Basta tentar de novo |
 | `access_denied` / app em teste (tela do Google) | O e-mail não está nos usuários de teste |
-| "Esta conta Google não tem acesso à área da equipe" | O e-mail não foi liberado em Configurações › Permissões nem na ficha do colaborador |
+| "Esta conta Google não tem acesso à área da equipe" | O e-mail não foi liberado em Permissões nem na ficha do colaborador |
 | Google Agenda "Com problema" no Perfil | A pessoa revogou o acesso ou a autorização venceu. Os horários continuam valendo; basta tocar em Reconectar |
 
-Falhas do Google Agenda nunca cancelam uma reserva: o envio entra numa fila e tenta de novo em 30 s, 2 min, 10 min, 1 h e 6 h.
+## Quando o Google Agenda falha
+
+São duas situações diferentes:
+
+| | Consultar compromissos do profissional | Enviar o evento de uma reserva confirmada |
+|---|---|---|
+| Quando | Ao mostrar horários, ao reservar e de novo ao confirmar | Depois da confirmação, em segundo plano |
+| Se falhar | O horário **não** é tratado como livre. O cliente é avisado e pode tentar de novo; a reserva temporária continua. A equipe pode seguir, confirmando que entendeu | A reserva continua valendo. O envio tenta de novo em 30 s, 2 min, 10 min, 1 h e 6 h, sem duplicar o evento |
+| Se a autorização caiu | A agenda deixa de ser consultada, e o Início da Gestão avisa de quem é | O mesmo aviso; ao reconectar, o que faltou é enviado |
+
+**Limite da garantia.** Entre reservas feitas no sistema, dois clientes nunca ficam com o mesmo horário: o banco impede. Com compromissos criados direto no Google não há essa garantia, porque são dois sistemas sem transação em comum. O sistema consulta o Google na hora da confirmação, sem usar resposta guardada, mas um compromisso criado naquele mesmo segundo pode passar.
 
 ## Conferência com uma conta real
 
@@ -49,4 +59,6 @@ Ainda **não foi possível validar o login de uma pessoa com o Google de verdade
 1. Entrar e sair como cliente; recusar na tela do Google e ver a mensagem.
 2. Entrar em `/admin/` com o e-mail de `OWNER_EMAILS`; tentar com outro e-mail e ser recusado.
 3. Conectar a agenda, marcar, remarcar e cancelar, observando o evento.
-4. Remover o acesso em https://myaccount.google.com/connections e ver o aviso de reconexão.
+4. Com a agenda de um colaborador conectada, criar um compromisso pessoal no Google e conferir que o horário some do aplicativo em até 1 minuto.
+5. Fechar e abrir o navegador: continuar conectado. Entrar no meio de um agendamento: voltar ao mesmo horário.
+6. Remover o acesso em https://myaccount.google.com/connections e ver o aviso de reconexão.

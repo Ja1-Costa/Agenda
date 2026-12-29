@@ -43,7 +43,7 @@ export function sheet({ title, sub = '', body = '', foot = '', form = false, siz
     <div class="sheet-body">${body}</div>${foot ? `<footer class="sheet-foot">${foot}</footer>` : ''}`;
   el.innerHTML = form ? `<form novalidate>${inner}</form>` : inner;
   document.body.append(el);
-  const me = { el, onClose, body: $('.sheet-body', el), close: (silent) => { if (current === me) closeSheet(silent); } };
+  const me = { el, form: $('form', el), onClose, body: $('.sheet-body', el), close: (silent) => { if (current === me) closeSheet(silent); } };
   current = me;
   el.addEventListener('cancel', (e) => { e.preventDefault(); closeSheet(); });
   let downOutside = false; // só fecha se o toque começou E terminou fora
@@ -171,6 +171,23 @@ async function shrink(file, max) {
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
   const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg'; // PNG mantém a transparência do logotipo
   return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('Não foi possível preparar esta imagem.'))), type, 0.86));
+}
+
+/** Escolha de aparência. Quem aplica e guarda é /shared/theme.js. */
+export const appearance = () => { const cur = window.agendaTheme?.get() || 'auto'; return `<div class="card pad stack tight"><h2>Aparência</h2><div class="seg fill" role="group" aria-label="Aparência">${[['light', 'Claro', 'sun'], ['dark', 'Escuro', 'moon'], ['auto', 'Automático', 'device']].map(([v, l, i]) => `<button type="button" data-set-theme="${v}" aria-pressed="${v === cur}">${icon(i)}${l}</button>`).join('')}</div><p class="small muted">Vale só para você, neste aparelho.</p></div>`; };
+
+/** Pergunta dentro do formulário aberto. Escolher uma opção chama pick(valor) e envia de novo; mexer em qualquer coisa desfaz. */
+export function decide(form, text, options, pick) {
+  $('[data-decide]', form)?.remove();
+  const el = document.createElement('div');
+  el.className = 'notice warn'; el.dataset.decide = ''; el.setAttribute('role', 'alert');
+  el.innerHTML = `${icon('info')}<div class="stack tight grow"><p>${esc(text)}</p><div class="cluster">${options.map(([l], i) => `<button type="button" class="btn" data-i="${i}">${esc(l)}</button>`).join('')}</div></div>`;
+  const drop = () => { el.remove(); form.removeEventListener('input', drop); form.removeEventListener('click', other); };
+  const other = (e) => { if (!el.contains(e.target) && e.target.closest('button')) drop(); };
+  el.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (b) { drop(); pick(options[b.dataset.i][1]); form.requestSubmit(); } });
+  ($('.sheet-body', form) || form).append(el);
+  setTimeout(() => { form.addEventListener('input', drop); form.addEventListener('click', other); });
+  el.scrollIntoView({ block: 'nearest' }); $('button', el).focus();
 }
 
 /* ── Rotas por hash: #/rota/param ── */

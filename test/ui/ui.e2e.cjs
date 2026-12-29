@@ -13,7 +13,7 @@ const { deflateSync, crc32 } = require('node:zlib');
 
 const SIZES = { 320: 568, 360: 740, 390: 844, 430: 932, 768: 1024, 1280: 800, 1920: 1080 };
 const widths = (process.env.UI_WIDTHS || Object.keys(SIZES).join(',')).split(',').map(Number);
-const OUT = join(__dirname, '../../test-results/ui');
+const OUT = process.env.UI_OUT || join(__dirname, '../../test-results/ui');
 const problems = [];
 
 const freePort = () => new Promise((ok) => { const s = createServer().listen(0, () => { const { port } = s.address(); s.close(() => ok(port)); }); });
@@ -87,7 +87,11 @@ async function run(W, browser) {
     p.on('console', (m) => m.type() === 'error' && !quiet && say(p.url(), `console: ${m.text()} ${m.location().url}`));
     return p;
   };
-  const check = async (p, name) => { await p.waitForTimeout(260); for (const x of await p.evaluate(audit, [touch, W])) say(name, x); await p.screenshot({ path: join(dir, `${String(++n).padStart(2, '0')}-${name}.png`) }); };
+  const check = async (p, name) => { await p.waitForTimeout(260); for (const x of await p.evaluate(audit, [touch, W])) say(name, x); const file = join(dir, `${String(++n).padStart(2, '0')}-${name}`); await p.screenshot({ path: `${file}.png` });
+    // A mesma tela no outro tema: precisa do mesmo acabamento
+    const was = await p.evaluate(() => { const d = document.documentElement.dataset, w = d.theme; d.theme = w === 'dark' ? 'light' : 'dark'; return w; });
+    await p.waitForTimeout(170); for (const x of await p.evaluate(audit, [touch, W])) say(`${name} (${was === 'dark' ? 'claro' : 'escuro'})`, x); await p.screenshot({ path: `${file}-escuro.png` });
+    await p.evaluate((w) => { document.documentElement.dataset.theme = w; }, was); };
   const expect = async (p, sel, what) => { try { await p.waitForSelector(sel); } catch { say(what, `não apareceu: ${sel}`); throw new Error(`${what}: ${sel}`); } };
   const goto = async (p, path, sel) => { await p.goto(`${B}${path}`); await expect(p, sel, path); };
   const toast = async (p, text) => expect(p, `.toast:has-text("${text}")`, `aviso "${text}"`);
@@ -139,7 +143,11 @@ async function run(W, browser) {
       await p.click('#wa'); await expect(p, '[data-s=contacted]', 'resultado'); await p.bringToFront(); await check(p, 'gestao-resultado'); await p.click('[data-s=contacted]'); await toast(p, 'Contato registrado');
       await p.click('a[href="#/crm/espera"]'); await expect(p, '[data-add]', 'espera'); await check(p, 'gestao-lista-espera'); await goto(p, '/admin/#/crm/mensagens', '[data-t]'); await check(p, 'gestao-mensagens');
       if (phone) { await p.click('#nav a[href="#/mais"]'); await expect(p, '#out', 'mais'); await check(p, 'gestao-mais'); }
-      await mais('clientes'); await expect(p, '#list a', 'clientes'); await check(p, 'gestao-clientes'); await p.fill('#q', 'joao martins'); await p.waitForFunction(() => document.querySelectorAll('#list li').length === 1); await p.click('#list a'); await expect(p, 'text=Retorno atrasado em 8 dias', 'exemplo do João'); await check(p, 'gestao-cliente');
+      await mais('clientes'); await expect(p, '#list a', 'clientes'); await check(p, 'gestao-clientes'); await p.fill('#q', 'joao martins'); await p.waitForFunction(() => document.querySelectorAll('#list li').length === 1); await p.click('#list a'); await expect(p, 'text=Retorno atrasado em 8 dias', 'exemplo do João'); await expect(p, '.ret', 'retorno por serviço'); await check(p, 'gestao-cliente');
+      await goto(p, '/admin/#/inicio', '#find'); await p.fill('#find', 'joao'); await expect(p, '#found a:has-text("João Martins")', 'busca rápida'); await check(p, 'gestao-busca-rapida');
+      // Mesmo número com outro nome: pergunta de quem é; depois a gestão confere os cadastros repetidos
+      await p.click('[data-new]:visible'); await p.click('dialog [data-new]'); await p.fill('dialog [name=name]', 'Outra Pessoa'); await p.fill('dialog [name=phone]', '11900000001'); await p.selectOption('dialog [name=serviceId]', 'manutencao'); await p.fill('dialog [name=day]', day); await p.waitForTimeout(400); await p.click('dialog .time >> nth=1'); quiet = true; await p.click('dialog [type=submit]'); await expect(p, '[data-decide]', 'número já cadastrado'); quiet = false; await check(p, 'gestao-numero-repetido'); await p.click('[data-decide] button:has-text("outra pessoa")'); await toast(p, 'Agendado');
+      await goto(p, '/admin/#/clientes/repetidos', '[data-apart]'); await check(p, 'gestao-cadastros-repetidos'); await p.click('[data-apart]'); await expect(p, '#dups .empty', 'par conferido');
       await mais('categorias'); await p.click('[data-k=service]'); await p.fill('dialog [name=name]', 'Categoria nova'); await p.click('dialog [type=submit]'); await expect(p, '#cats :text("Categoria nova")', 'categoria'); await check(p, 'gestao-categorias');
       await mais('servicos'); await expect(p, '#list [data-id]', 'serviços'); await check(p, 'gestao-servicos'); await p.click('#new'); await expect(p, 'dialog [name=price]', 'form serviço'); await p.fill('[name=name]', 'Serviço novo'); await p.click('dialog [type=submit]'); await expect(p, '.error:has-text("preço")', 'preço obrigatório'); await p.fill('[name=price]', '35,50'); await check(p, 'gestao-servico-form'); await p.click('dialog [type=submit]'); await expect(p, '#list :text("R$ 35,50")', 'serviço salvo');
       await mais('produtos'); await expect(p, '#list [data-id]', 'produtos'); await check(p, 'gestao-produtos'); await p.click('#new'); await p.setInputFiles('dialog input[type=file]', { name: 'f.png', mimeType: 'image/png', buffer: png() }); await toast(p, 'Imagem enviada'); await p.fill('[name=name]', 'Produto novo'); await p.fill('[name=price]', '29,90'); await check(p, 'gestao-produto-form'); await p.click('dialog [type=submit]'); await expect(p, '#list img', 'produto com foto');
@@ -152,7 +160,7 @@ async function run(W, browser) {
       const v = await open(); await goto(v, '/', `h1:has-text("Teste ${W}")`); await expect(v, ':text("Serviço novo")', 'serviço novo no agendamento'); await check(v, 'agendamento-cor-clara'); await v.context().close();
       await goto(p, '/equipe/', '.stats'); if (!p.url().includes('/admin/')) say('gestao', 'endereço antigo não leva à Gestão');
       await goto(p, '/admin/#/conta', '#out'); await p.click('#out'); await expect(p, '[data-id]', 'saiu da gestão'); await p.context().close();
-      const r = await open(); await goto(r, '/admin/', '[data-id]'); await r.click('[data-id]:has-text("Júlia")'); await expect(r, '.stats', 'recepção'); if (/Fatur|Previsto|Financeiro|Comiss/.test(await r.innerText('body'))) say('recepção', 'vê valores financeiros'); await check(r, 'recepcao-inicio'); await r.context().close();
+      const r = await open(); await goto(r, '/admin/', '[data-id]'); await r.click('[data-id]:has-text("Júlia")'); await expect(r, '.stats', 'recepção'); if (/Fatur|Realizado no m|Previsto|Financeiro|Comiss/.test(await r.innerText('body'))) say('recepção', 'vê valores financeiros'); await check(r, 'recepcao-inicio'); await r.context().close();
     },
     /* ── Gestão com permissão de colaborador ── */
     async colaborador() {
@@ -167,6 +175,31 @@ async function run(W, browser) {
       await goto(p, '/admin/#/crm', '.next-up'); await goto(p, '/admin/#/financeiro', '.next-up'); // sem permissão: volta ao início
       const st = (await p.context().request.get(`${B}/api/staff/finance`)).status(); if (st !== 403) say('colaborador', `financeiro respondeu ${st}`);
       await p.context().close();
+    },
+    /** Aparência: individual, sem login, por aplicativo, persistente e sem piscar. */
+    async tema() {
+      const p = await open(), theme = (x) => x.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor, document.querySelector('meta[name=theme-color]').content].join()), DARK = ['dark,rgb(16, 18, 22),#181b21', 'dark,rgb(24, 27, 33),#181b21'], LIGHT = ['light,rgb(247, 247, 248),#ffffff', 'light,rgb(255, 255, 255),#ffffff'];
+      const is = async (x, want, what) => { let got; for (let i = 0; i < 20; i++) { got = await theme(x); if (want.includes(got)) return; await x.waitForTimeout(50); } say('tema', `${what}: ${got}`); };
+      await goto(p, '/', '.hero'); await is(p, LIGHT, 'padrão claro'); await p.emulateMedia({ colorScheme: 'dark' }); await is(p, DARK, 'automático acompanha o aparelho');
+      await goto(p, '/#/perfil', '[data-set-theme]'); await p.click('[data-set-theme=light]'); await is(p, LIGHT, 'claro escolhido vence o aparelho'); await p.click('[data-set-theme=dark]'); await p.emulateMedia({ colorScheme: 'light' }); await is(p, DARK, 'escuro escolhido sem login');
+      // Antes da primeira pintura: com o resto da página preso, o tema já está certo
+      await p.route(/\/(site|admin)\/app\.js/, async (r) => { await new Promise((ok) => setTimeout(ok, 400)); await r.continue().catch(() => {}); });
+      await p.reload({ waitUntil: 'commit' }); await p.waitForFunction(() => document.body); if (await p.evaluate(() => document.documentElement.dataset.theme) !== 'dark') say('tema', 'pisca claro ao abrir');
+      await expect(p, '[data-set-theme=dark][aria-pressed=true]', 'escolha mostrada depois de recarregar'); await is(p, DARK, 'mantido ao recarregar');
+      await goto(p, '/admin/', '[data-id]'); await is(p, LIGHT, 'a Gestão tem a própria preferência'); await p.click('[data-id]:has-text("Marina")'); await expect(p, '.stats', 'entrou');
+      await goto(p, '/admin/#/conta', '[data-set-theme]'); await p.click('[data-set-theme=dark]'); await is(p, DARK, 'escuro na Gestão');
+      // A escolha da administradora não muda a de mais ninguém, e sair da conta não apaga a do aparelho
+      const v = await open(); await goto(v, '/', '.hero'); await is(v, LIGHT, 'outro visitante continua no claro'); await v.context().close();
+      await p.click('#out'); await expect(p, '[data-id]', 'saiu'); await p.reload(); await expect(p, '[data-id]', 'entrada'); await is(p, DARK, 'mantido depois de sair');
+      await goto(p, '/#/perfil', '[data-set-theme]'); await p.click('[data-set-theme=auto]'); await is(p, LIGHT, 'de volta ao automático'); await p.reload(); await expect(p, '[data-set-theme=auto][aria-pressed=true]', 'automático lembrado');
+      // Cores de empresa extremas, nas telas em que a cor mais aparece
+      const g = await open(); await goto(g, '/admin/', '[data-id]'); await g.click('[data-id]:has-text("Marina")'); await expect(g, '.stats', 'entrou');
+      for (const c of ['#ffffff', '#fff200', '#000000', '#0a0a2a', '#ff0000', '#00ff66', '#808080']) {
+        const r = await g.context().request.put(`${B}/api/staff/settings`, { data: { brandColor: c }, headers: { Origin: B } }); if (!r.ok()) say('tema', `cor ${c} recusada`);
+        await g.goto(`${B}/admin/#/agenda`); await g.reload(); await expect(g, '.strip', 'agenda'); await check(g, `cor-${c.slice(1)}-gestao`);
+        const x = await open(); await goto(x, '/', '.hero'); await check(x, `cor-${c.slice(1)}-inicio`); await x.click('[data-service=padrao]'); await x.click('[data-pro=any]'); await expect(x, '.time', 'horários'); await x.click('.time >> nth=0'); await check(x, `cor-${c.slice(1)}-horario`); await x.context().close();
+      }
+      await g.context().close(); await p.context().close();
     },
     /** Situações de borda achadas na revisão. */
     async bordas() {
@@ -212,7 +245,7 @@ async function run(W, browser) {
     },
   };
   // Em sequência: cada fluxo usa os dados do servidor desta largura
-  for (const [name, f] of Object.entries(flows)) if (name !== 'bordas' || [390, 1280].includes(W)) try { await f(); } catch (e) { say(name, `fluxo interrompido: ${e.message.replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 12).join(' | ').slice(0, 700)} em ${e.stack.match(/ui\.e2e\.cjs:(\d+)/)?.[1]}`); for (const c of browser.contexts()) if (c.pages().some((x) => x.url().startsWith(B))) { await c.pages()[0].screenshot({ path: join(dir, `falha-${name}.png`) }).catch(() => {}); await c.close(); } }
+  for (const [name, f] of Object.entries(flows)) if (!['bordas', 'tema'].includes(name) || [390, 1280].includes(W)) try { await f(); } catch (e) { say(name, `fluxo interrompido: ${e.message.replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 12).join(' | ').slice(0, 700)} em ${e.stack.match(/ui\.e2e\.cjs:(\d+)/)?.[1]}`); for (const c of browser.contexts()) if (c.pages().some((x) => x.url().startsWith(B))) { await c.pages()[0].screenshot({ path: join(dir, `falha-${name}.png`) }).catch(() => {}); await c.close(); } }
   server.stop();
   console.log(`${W} px: ${n} telas`);
 }

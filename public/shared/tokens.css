@@ -1,18 +1,33 @@
 /* ═══════ DESIGN SYSTEM · tokens ═══════
-   Única fonte de cores, tipos, espaços e raios. O estabelecimento só muda --brand* (via /brand.css);
+   Única fonte de cores, tipos, espaços e raios. O estabelecimento só muda --brand* (via /brand.css, uma versão por tema);
    todo o resto é decisão da equipe de desenvolvimento e vale para os dois aplicativos. */
 @font-face { font-family: Figtree; src: url(/shared/figtree.woff2) format('woff2'); font-weight: 300 900; font-display: swap; }
+:root, [data-theme=light] {
+  color-scheme: light;
+  --bg: #f7f7f8; --surface: #ffffff; --surface-2: #f0f1f3; --line: #e3e5e8; --line-strong: #c9cdd2;      /* fundo, cartões, campos e bordas */
+  --ink: #16181d; --ink-2: #4b5160; --ink-3: #636a77; --placeholder: #747b89;                             /* texto primário, secundário e de apoio */
+  --ok: #17693f; --ok-bg: #e7f5ed; --ok-line: #b9dcc7; --warn: #8a5300; --warn-bg: #fdf3e0; --warn-line: #ecd3a5;
+  --bad: #b42318; --bad-bg: #fdecea; --bad-line: #f0b9b4; --info: #1d4ed8; --info-bg: #eaf0fe; --wa: #128c4b;
+  --bad-solid: #b42318; --on-solid: #ffffff; --toast: #16181d; --track: #858c99; --seg-on: #ffffff;                          /* avisos e chaves com fundo cheio */
+  --overlay: rgba(16, 24, 40, .45); --raised: 0 1px 2px rgba(16, 24, 40, .14); --shadow: 0 8px 24px rgba(16, 24, 40, .12);
+  --plate: transparent;                                                                                    /* base sob logotipos com transparência */
+}
+[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #101216; --surface: #181b21; --surface-2: #242932; --line: #2b313b; --line-strong: #4a5261;
+  --ink: #eceef2; --ink-2: #bcc2cd; --ink-3: #9ca4b2; --placeholder: #8f98a7;
+  --ok: #74d3a0; --ok-bg: #15301f; --ok-line: #2b5a3f; --warn: #f2bd5c; --warn-bg: #33270f; --warn-line: #5f4a1d;
+  --bad: #ff9385; --bad-bg: #3c1c19; --bad-line: #74362f; --info: #9dbcff; --info-bg: #1a2742; --wa: #4fd08b;
+  --bad-solid: #b3362a; --on-solid: #ffffff; --toast: #343b47; --track: #6b7484; --seg-on: #3d4555;
+  --overlay: rgba(0, 0, 0, .62); --raised: 0 1px 2px rgba(0, 0, 0, .5); --shadow: 0 8px 28px rgba(0, 0, 0, .5);
+  --plate: #ffffff;
+}
 :root {
-  --bg: #f7f7f8; --surface: #ffffff; --surface-2: #f0f1f3; --line: #e3e5e8; --line-strong: #c9cdd2;
-  --ink: #16181d; --ink-2: #4b5160; --ink-3: #636a77;
-  --ok: #17693f; --ok-bg: #e7f5ed; --warn: #8a5300; --warn-bg: #fdf3e0; --bad: #b42318; --bad-bg: #fdecea; --info: #1d4ed8; --info-bg: #eaf0fe; --wa: #128c4b;
-  --brand: #2f4a6d; --brand-ink: #ffffff; --brand-strong: #2f4a6d; --brand-soft: #e9efed; --brand-line: #b1c7c0; --brand-hover: #1e5544;
-
   --font: Figtree, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --t-xs: 12px; --t-sm: 14px; --t-md: 16px; --t-lg: 18px; --t-xl: 22px; --t-2xl: 28px; --t-3xl: 40px;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
   --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-full: 999px;
-  --control: 40px; --shadow: 0 8px 24px rgba(16, 24, 40, .12); --ring: 0 0 0 3px var(--brand-line);
+  --control: 40px; --ring: 0 0 0 3px var(--brand-line);
   --nav-h: 0px; --gutter: 32px; --page: 1200px;
   --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
 }

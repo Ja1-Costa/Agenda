@@ -4,7 +4,7 @@ import { api, date, dayOf, debounce, duration, esc, first, maskPhone, priceLabel
 import { icon } from '../../shared/icons.js';
 import { $, $$, avatar, busy, checkbox, closeSheet, empty, fail, failed, field, go, invalid, loading, onSubmit, seg, onSeg, sheet, toast } from '../../shared/ui.js';
 import { hooks, loadCatalog, pro, S, service, store } from '../state.js';
-import { serviceMenu } from './home.js';
+import { jump, serviceMenu } from './home.js';
 
 const blank = () => ({ step: 1, serviceId: null, proId: null, day: null, start: null, move: null, avail: null, hold: null, done: null, form: null });
 let B = blank();
@@ -24,7 +24,7 @@ export function preset({ serviceId, proId, start }) {
   save();
 }
 export function reschedule(b) {
-  B = { ...blank(), serviceId: b.serviceId, proId: pro(b.proId) ? b.proId : 'any', step: 3, move: { id: b.id, start: b.start, price: b.price } };
+  B = { ...blank(), serviceId: b.serviceId, proId: pro(b.proId) ? b.proId : 'any', step: 3, move: { id: b.id, start: b.start, price: b.price, duration: (b.end - b.start) / 60000 } };
   loaded = true;
   save();
   go('agendar');
@@ -99,7 +99,7 @@ async function back() {
 
 function stepService(el) {
   el.innerHTML = S.cat.services.length ? serviceMenu() : `<div class="card">${empty('calendar', 'Nenhum serviço disponível no momento.')}</div>`;
-  el.onclick = (e) => { const b = e.target.closest('[data-service]'); if (!b) return; if (B.serviceId !== b.dataset.service) B = { ...blank(), serviceId: b.dataset.service }; B.step = 2; skipSinglePro(); forward(B.step); };
+  el.onclick = (e) => { if (jump(e)) return; const b = e.target.closest('[data-service]'); if (!b) return; if (B.serviceId !== b.dataset.service) B = { ...blank(), serviceId: b.dataset.service }; B.step = 2; skipSinglePro(); forward(B.step); };
 }
 function stepPro(el) {
   const list = prosOf(B.serviceId);
@@ -113,7 +113,7 @@ function stepPro(el) {
 const isFree = (s) => s.status === 'free' || s.status === 'mine';
 async function loadAvail() {
   const want = `${B.proId}|${B.serviceId}`;
-  const data = await api(`/api/availability?pro=${encodeURIComponent(B.proId)}&service=${encodeURIComponent(B.serviceId)}`);
+  const data = await api(`/api/availability?pro=${encodeURIComponent(B.proId)}&service=${encodeURIComponent(B.serviceId)}${B.move ? `&move=${encodeURIComponent(B.move.id)}` : ''}`);
   if (want !== `${B.proId}|${B.serviceId}`) return false;
   B.avail = data;
   if (B.start && !data.days.some((d) => d.slots.some((s) => s.start === B.start && isFree(s)))) B.start = null;
@@ -129,11 +129,12 @@ async function stepTime(el) {
   times(el); summary();
 }
 function times(el) {
-  const { days } = B.avail, day = days.find((d) => d.date === B.day), slots = (day?.slots || []).filter(isFree);
+  const { days, unverified } = B.avail, day = days.find((d) => d.date === B.day), slots = (day?.slots || []).filter(isFree);
   const groups = [['Manhã', 0, 720], ['Tarde', 720, 1080], ['Noite', 1080, 1440]].map(([l, a, z]) => [l, slots.filter((s) => toMin(s.time) >= a && toMin(s.time) < z)]).filter(([, l]) => l.length);
   const scroll = $('.days', el)?.scrollLeft;
   el.innerHTML = `<div class="stack">
-    ${B.move ? `<div class="notice plain">${icon('info')}<span>Horário atual: ${date.near(dayOf(B.move.start))}, ${timeOf(B.move.start)}. Ele continua seu até você confirmar a troca.</span></div>` : ''}
+    ${B.move ? `<div class="notice plain">${icon('info')}<span>Horário atual: ${date.near(dayOf(B.move.start))}, ${timeOf(B.move.start)}. Ele continua seu até você confirmar a troca, e o valor e a duração combinados não mudam.</span></div>` : ''}
+    ${unverified ? `<div class="notice warn">${icon('info')}<span class="grow">Não conseguimos conferir a agenda de ${B.proId === 'any' ? 'alguns profissionais' : 'quem atende'} agora, por isso alguns horários não aparecem. <button class="link" data-again>Tentar de novo</button></span></div>` : ''}
     <div class="days" role="group" aria-label="Dias">${days.map((d) => { const n = d.slots.filter(isFree).length; return `<button class="day" data-day="${d.date}" aria-pressed="${d.date === B.day}" ${d.closed ? 'disabled' : ''} aria-label="${date.long(d.date)}, ${d.closed ? 'fechado' : n ? `${n} horários` : 'sem horários'}"><small>${date.wd(d.date)}</small><b>${date.num(d.date)}</b><small>${d.closed ? 'Fechado' : n ? date.mon(d.date) : d.slots.length ? 'Lotado' : 'Sem vaga'}</small></button>`; }).join('')}</div>
     ${B.day ? `<h2>${date.long(B.day)}</h2>` : ''}
     ${groups.map(([l, list]) => `<div class="stack tight"><h3 class="small muted">${l}</h3><div class="times">${list.map((s) => `<button class="time" data-start="${s.start}" aria-pressed="${s.start === B.start}">${s.time}</button>`).join('')}</div></div>`).join('')
@@ -145,6 +146,7 @@ function times(el) {
     if (d) { B.day = d.dataset.day; B.start = null; save(); times(el); summary(); }
     if (t) { B.start = Number(t.dataset.start); save(); $$('.time', el).forEach((x) => x.setAttribute('aria-pressed', x === t)); summary(); }
     if (e.target.closest('[data-wait]')) wait();
+    if (e.target.closest('[data-again]')) { B.avail = null; draw(); }
   };
 }
 export const onSlots = debounce(async (proId) => {
@@ -157,12 +159,13 @@ export const onSlots = debounce(async (proId) => {
 
 function summary() {
   const s = service(B.serviceId), p = B.hold ? pro(B.hold.proId) : pro(B.proId), price = B.hold ? B.hold.price : B.move ? B.move.price : s.price;
+  const long = duration(B.hold ? (B.hold.end - B.hold.start) / 60000 : B.move?.duration || s.duration);
   const when = B.start ? `${date.near(dayOf(B.start))}, ${timeOf(B.start)}` : null, who = p?.name || 'Qualquer disponível';
   const button = B.step === 3 ? `<button class="btn primary" data-take ${B.start ? '' : 'disabled'}>Continuar</button>` : `<button class="btn primary" type="submit" form="confirm">${B.move ? 'Confirmar troca' : 'Confirmar'}</button>`;
   const side = $('#side'), bar = $('#bar');
   if (!side) return;
-  side.innerHTML = `<h2>Resumo</h2><dl class="kv"><div><dt>Serviço</dt><dd>${esc(s.name)}</dd></div><div><dt>Duração</dt><dd>${duration(s.duration)}</dd></div><div><dt>Profissional</dt><dd>${esc(who)}</dd></div><div><dt>Quando</dt><dd>${when || 'Escolha o horário'}</dd></div><div><dt>Valor</dt><dd>${priceLabel(price)}</dd></div></dl>${button.replace('btn primary', 'btn primary block')}`;
-  bar.innerHTML = `<div class="grow"><span class="strong">${when || esc(s.name)}</span><span class="small muted">${priceLabel(price)} · ${duration(s.duration)}${p ? ` · ${esc(first(p.name))}` : ''}</span></div>${button}`;
+  side.innerHTML = `<h2>Resumo</h2><dl class="kv"><div><dt>Serviço</dt><dd>${esc(s.name)}</dd></div><div><dt>Duração</dt><dd>${long}</dd></div><div><dt>Profissional</dt><dd>${esc(who)}</dd></div><div><dt>Quando</dt><dd>${when || 'Escolha o horário'}</dd></div><div><dt>Valor</dt><dd>${priceLabel(price)}</dd></div></dl>${button.replace('btn primary', 'btn primary block')}`;
+  bar.innerHTML = `<div class="grow"><span class="strong">${when || esc(s.name)}</span><span class="small muted">${priceLabel(price)} · ${long}${p ? ` · ${esc(first(p.name))}` : ''}</span></div>${button}`;
   $$('[data-take]').forEach((b) => { b.onclick = () => busy(b, take); });
 }
 
@@ -177,7 +180,8 @@ async function take() {
     if (err.code === 'login_required') { S.me = null; return take(); }
     fail(err);
     if (err.code === 'price_changed') { s.price = err.data.price; summary(); }
-    if (['slot_taken', 'unavailable'].includes(err.code)) { B.start = null; B.avail = null; save(); draw(); }
+    if (err.code === 'unavailable') await loadCatalog().catch(() => {}); // o cadastro mudou: mostra o atual
+    if (['slot_taken', 'unavailable', 'external_unknown'].includes(err.code)) { if (err.code !== 'external_unknown') B.start = null; B.avail = null; save(); draw(); }
   }
 }
 
