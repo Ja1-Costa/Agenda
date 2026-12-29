@@ -1,4 +1,4 @@
-// Servidor HTTP: um único backend para o site do cliente e as áreas da equipe (administrador e colaborador).
+// Servidor HTTP: um único backend para os dois aplicativos: Agendamento (cliente) e Gestão (administradores e colaboradores).
 import { config } from './config.js';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -133,6 +133,7 @@ T('PATCH', 'pros/:id', ({ ctx, params, body }) => catalog.savePro(ctx, params.id
 T('GET', 'access', ({ ctx }) => ({ access: catalog.listAccess(ctx) }));
 T('POST', 'access', ({ ctx, body }) => catalog.saveAccess(ctx, null, body));
 T('PATCH', 'access/:id', ({ ctx, params, body }) => catalog.saveAccess(ctx, params.id, body));
+T('GET', 'integrations', ({ ctx }) => { requirePerm(ctx, 'settings.manage'); return { google: { enabled: config.googleEnabled, demo: config.demoMode, callbacks: [...new Set([oauth.callbackUrl('site'), oauth.callbackUrl('staff')])] } }; });
 T('PUT', 'settings', ({ ctx, body }) => catalog.updateSettings(ctx, body));
 T('POST', 'media', ({ ctx, raw }) => media.saveImage(ctx, raw));
 T('GET', 'audit', ({ ctx, query }) => { requirePerm(ctx, 'audit.view'); return { items: listAudit(EST, { before: Number(query.get('before')) || null, limit: 60 }) }; });
@@ -197,7 +198,7 @@ async function file(req, res, rel) {
 
 function manifest(app) {
   const s = getSettings(EST);
-  const base = { site: ['/', s.name, 'site', [['Agendar', '/#/agendar'], ['Meus agendamentos', '/#/agendamentos']]], admin: ['/admin/', `${s.name} · Gestão`, 'equipe', [['Agenda', '/admin/#/agenda'], ['CRM', '/admin/#/crm']]], equipe: ['/equipe/', `${s.name} · Equipe`, 'equipe', [['Minha agenda', '/equipe/#/agenda']]] }[app];
+  const base = { site: ['/', s.name, 'site', [['Agendar', '/#/agendar'], ['Meus horários', '/#/horarios']]], admin: ['/admin/', `${s.name} · Gestão`, 'gestao', [['Agenda', '/admin/#/agenda'], ['CRM', '/admin/#/crm']]] }[app];
   const icons = (size, purpose) => ({ src: `/icons/${base[2]}${purpose ? '-maskable' : ''}-${size}.png`, sizes: `${size}x${size}`, type: 'image/png', ...(purpose ? { purpose } : {}) });
   return {
     id: base[0], start_url: base[0], scope: base[0], name: base[1], short_name: s.name.slice(0, 12), lang: 'pt-BR', display: 'standalone', background_color: '#f7f7f8', theme_color: '#ffffff',
@@ -213,16 +214,15 @@ function serveStatic(req, res, path, host) {
   }
   if (/^\/(shared|icons)\/[\w./-]+$/.test(path) || path === '/sw.js') return file(req, res, path);
   if (path === '/brand.css') return res.writeHead(200, { 'Content-Type': TYPES['.css'], 'Cache-Control': 'no-cache', ...SECURITY }).end(brandCss(getSettings(EST).brandColor));
-  const m = /^\/manifest-(site|admin|equipe)\.webmanifest$/.exec(path);
+  const m = /^\/manifest-(site|admin)\.webmanifest$/.exec(path);
   if (m) return res.writeHead(200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache', ...SECURITY }).end(JSON.stringify(manifest(m[1])));
 
-  const app = /^\/(admin|equipe)(\/.*)?$/.exec(path);
-  if (app) {
-    if (!host.staff) return redirect(res, `${config.adminOrigin}/${app[1]}/`);
-    if (!app[2]) return redirect(res, `/${app[1]}/`);
-    return file(req, res, extname(path) ? path : `/${app[1]}/index.html`);
+  if (/^\/admin(\/|$)/.test(path)) {
+    if (!host.staff) return redirect(res, `${config.adminOrigin}/admin/`);
+    if (path === '/admin') return redirect(res, '/admin/');
+    return file(req, res, extname(path) ? path : '/admin/index.html');
   }
-  if (/^\/painel(\/|$)/.test(path)) return redirect(res, `${host.staff ? '' : config.adminOrigin}/admin/`); // endereço da versão anterior
+  if (/^\/(painel|equipe)(\/|$)/.test(path)) return redirect(res, `${host.staff ? '' : config.adminOrigin}/admin/`); // endereços de versões anteriores
   if (!host.site) return path === '/' ? redirect(res, '/admin/') : text(res, 404, 'Não encontrado');
   if (path.startsWith('/site/')) return file(req, res, path);
   return extname(path) ? text(res, 404, 'Não encontrado') : file(req, res, '/index.html');
@@ -317,7 +317,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
 }
 
 server.listen(config.port, () => {
-  console.log(`Agenda no ar\n  Cliente:       ${config.publicOrigin}/\n  Administrador: ${config.adminOrigin}/admin/\n  Colaborador:   ${config.adminOrigin}/equipe/`);
+  console.log(`Agenda no ar\n  Agendamento: ${config.publicOrigin}/\n  Gestão:      ${config.adminOrigin}/admin/`);
   console.log(`  Modo: ${config.demoMode ? 'DEMONSTRAÇÃO (dados fictícios, login sem senha)' : config.production ? 'produção' : 'desenvolvimento'} · Google: ${config.googleEnabled ? 'configurado' : 'não configurado'} · banco: ${config.dbFile}`);
   if (config.googleEnabled) console.log(`  URIs de redirecionamento no Google Cloud: ${[...new Set([oauth.callbackUrl('site'), oauth.callbackUrl('staff')])].join('  e  ')}`);
   if (!config.demoMode && !config.googleEnabled) console.log('  Ninguém consegue entrar ainda: configure o Google (README) ou use "npm run demo".');

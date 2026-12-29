@@ -1,4 +1,4 @@
-// Meus agendamentos: próximos (remarcar, cancelar) e histórico.
+// Meus horários: próximos (remarcar, cancelar) e histórico.
 import { api, date, dayOf, esc, priceLabel, timeOf, waUrl } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { ask, empty, fail, failed, loading, toast } from '../../shared/ui.js';
@@ -11,10 +11,10 @@ const STATUS = { confirmed: ['ok', 'Confirmado'], completed: ['', 'Realizado'], 
 
 export async function render(el) {
   if (!S.me) {
-    el.innerHTML = `<div class="narrow"><h1>Meus agendamentos</h1><div class="card" style="margin-top:16px">${empty('calendar', 'Entre para ver, remarcar ou cancelar seus horários.', '<button class="btn primary" data-login>Entrar</button>')}</div></div>`;
+    el.innerHTML = `<div class="narrow"><h1>Meus horários</h1><div class="card" style="margin-top:16px">${empty('calendar', 'Entre para ver, remarcar ou cancelar seus horários.', '<button class="btn primary" data-login>Entrar</button>')}</div></div>`;
     return;
   }
-  const page = (inner) => { el.innerHTML = `<div class="narrow stack" style="gap:var(--s4)"><h1>Meus agendamentos</h1>${inner}</div>`; };
+  const page = (inner) => { el.innerHTML = `<div class="narrow stack" style="gap:var(--s4)"><h1>Meus horários</h1>${inner}</div>`; };
   page(loading(2));
   const nav = S.nav; // resposta que chega depois de trocar de tela é descartada
   try { list = (await api('/api/bookings')).bookings; } catch (err) { if (nav !== S.nav) return; if (err.code === 'login_required') { S.me = null; hooks.render(); return; } page(failed(err)); return; }

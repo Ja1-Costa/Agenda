@@ -1,12 +1,12 @@
 /* ═══════ DESIGN SYSTEM · tokens ═══════
    Única fonte de cores, tipos, espaços e raios. O estabelecimento só muda --brand* (via /brand.css);
-   todo o resto é decisão da equipe de desenvolvimento e vale para os três ambientes. */
+   todo o resto é decisão da equipe de desenvolvimento e vale para os dois aplicativos. */
 @font-face { font-family: Figtree; src: url(/shared/figtree.woff2) format('woff2'); font-weight: 300 900; font-display: swap; }
 :root {
   --bg: #f7f7f8; --surface: #ffffff; --surface-2: #f0f1f3; --line: #e3e5e8; --line-strong: #c9cdd2;
   --ink: #16181d; --ink-2: #4b5160; --ink-3: #636a77;
   --ok: #17693f; --ok-bg: #e7f5ed; --warn: #8a5300; --warn-bg: #fdf3e0; --bad: #b42318; --bad-bg: #fdecea; --info: #1d4ed8; --info-bg: #eaf0fe; --wa: #128c4b;
-  --brand: #1f5f4a; --brand-ink: #ffffff; --brand-strong: #1f5f4a; --brand-soft: #e9efed; --brand-line: #b1c7c0; --brand-hover: #1e5544;
+  --brand: #2f4a6d; --brand-ink: #ffffff; --brand-strong: #2f4a6d; --brand-soft: #e9efed; --brand-line: #b1c7c0; --brand-hover: #1e5544;
 
   --font: Figtree, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --t-xs: 12px; --t-sm: 14px; --t-md: 16px; --t-lg: 18px; --t-xl: 22px; --t-2xl: 28px; --t-3xl: 40px;

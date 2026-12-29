@@ -74,12 +74,12 @@ test('corpo acima de 64 KB: 413, com ou sem Content-Length honesto', async () =>
 
 test('campos com tipos errados viram erro de validação, nunca 500', async () => {
   const junk = [null, '', [], {}, 'x', -1, 1e308, true, [[]], { a: 1 }, '\u0000', "'; DROP TABLE bookings; --"];
-  const [slot] = await laterSlots(client, 'rafael', 'corte');
+  const [slot] = await laterSlots(client, 'rafael', 'padrao');
   for (const j of junk) {
-    for (const body of [{ proId: j, serviceId: 'corte', start: slot }, { proId: 'rafael', serviceId: j, start: slot }, { proId: 'rafael', serviceId: 'corte', start: j }]) is4xx(await client.post('/api/holds', body), JSON.stringify(body));
+    for (const body of [{ proId: j, serviceId: 'padrao', start: slot }, { proId: 'rafael', serviceId: j, start: slot }, { proId: 'rafael', serviceId: 'padrao', start: j }]) is4xx(await client.post('/api/holds', body), JSON.stringify(body));
     is4xx(await client.post('/api/bookings', { holdId: j, phone: j }), `bookings ${JSON.stringify(j)}`);
     is4xx(await client.post('/api/waitlist', { serviceId: j, dateFrom: j, dateTo: j, phone: j }), `waitlist ${JSON.stringify(j)}`);
-    is4xx(await owner.post('/api/staff/bookings', { proId: 'rafael', serviceId: 'corte', start: slot, clientId: j, name: j, phone: j }), `equipe ${JSON.stringify(j)}`);
+    is4xx(await owner.post('/api/staff/bookings', { proId: 'rafael', serviceId: 'padrao', start: slot, clientId: j, name: j, phone: j }), `equipe ${JSON.stringify(j)}`);
     is4xx(await owner.post('/api/staff/blocks', { proId: 'rafael', start: j, end: j }), `bloqueio ${JSON.stringify(j)}`);
     is4xx(await owner.patch('/api/staff/pros/rafael', { hours: j === null || typeof j !== 'object' || Array.isArray(j) ? j : { 1: j } }), `horário ${JSON.stringify(j)}`);
   }
@@ -90,7 +90,7 @@ test('parâmetros de consulta absurdos não quebram as telas', async () => {
   const rafa = await staffLogin(server, RAFAEL);
   for (const q of ['1.5', '1e300', 'Infinity', '-1', 'NaN', '', '%00', '9999-99-99', '0000-00-00', '2026-02-31', '%27%22']) {
     for (const path of ['my/history?offset=', 'my/commissions?period=week&date=', 'agenda?days=7&date=']) assert.equal((await rafa.get(`/api/staff/${path}${q}`)).status, 200, path + q);
-    for (const path of ['clients?q=', `clients?limit=${q}&offset=`, 'audit?before=', 'finance?date=', 'crm/returns?limit=', 'slots?pro=rafael&service=corte&date=', 'agenda?pro=', 'categories?kind=']) assert.equal((await owner.get(`/api/staff/${path}${q}`)).status, 200, path + q);
+    for (const path of ['clients?q=', `clients?limit=${q}&offset=`, 'audit?before=', 'finance?date=', 'crm/returns?limit=', 'slots?pro=rafael&service=padrao&date=', 'agenda?pro=', 'categories?kind=']) assert.equal((await owner.get(`/api/staff/${path}${q}`)).status, 200, path + q);
   }
 });
 

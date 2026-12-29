@@ -8,7 +8,7 @@ export const contrast = (a, b) => { const [x, y] = [lum(a) + 0.05, lum(b) + 0.05
 const WHITE = [255, 255, 255], INK = [22, 24, 29];
 
 export function brandVars(color) {
-  const base = rgb(/^#[0-9a-f]{6}$/i.test(color) ? color : '#1f5f4a');
+  const base = rgb(/^#[0-9a-f]{6}$/i.test(color) ? color : '#2f4a6d');
   const ink = contrast(base, WHITE) >= 4.5 ? WHITE : INK;
   // Versão para texto e ícones: escurece até ler bem sobre o fundo claro
   let strong = base;

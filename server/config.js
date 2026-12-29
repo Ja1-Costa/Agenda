@@ -25,7 +25,7 @@ function origin(name, value) {
     if (!/^https?:$/.test(u.protocol) || (u.pathname !== '/' && u.pathname !== '')) throw new Error();
     return u;
   } catch {
-    problems.push(`${name} inválida ("${value}"). Use só protocolo e domínio, ex.: https://barbearia.agenda.com.br`);
+    problems.push(`${name} inválida ("${value}"). Use só protocolo e domínio, ex.: https://empresa.agenda.com.br`);
     return new URL('http://localhost');
   }
 }

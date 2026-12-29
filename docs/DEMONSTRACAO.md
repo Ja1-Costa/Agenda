@@ -1,22 +1,22 @@
-# Checklist de demonstração comercial
+# Roteiro de apresentação
 
 ## Antes
 
-- [ ] `npm run demo` e abrir http://localhost:5173. Para recomeçar do zero, pare o servidor e apague `data/demo.db*`.
+- [ ] `npm run demo`. Agendamento em http://localhost:5173 e Gestão em http://localhost:5173/admin/. Para recomeçar, pare o servidor e apague `data/demo.db*`.
 - [ ] Os dados são gerados na primeira abertura, em torno da data de hoje. Se o banco tiver mais de um dia, recrie-o.
-- [ ] Abrir três janelas: cliente (`/`), administrador (`/admin/`, Marina Prado) e colaborador (`/equipe/`, Rafael Duarte). Admin e colaborador compartilham a sessão da equipe: use uma janela anônima para um deles.
-- [ ] Para celular na mesma rede Wi-Fi: `http://IP-DO-COMPUTADOR:5173`.
-- [ ] Usar o próprio número no cadastro de um cliente, se quiser mostrar o WhatsApp abrindo. Os demais números são fictícios: **não envie mensagens**.
+- [ ] Coloque o nome, o logotipo, a cor e dois ou três serviços do cliente em **Identidade** e **Serviços** antes da reunião. Leva poucos minutos e muda a conversa.
+- [ ] Celular na mesma rede Wi-Fi: `http://IP-DO-COMPUTADOR:5173`.
+- [ ] Os números de WhatsApp são fictícios: **não envie mensagens**. Para mostrar o WhatsApp abrindo, cadastre um cliente com o seu próprio número.
 
 ## Roteiro (10 minutos)
 
-1. **Cliente, no celular.** Preços sem login › Corte › Qualquer profissional › horário › entrar › confirmar.
-2. **Sem horário duplicado.** Em outra janela, escolha o mesmo horário enquanto o contador corre: ele já não está disponível.
-3. **Administrador.** O horário aparece na Agenda sem recarregar. Abra, remarque, mostre dia e semana.
-4. **CRM.** João Martins: volta a cada 30 dias, último há 38, 8 de atraso. *Entrar em contato*, editar, abrir o WhatsApp, registrar o resultado.
-5. **Colaborador.** Rafael vê só a própria agenda. *Concluir* um atendimento e mostrar a comissão.
-6. **Financeiro.** Realizado separado do previsto. Mude uma comissão: o que já foi realizado não muda.
-7. **A marca do cliente.** Configurações › Marca: nome, logotipo e cor. A página do cliente muda na hora.
+1. **Agendamento, no celular.** Serviços e preços sem login › serviço › qualquer disponível › horário › entrar › confirmar.
+2. **Sem horário duplicado.** Em outro aparelho, tente o mesmo horário enquanto o contador corre: ele já não aparece.
+3. **Gestão.** O horário surge na Agenda sem recarregar. Abra, remarque, alterne dia e semana.
+4. **CRM.** João Martins volta a cada 30 dias, o último foi há 38: 8 de atraso. *Chamar*, editar, abrir o WhatsApp e registrar o resultado.
+5. **Colaborador.** Entre na Gestão como Rafael: só a própria agenda. Conclua um atendimento e mostre a comissão.
+6. **Financeiro.** Realizado separado do previsto.
+7. **Identidade.** Mude a cor e o nome: o aplicativo do cliente muda na hora.
 
 ## Não prometa ainda
 

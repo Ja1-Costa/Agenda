@@ -40,7 +40,7 @@ export function intervals(starts) {
 
 /**
  * @param visits    [{ start, serviceId, proId, price }] — atendimentos realizados
- * @param services  Map serviceId → { expected_days }  (null = serviço sem retorno periódico, ex.: tatuagem)
+ * @param services  Map serviceId → { expected_days }  (null = serviço sem retorno periódico)
  * @param rules     { minVisitsForHabit, toleranceDays, dueSoonDays, inactiveDays }
  */
 export function analyze(visits, services, rules, now = Date.now()) {

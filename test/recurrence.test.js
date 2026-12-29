@@ -5,9 +5,9 @@ import { analyze, CLASSES, daysBetween, intervals, median } from '../server/recu
 
 process.env.TZ = 'America/Sao_Paulo';
 const D = (s) => new Date(`${s}T10:00:00`).getTime();
-const services = new Map([['corte', { expected_days: 21, price: 60 }], ['barba', { expected_days: 14, price: 45 }], ['tattoo', { expected_days: null, price: 900 }]]);
+const services = new Map([['padrao', { expected_days: 21, price: 60 }], ['manutencao', { expected_days: 14, price: 45 }], ['avulso', { expected_days: null, price: 900 }]]);
 const rules = { minVisitsForHabit: 3, toleranceDays: 3, dueSoonDays: 7, inactiveDays: 90 }; // os padrões do servidor
-const visits = (dates, serviceId = 'corte', proId = 'rafael') => dates.map((d) => ({ start: D(d), serviceId, proId, price: services.get(serviceId).price }));
+const visits = (dates, serviceId = 'padrao', proId = 'rafael') => dates.map((d) => ({ start: D(d), serviceId, proId, price: services.get(serviceId).price }));
 const EVERY20 = visits(['2026-10-01', '2026-10-21', '2026-11-10', '2026-11-30']);
 
 test('visitas a cada 20 dias → frequência de 20 dias e próxima data prevista', () => {
@@ -41,16 +41,16 @@ test('a situação muda com o tempo, conforme as tolerâncias', () => {
 });
 
 test('sem histórico suficiente usa a frequência esperada do serviço', () => {
-  const a = analyze(visits(['2026-11-20'], 'barba'), services, rules, D('2026-11-25'));
+  const a = analyze(visits(['2026-11-20'], 'manutencao'), services, rules, D('2026-11-25'));
   assert.deepEqual([a.cls, a.interval, a.intervalSource], ['new', 14, 'servico']);
-  assert.equal(analyze(visits(['2026-11-01'], 'barba'), services, rules, D('2026-11-25')).cls, 'overdue');
+  assert.equal(analyze(visits(['2026-11-01'], 'manutencao'), services, rules, D('2026-11-25')).cls, 'overdue');
   assert.equal(analyze(visits(['2026-11-01', '2026-11-06']), services, rules, D('2026-11-08')).intervalSource, 'servico', 'duas visitas ainda não são hábito');
 });
 
-test('serviço sem retorno periódico (tatuagem) não gera atraso nem distorce a frequência', () => {
-  const a = analyze(visits(['2025-03-01', '2026-01-10'], 'tattoo'), services, rules, D('2026-12-01'));
+test('serviço sem retorno periódico não gera atraso nem distorce a frequência', () => {
+  const a = analyze(visits(['2025-03-01', '2026-01-10'], 'avulso'), services, rules, D('2026-12-01'));
   assert.deepEqual([a.cls, a.interval, a.nextExpected, a.daysLate], ['recurring', null, null, 0]);
-  const mix = [...visits(['2026-10-01', '2026-10-21', '2026-11-10']), ...visits(['2026-10-15'], 'tattoo')];
+  const mix = [...visits(['2026-10-01', '2026-10-21', '2026-11-10']), ...visits(['2026-10-15'], 'avulso')];
   assert.equal(analyze(mix, services, rules, D('2026-11-12')).interval, 20);
 });
 

@@ -37,7 +37,7 @@ export function me(ctx) {
   const pro = ctx.staff.pro_id && getPro(EST, ctx.staff.pro_id);
   return {
     pending: null, id: u.id, name: pro?.name || u.name, email: u.email, photo: pro?.photo || null, picture: u.picture, demo: Boolean(u.demo),
-    role: ctx.staff.role, roleLabel: ROLES[ctx.staff.role].label, area: ROLES[ctx.staff.role].area, proId: ctx.staff.pro_id,
+    role: ctx.staff.role, roleLabel: ROLES[ctx.staff.role].label, proId: ctx.staff.pro_id,
     perms: [...ctx.perms], mfa: Boolean(u.totp_enabled), calendar: calendarOf(u),
   };
 }
@@ -50,7 +50,7 @@ export function finishStaffLogin(req, res, user) {
   createSession(req, res, { kind: 'staff', userId: user.id, establishmentId: EST, mfaOk: !user.totp_enabled });
   db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(Date.now(), user.id);
   audit(ctx, 'login', user.email);
-  return { ok: true, area: ROLES[staff.role].area };
+  return { ok: true };
 }
 
 export function logout(req, res) {
@@ -76,7 +76,7 @@ export function demoLogin(req, res, body) {
   if (!user) throw new HttpError(404, 'Conta de demonstração não encontrada');
   const r = finishStaffLogin(req, res, user);
   if (!r.ok) throw new HttpError(403, 'Esta conta não faz parte da equipe', { code: r.reason });
-  return { ok: true, area: r.area };
+  return { ok: true };
 }
 
 /* ── Verificação em duas etapas (TOTP), opcional por pessoa ── */

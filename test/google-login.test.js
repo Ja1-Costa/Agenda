@@ -38,8 +38,8 @@ test('cliente entra, volta para onde estava, continua logado e sai', async () =>
   const { me } = (await b.get('/api/catalog')).data;
   assert.deepEqual([me.name, me.email, me.demo, me.calendar.status], ['Cliente Real', 'cliente@exemplo.com', false, 'none']);
   assert.ok(![...b.jar.values()].some((c) => c.path === '/auth'), 'o cookie da tentativa foi apagado');
-  const [start] = await laterSlots(b, r.rafa, r.corte);
-  assert.equal((await bookOnSite(b, r.rafa, r.corte, start)).status, 'confirmed', 'agenda sem conectar o calendário');
+  const [start] = await laterSlots(b, r.rafa, r.curto);
+  assert.equal((await bookOnSite(b, r.rafa, r.curto, start)).status, 'confirmed', 'agenda sem conectar o calendário');
   assert.equal(google.count('POST', /calendar/), 0);
   await server.restart();
   assert.ok(await loggedIn(b), 'a sessão sobrevive ao reinício do servidor');
@@ -58,14 +58,14 @@ test('destino depois do login: só telas do próprio aplicativo', async () => {
   }
 });
 
-test('equipe: cada papel cai na sua área; quem não é da equipe não entra', async () => {
+test('equipe: todos entram na mesma Gestão, cada um com as suas permissões; quem não é da equipe não entra', async () => {
   assert.equal((await owner.get('/api/staff/me')).data.role, 'owner');
   const again = await googleLogin(google, server.browser(), { email: OWNER_EMAIL, area: 'staff', next: '#/crm' });
   assert.equal(again.location, `${server.base}/admin/?google=ok#/crm`);
   const rafa = server.browser();
-  assert.equal((await googleLogin(google, rafa, { email: 'rafa@exemplo.com', area: 'staff' })).location, `${server.base}/equipe/?google=ok`);
+  assert.equal((await googleLogin(google, rafa, { email: 'rafa@exemplo.com', area: 'staff' })).location, `${server.base}/admin/?google=ok`);
   const me = (await rafa.get('/api/staff/me')).data;
-  assert.deepEqual([me.role, me.area, me.proId, me.name], ['professional', 'equipe', r.rafa, 'Rafa']);
+  assert.deepEqual([me.role, me.perms, me.proId, me.name], ['professional', ['agenda.manage'], r.rafa, 'Rafa']);
   await owner.post('/api/staff/access', { email: 'recepcao@exemplo.com', role: 'receptionist' });
   assert.equal((await googleLogin(google, server.browser(), { email: 'recepcao@exemplo.com', area: 'staff' })).location, `${server.base}/admin/?google=ok`);
 
@@ -208,8 +208,8 @@ test('cadastro feito pela equipe: o e-mail verificado liga a conta; o telefone d
   const userOf = (id) => server.db((d) => d.prepare('SELECT user_id AS u FROM clients WHERE id = ?').get(id).u);
   const b = await enter(server, google, 'fiel@exemplo.com');
   assert.equal(userOf(byMail), (await b.get('/api/catalog')).data.me.id);
-  const other = await enter(server, google, 'esperto@exemplo.com'), [start] = await laterSlots(other, r.rafa, r.corte, 3);
-  await bookOnSite(other, r.rafa, r.corte, start, { phone: tel });
+  const other = await enter(server, google, 'esperto@exemplo.com'), [start] = await laterSlots(other, r.rafa, r.curto, 3);
+  await bookOnSite(other, r.rafa, r.curto, start, { phone: tel });
   assert.equal(userOf(byPhone), null, 'digitar o telefone de alguém não assume o cadastro');
 });
 

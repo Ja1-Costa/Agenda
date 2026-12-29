@@ -208,7 +208,7 @@ const resolveRef = (ref) => (ref ? db.prepare('SELECT * FROM tracking_links WHER
  * Idempotente: repetir a mesma confirmação devolve o mesmo agendamento, sem criar outro.
  */
 export function confirmHold(user, body) {
-  const f = parse(body, { holdId: v.id(), name: v.text(120, { min: 2, label: 'Nome' }), phone: phone(), notes: v.text(1000), placement: v.text(60), size: v.text(30), consent: v.bool() }, { required: ['holdId', 'phone'] });
+  const f = parse(body, { holdId: v.id(), name: v.text(120, { min: 2, label: 'Nome' }), phone: phone(), notes: v.text(1000), consent: v.bool() }, { required: ['holdId', 'phone'] });
   const now = Date.now();
   const convert = () => tx(() => {
     const used = db.prepare('SELECT * FROM used_holds WHERE hold_id = ?').get(f.holdId);
@@ -243,9 +243,9 @@ export function confirmHold(user, body) {
 
     const link = resolveRef(hold.ref_token);
     const id = uid('b_');
-    db.prepare(`INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, client_id, customer_id, client_name, client_phone, client_email, notes, placement, size,
-      start, end, price, channel, created_by, created_at, hold_id, attribution_interaction, attribution_kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'site', ?,?,?,?,?)`)
-      .run(id, EST, pro.id, svc.id, svc.name, user.id, client.id, f.name || user.name, formatPhone(f.phone), user.demo ? null : user.email, f.notes || '', f.placement || '', f.size || '',
+    db.prepare(`INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, client_id, customer_id, client_name, client_phone, client_email, notes,
+      start, end, price, channel, created_by, created_at, hold_id, attribution_interaction, attribution_kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'site', ?,?,?,?,?)`)
+      .run(id, EST, pro.id, svc.id, svc.name, user.id, client.id, f.name || user.name, formatPhone(f.phone), user.demo ? null : user.email, f.notes || '',
         hold.start, hold.end, hold.price, user.id, now, hold.id, link?.interaction_id || null, link ? (link.client_id === client.id ? 'link' : 'link_other') : null);
     const moved = db.prepare("UPDATE slot_units SET kind = 'booking', ref = ?, owner = ?, expires_at = NULL WHERE ref = ?").run(id, user.id, hold.id);
     if (moved.changes !== unitsOf(hold.start, hold.end).length) throw new HttpError(409, TAKEN, { code: 'slot_taken' });
@@ -308,7 +308,8 @@ export function toPublicBooking(b, full) {
     price: b.price, status: b.status, inGoogle: Boolean(b.gcal_client_event),
   };
   if (full) Object.assign(out, {
-    clientName: b.client_name, clientPhone: b.client_phone, customerId: b.customer_id, notes: b.notes, placement: b.placement, size: b.size,
+    clientName: b.client_name, clientPhone: b.client_phone, customerId: b.customer_id, 
+    notes: [b.notes, b.placement, b.size].filter(Boolean).join(' · '), // versões antigas tinham dois campos a mais: viram observação
     channel: b.channel, rescheduleCount: b.reschedule_count, attributed: Boolean(b.attribution_interaction),
   });
   return out;

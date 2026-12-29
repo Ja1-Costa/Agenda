@@ -1,11 +1,11 @@
-// Papéis e permissões da equipe. Toda rota da equipe passa por requirePerm()/proScope() no backend.
+// Papéis e permissões do app de Gestão. O colaborador usa o mesmo app, com acesso só ao que é dele. Toda rota da equipe passa por requirePerm()/proScope() no backend.
 import { HttpError } from './http-error.js';
 
 export const ROLES = {
-  owner: { rank: 4, label: 'Proprietário', area: 'admin' },
-  manager: { rank: 3, label: 'Gerente', area: 'admin' },
-  receptionist: { rank: 2, label: 'Recepção', area: 'admin' },
-  professional: { rank: 1, label: 'Colaborador', area: 'equipe' },
+  owner: { rank: 4, label: 'Proprietário' },
+  manager: { rank: 3, label: 'Gerente' },
+  receptionist: { rank: 2, label: 'Recepção' },
+  professional: { rank: 1, label: 'Colaborador' },
 };
 
 const ALL = ['dashboard.view', 'finance.view', 'agenda.all', 'agenda.manage', 'clients.view', 'clients.edit', 'crm.use', 'crm.templates',

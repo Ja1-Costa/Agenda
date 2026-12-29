@@ -121,7 +121,7 @@ export const getPro = (est, id) => parsePro(db.prepare('SELECT * FROM profession
 export const getServices = (est, all = false) => db.prepare(`SELECT * FROM services WHERE establishment_id = ? ${all ? '' : 'AND active = 1'} ORDER BY sort, name`).all(est).map(parseSvc);
 export const getService = (est, id) => parseSvc(db.prepare('SELECT * FROM services WHERE id = ? AND establishment_id = ?').get(id, est));
 export const getCategories = (est, kind) => db.prepare('SELECT * FROM categories WHERE establishment_id = ? AND kind = ? ORDER BY sort, name').all(est, kind)
-  .map((c) => ({ id: c.id, name: c.name, active: !!c.active, asksDetails: !!c.asks_details, sort: c.sort }));
+  .map((c) => ({ id: c.id, name: c.name, active: !!c.active, sort: c.sort }));
 
 /* ───────────── Configurações ───────────── */
 export const DEFAULT_CRM = {
@@ -138,7 +138,7 @@ export const DEFAULT_SETTINGS = {
   name: 'Meu estabelecimento',
   logo: null,
   cover: null,
-  brandColor: '#1f5f4a',
+  brandColor: '#2f4a6d',
   headline: 'Seu próximo horário a poucos toques.',
   about: 'Escolha o serviço, o profissional e o melhor horário para você.',
   phone: '', whatsapp: '', email: '',

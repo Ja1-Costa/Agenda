@@ -1,47 +1,65 @@
-// Área do ADMINISTRADOR (proprietário, gerente e recepção). Os itens dependem das permissões;
+// Aplicativo de GESTÃO: administradores e colaboradores entram aqui. O menu segue as permissões de cada um;
 // o servidor confere de novo em cada chamada.
 import { esc } from '../shared/core.js';
 import { icon } from '../shared/icons.js';
-import * as account from '../shared/staff/account.js';
-import { api, can, logout, start, T } from '../shared/staff/session.js';
 import { avatar } from '../shared/ui.js';
+import * as account from './account.js';
+import { api, can, logout, start, T } from './session.js';
 import * as agenda from './views/agenda.js';
+import * as categories from './views/categories.js';
 import * as clients from './views/clients.js';
+import * as commissions from './views/commissions.js';
 import * as crm from './views/crm.js';
-import * as dashboard from './views/dashboard.js';
 import * as finance from './views/finance.js';
+import * as home from './views/home.js';
+import * as mine from './views/mine.js';
 import * as products from './views/products.js';
 import * as pros from './views/pros.js';
 import * as services from './views/services.js';
 import * as settings from './views/settings.js';
 
-const catalog = () => can('catalog.manage');
+const has = (p) => () => can(p), own = () => !can('agenda.all');
+/** Celular e tablet: tudo o que não cabe na barra, separado por assunto. */
 const more = {
   render(el) {
-    const item = (href, ico, label, extra = '') => `<li><a class="row" href="${href}" ${extra}>${icon(ico)}<span class="grow"><span class="title">${label}</span></span>${icon('right')}</a></li>`;
-    const list = (names) => names.filter((r) => routes[r].show()).map((r) => item(`#/${r}`, routes[r].icon, routes[r].label)).join('');
-    const manage = list(['servicos', 'produtos', 'colaboradores', 'financeiro', 'configuracoes']);
-    el.innerHTML = `<div class="narrow page" style="gap:16px"><div class="page-head" style="margin:0"><h1>Mais</h1></div>${manage ? `<div class="card"><ul>${manage}</ul></div>` : ''}
-      <div class="card"><ul>${item(`${esc(T.cat.siteUrl)}/`, 'external', 'Ver página de agendamento', 'target="_blank" rel="noopener"')}<li><a class="row" href="#/conta">${avatar(T.me)}<span class="grow"><span class="title">${esc(T.me.name)}</span><span class="small muted">${esc(T.me.roleLabel)}</span></span>${icon('right')}</a></li><li><button class="row" id="out">${icon('logout')}<span class="grow"><span class="title">Sair</span></span></button></li></ul></div></div>`;
+    const item = ([n, r]) => `<li><a class="row slim" href="#/${n}">${icon(r.icon)}<span class="grow">${r.label}</span>${icon('right')}</a></li>`;
+    const groups = T.menu().map(([title, list]) => [title, list.filter(([, r]) => !(typeof r.bottom === 'function' ? r.bottom() : r.bottom))]).filter(([, l]) => l.length);
+    el.innerHTML = `<div class="narrow page"><h1>Mais</h1>
+      ${groups.map(([title, list]) => `<section>${title ? `<h2 class="group">${title}</h2>` : ''}<ul class="card">${list.map(item).join('')}</ul></section>`).join('')}
+      <section><h2 class="group">Conta</h2><ul class="card"><li><a class="row slim" href="#/conta">${avatar(T.me, 'sm')}<span class="grow">${esc(T.me.name)}</span>${icon('right')}</a></li>${can('settings.manage') ? `<li><a class="row slim" href="${esc(T.cat.siteUrl)}/" target="_blank" rel="noopener">${icon('external')}<span class="grow">Abrir página de agendamento</span></a></li>` : ''}<li><button class="row slim" id="out">${icon('logout')}<span class="grow">Sair</span></button></li></ul></section></div>`;
     el.querySelector('#out').onclick = logout;
   },
 };
 
 const routes = {
-  inicio: { view: dashboard, label: 'Dashboard', short: 'Início', icon: 'home', group: 'dia', bottom: true },
-  agenda: { view: agenda, label: 'Agenda', icon: 'calendar', group: 'dia', bottom: true },
-  clientes: { view: clients, label: 'Clientes', icon: 'users', group: 'dia', bottom: true },
-  crm: { view: crm, label: 'CRM', icon: 'whatsapp', group: 'dia', bottom: true, badge: true },
-  servicos: { view: services, label: 'Serviços', icon: 'tag', group: 'gestao', show: catalog },
-  produtos: { view: products, label: 'Produtos', icon: 'box', group: 'gestao', show: catalog },
-  colaboradores: { view: pros, label: 'Colaboradores', icon: 'scissors', group: 'gestao', show: catalog },
-  financeiro: { view: finance, label: 'Financeiro e comissões', icon: 'chart', group: 'gestao', show: () => can('finance.view') },
-  configuracoes: { view: settings, label: 'Configurações', icon: 'settings', group: 'gestao', show: () => can('settings.manage') },
+  inicio: { get view() { return can('dashboard.view') ? home : mine.today; }, label: 'Início', icon: 'home', bottom: true },
+  agenda: { view: agenda, label: 'Agenda', icon: 'calendar', bottom: true },
+  crm: { view: crm, label: 'CRM', icon: 'whatsapp', bottom: true, badge: true, show: has('crm.use') },
+  financeiro: { view: finance, label: 'Financeiro', icon: 'chart', show: has('finance.view') },
+  comissoes: { get view() { return can('finance.view') ? commissions : mine.commissions; }, label: 'Comissões', icon: 'percent', show: () => can('finance.view') || own(), bottom: own },
+  historico: { view: mine.history, label: 'Histórico', icon: 'list', show: own },
+  clientes: { view: clients, label: 'Clientes', icon: 'users', show: has('clients.view') },
+  servicos: { view: services, label: 'Serviços', icon: 'list', show: has('catalog.manage') },
+  produtos: { view: products, label: 'Produtos', icon: 'box', show: has('catalog.manage') },
+  colaboradores: { view: pros, label: 'Colaboradores', icon: 'user', show: has('catalog.manage') },
+  categorias: { view: categories, label: 'Categorias', icon: 'tag', show: has('catalog.manage') },
+  identidade: { view: settings.identity, label: 'Identidade', icon: 'palette', show: has('settings.manage') },
+  horarios: { view: settings.hours, label: 'Horários de funcionamento', icon: 'clock', show: has('settings.manage') },
+  permissoes: { view: settings.access, label: 'Permissões', icon: 'shield', show: has('staff.manage') },
+  integracoes: { view: settings.integrations, label: 'Integrações', icon: 'sync', show: has('settings.manage') },
   mais: { view: more, label: 'Mais', icon: 'more', bottom: true },
   conta: { view: account, label: 'Minha conta', icon: 'user', parent: 'mais' },
 };
 
 /** Contador do CRM: horários liberados com alguém na lista de espera. */
-const badge = async () => { try { T.badge = (await api('waitlist', { app: true })).offers.filter((o) => o.status === 'open').length; T.chrome?.(); } catch { /* sem permissão ou sem rede */ } };
-await start({ area: 'admin', routes, groups: ['dia', 'gestao'], home: { route: 'inicio', account: 'conta' }, onEvent: (ev) => { if (['waitlist', 'bookings'].includes(ev.type)) badge(); } });
+const badge = async () => { if (!can('crm.use')) return; try { T.badge = (await api('waitlist', { app: true })).offers.filter((o) => o.status === 'open').length; T.chrome?.(); } catch { /* sem rede: tenta no próximo aviso */ } };
+await start({
+  routes, onEvent: (ev) => { if (['waitlist', 'bookings'].includes(ev.type)) badge(); },
+  menu: [
+    ['', ['inicio']],
+    ['Gestão', ['agenda', 'crm', 'financeiro', 'comissoes', 'historico']],
+    ['Cadastros', ['clientes', 'servicos', 'produtos', 'colaboradores', 'categorias'], { fold: true, icon: 'grid' }],
+    ['Configurações', ['identidade', 'horarios', 'permissoes', 'integracoes'], { fold: true, icon: 'settings' }],
+  ],
+});
 if (T.me) badge();

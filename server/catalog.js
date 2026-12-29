@@ -51,7 +51,7 @@ export function staffCatalog(ctx) {
 export function listCategories(ctx, kind) { requirePerm(ctx, 'catalog.manage'); return getCategories(EST, kind === 'product' ? 'product' : 'service'); }
 export function saveCategory(ctx, id, body) {
   requirePerm(ctx, 'catalog.manage');
-  const f = parse(body, { kind: v.oneOf(['service', 'product']), name: v.text(40, { min: 2, label: 'Nome' }), active: v.bool(), asksDetails: v.bool() }, { required: id ? [] : ['kind', 'name'] });
+  const f = parse(body, { kind: v.oneOf(['service', 'product']), name: v.text(40, { min: 2, label: 'Nome' }), active: v.bool() }, { required: id ? [] : ['kind', 'name'] });
   const kind = id ? mustExist('categories', id, 'Categoria não encontrada').kind : f.kind;
   if (f.name && getCategories(EST, kind).some((c) => c.id !== id && c.name.toLowerCase() === f.name.toLowerCase())) throw fieldError('name', 'Já existe uma categoria com este nome');
   if (!id) {
@@ -61,7 +61,6 @@ export function saveCategory(ctx, id, body) {
   const patch = {};
   if (f.name) patch.name = f.name;
   if ('active' in f) patch.active = f.active ? 1 : 0;
-  if ('asksDetails' in f) patch.asks_details = f.asksDetails ? 1 : 0;
   setRow('categories', id, patch);
   audit(ctx, 'category.saved', id, patch);
   changed();

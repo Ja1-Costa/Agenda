@@ -65,22 +65,20 @@ export async function callback(req, res, query, hostArea) {
       saveCalendarGrant(user.id, tokens);
       requeueFor(user.id);
       log.info('google.calendar_linked', { user: user.id });
-      return back(res, area, 'agenda_ok', st.next, area === 'staff' ? staffBase(user) : '/');
+      return back(res, area, 'agenda_ok', st.next, area === 'staff' ? '/admin/' : '/');
     }
 
     const user = upsertUser(profile);
     if (area === 'site') { finishSiteLogin(req, res, user); return back(res, 'site', 'ok', st.next); }
     const r = finishStaffLogin(req, res, user);
     if (!r.ok) return fail(r.reason, user.id);
-    return back(res, 'staff', 'ok', st.next, r.area === 'equipe' ? '/equipe/' : '/admin/');
+    return back(res, 'staff', 'ok', st.next, '/admin/');
   } catch (err) {
     if (!(err instanceof GoogleError) && !(err instanceof HttpError)) throw err;
     const code = { invalid_client: 'config', redirect_uri_mismatch: 'config', unauthorized_client: 'config', network: 'sem_resposta', email_unverified: 'email_nao_verificado', account_conflict: 'conflito' }[err.code] || 'falhou';
     return fail(code, err.message);
   }
 }
-
-const staffBase = (user) => (db.prepare("SELECT 1 FROM staff WHERE user_id = ? AND role = 'professional'").get(user.id) ? '/equipe/' : '/admin/');
 
 /** Identidade: o `sub` do Google manda; o e-mail só liga contas que ainda não têm `sub`. Não concede papel nenhum. */
 function upsertUser(p) {

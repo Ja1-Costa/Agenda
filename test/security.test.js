@@ -112,7 +112,7 @@ test('cliente e gestão em endereços separados: cada domínio só serve o que �
     assert.equal((await admin.get('/api/staff/me')).data.role, 'owner');
     site.jar = admin.jar;
     assert.equal((await site.get('/api/staff/me')).status, 404, 'nem com o cookie certo a gestão abre no domínio do cliente');
-    assert.equal((await site.get('/equipe/')).location, `http://gestao.test:${s.port}/equipe/`);
+    assert.equal((await site.get('/equipe/')).location, `http://gestao.test:${s.port}/admin/`);
     assert.equal((await admin.get('/')).location, '/admin/');
     assert.equal((await admin.put('/api/staff/settings', { name: 'Xis' }, { origin: false, headers: { Origin: site.origin } })).status, 403, 'o site do cliente não comanda a gestão');
   } finally { await s.stop(); }
@@ -155,17 +155,17 @@ test('duas etapas: exige o código, não aceita repetição e limita tentativas'
 test('quem segura horários em excesso é freado', async () => {
   const b = await visitor(server);
   let r;
-  for (let i = 0; i < 31; i++) r = await b.post('/api/holds', { proId: 'rafael', serviceId: 'corte', start: 900_000 });
+  for (let i = 0; i < 31; i++) r = await b.post('/api/holds', { proId: 'rafael', serviceId: 'padrao', start: 900_000 });
   assert.equal(r.status, 429);
   assert.equal(r.data.code, 'rate_limited');
 });
 
 test('auditoria registra quem mudou o quê, e só a gestão consulta', async () => {
   const owner = await staffLogin(server, OWNER);
-  await owner.patch('/api/staff/services/corte', { price: 65 });
+  await owner.patch('/api/staff/services/padrao', { price: 65 });
   await owner.post('/api/staff/clients', { name: 'Auditado', phone: phone() });
   const { items } = (await owner.get('/api/staff/audit')).data;
-  const change = items.find((i) => i.action === 'service.updated' && i.target === 'corte');
+  const change = items.find((i) => i.action === 'service.updated' && i.target === 'padrao');
   assert.deepEqual([change.details.priceFrom, change.details.priceTo, change.actor_name], [60, 65, OWNER]);
   for (const action of ['login', 'client.created', 'mfa.enabled']) assert.ok(items.some((i) => i.action === action), action);
   const older = (await owner.get(`/api/staff/audit?before=${items[0].id}`)).data.items;

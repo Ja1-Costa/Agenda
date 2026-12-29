@@ -95,7 +95,7 @@ function V4_SQL() {
     id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('service','product')),
     name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0,
-    asks_details INTEGER NOT NULL DEFAULT 0 -- pede local do corpo e tamanho (ex.: tatuagem)
+    asks_details INTEGER NOT NULL DEFAULT 0 -- sem uso: mantida para bancos de versões anteriores
   );
 
   -- Imagens dentro do banco: um único arquivo para copiar no backup

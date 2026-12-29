@@ -24,14 +24,14 @@ const KEYS = ['realized', 'realizedCount', 'commissions', 'house', 'forecast', '
 
 test('realizado, previsto, em aberto, falta e cancelado ficam cada um no seu lugar', async () => {
   assert.deepEqual(await totals(owner, 'finance', 'month', KEYS), Object.fromEntries(KEYS.map((k) => [k, 0])), 'começa zerado');
-  const done = await make(r.rafa, r.corte, at(-1, '10:00'), 'completed');
+  const done = await make(r.rafa, r.curto, at(-1, '10:00'), 'completed');
   assert.deepEqual([done.commissionPct, done.commissionValue], [50, 30]);
-  await make(r.leo, r.barba, at(-2, '10:00'), 'completed');
-  await make(r.rafa, r.corte, at(-1, '12:00'), 'no_show');
-  await make(r.rafa, r.corte, at(-1, '14:00')); // passou e ninguém deu baixa
-  const c = await make(r.rafa, r.corte, at(-1, '16:00'));
+  await make(r.leo, r.longo, at(-2, '10:00'), 'completed');
+  await make(r.rafa, r.curto, at(-1, '12:00'), 'no_show');
+  await make(r.rafa, r.curto, at(-1, '14:00')); // passou e ninguém deu baixa
+  const c = await make(r.rafa, r.curto, at(-1, '16:00'));
   ok(await owner.post(`/api/staff/bookings/${c.id}/cancel`));
-  await make(r.rafa, r.barba, at(2, '10:00'));
+  await make(r.rafa, r.longo, at(2, '10:00'));
   const want = { realized: 100, realizedCount: 2, commissions: 50, house: 50, forecast: 40, forecastCount: 1, open: 60, openCount: 1, noShow: 1 };
   for (const period of ['month', 'week']) assert.deepEqual(await totals(owner, 'finance', period, KEYS), want, period);
   for (const n of [-1, 2]) for (const period of ['month', 'week']) {
@@ -57,10 +57,10 @@ test('dar baixa move de "em aberto" para "realizado"', async () => {
 });
 
 test('comissão congelada: mudar a regra ou o preço não reescreve o passado, só a previsão', async () => {
-  const b = await make(r.rafa, r.corte, at(-3, '10:00'), 'completed');
+  const b = await make(r.rafa, r.curto, at(-3, '10:00'), 'completed');
   const before = await totals(owner, 'finance', 'month', ['commissions', 'realized']);
   ok(await owner.patch(`/api/staff/pros/${r.rafa}`, { commission: 10 }));
-  ok(await owner.patch(`/api/staff/services/${r.corte}`, { price: 100 }));
+  ok(await owner.patch(`/api/staff/services/${r.curto}`, { price: 100 }));
   assert.deepEqual(await totals(owner, 'finance', 'month', ['commissions', 'realized']), before);
   const items = ok(await rafa.get(`/api/staff/my/commissions?date=${dayKey(day(-3))}`)).items;
   assert.deepEqual([items.find((i) => i.id === b.id).pct, items.find((i) => i.id === b.id).value], [50, 30]);
@@ -68,20 +68,20 @@ test('comissão congelada: mudar a regra ou o preço não reescreve o passado, s
   // Baixa desfeita e refeita mantém a comissão original
   ok(await owner.patch(`/api/staff/bookings/${b.id}`, { status: 'confirmed' }));
   assert.equal(ok(await owner.patch(`/api/staff/bookings/${b.id}`, { status: 'completed' })).commissionValue, 30);
-  const fresh = await make(r.rafa, r.corte, at(-3, '12:00'), 'completed');
+  const fresh = await make(r.rafa, r.curto, at(-3, '12:00'), 'completed');
   assert.deepEqual([fresh.price, fresh.commissionPct, fresh.commissionValue], [100, 10, 10], 'atendimento novo usa a regra nova');
-  ok(await owner.patch(`/api/staff/services/${r.corte}`, { price: 60 }));
+  ok(await owner.patch(`/api/staff/services/${r.curto}`, { price: 60 }));
 });
 
 test('ordem das regras: serviço do colaborador, padrão do colaborador, padrão da casa', async () => {
   ok(await owner.put('/api/staff/settings', { defaultCommission: 25 }));
-  ok(await owner.patch(`/api/staff/pros/${r.leo}`, { commission: 40, commissions: { [r.corte]: 70 } }));
-  assert.equal((await make(r.leo, r.corte, at(-4, '10:00'), 'completed')).commissionPct, 70);
-  assert.equal((await make(r.leo, r.barba, at(-4, '11:00'), 'completed')).commissionPct, 40);
-  ok(await owner.patch(`/api/staff/pros/${r.leo}`, { commission: null, commissions: { [r.corte]: null } }));
-  assert.equal((await make(r.leo, r.corte, at(-4, '13:00'), 'completed')).commissionPct, 25);
+  ok(await owner.patch(`/api/staff/pros/${r.leo}`, { commission: 40, commissions: { [r.curto]: 70 } }));
+  assert.equal((await make(r.leo, r.curto, at(-4, '10:00'), 'completed')).commissionPct, 70);
+  assert.equal((await make(r.leo, r.longo, at(-4, '11:00'), 'completed')).commissionPct, 40);
+  ok(await owner.patch(`/api/staff/pros/${r.leo}`, { commission: null, commissions: { [r.curto]: null } }));
+  assert.equal((await make(r.leo, r.curto, at(-4, '13:00'), 'completed')).commissionPct, 25);
   ok(await owner.patch(`/api/staff/pros/${r.leo}`, { commission: 0 }));
-  assert.deepEqual([(await make(r.leo, r.corte, at(-4, '14:00'), 'completed')).commissionPct], [0], 'zero é uma regra, não "sem regra"');
+  assert.deepEqual([(await make(r.leo, r.curto, at(-4, '14:00'), 'completed')).commissionPct], [0], 'zero é uma regra, não "sem regra"');
 });
 
 test('colaborador desativado mantém a receita passada no financeiro', async () => {
@@ -101,7 +101,7 @@ test('dashboard de hoje: feitos, por vir e pendentes, a qualquer hora do dia', a
   const t0 = +day(0), t1 = +day(1), now = Date.now();
   // Extremos do dia, para valer às 00:05 e às 23:55
   const rows = [['completed', t0, t0, 10], ['confirmed', t0, t0, 20], ['confirmed', t0, now + 10 * MIN, 30], ['confirmed', t1 - 1, t1 + 30 * MIN, 40], ['cancelled', t0, t0, 50], ['no_show', t0, t0, 60]];
-  server.db((d) => rows.forEach(([status, s, e, price], i) => d.prepare("INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, client_name, start, end, price, status, commission_pct, commission_value, created_at) VALUES (?, 'est', ?, ?, 'Corte', 'X', ?,?,?,?,?,?,1)").run(`b_hoje_${i}`, r.rafa, r.corte, s, e, price, status, status === 'completed' ? 50 : null, status === 'completed' ? price / 2 : null)));
+  server.db((d) => rows.forEach(([status, s, e, price], i) => d.prepare("INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, client_name, start, end, price, status, commission_pct, commission_value, created_at) VALUES (?, 'est', ?, ?, 'Curto', 'X', ?,?,?,?,?,?,1)").run(`b_hoje_${i}`, r.rafa, r.curto, s, e, price, status, status === 'completed' ? 50 : null, status === 'completed' ? price / 2 : null)));
   const d = ok(await owner.get('/api/staff/dashboard'));
   assert.deepEqual([d.today.total, d.today.done, d.today.ahead, d.pending], [5, 1, 2, 1], 'cancelado não conta');
   assert.ok(d.today.occupancy >= 0 && d.today.occupancy <= 1);
@@ -118,8 +118,8 @@ test('ocupação desconta intervalos, ausências e bloqueios e nunca passa de 10
   const month = dayKey(day(10)), occ = async () => ok(await owner.get(`/api/staff/finance?date=${month}`)).occupancy;
   const before = await occ();
   assert.ok(before >= 0 && before <= 1);
-  const b = await enter(server, google, 'ocupa@exemplo.com'), slots = (await laterSlots(b, r.rafa, r.barba)).filter((s) => dayKey(s).slice(0, 7) === month.slice(0, 7));
-  const bk = await bookOnSite(b, r.rafa, r.barba, slots[0]);
+  const b = await enter(server, google, 'ocupa@exemplo.com'), slots = (await laterSlots(b, r.rafa, r.longo)).filter((s) => dayKey(s).slice(0, 7) === month.slice(0, 7));
+  const bk = await bookOnSite(b, r.rafa, r.longo, slots[0]);
   assert.ok(await occ() > before);
   ok(await b.del(`/api/bookings/${bk.id}`));
   ok(await owner.patch(`/api/staff/pros/${r.rafa}`, { timeOff: [{ from: dayKey(day(-300)), to: dayKey(day(300)) }] }));

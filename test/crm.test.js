@@ -11,7 +11,7 @@ const ok = (r) => { assert.equal(r.status, 200, JSON.stringify(r.data)); return 
 const card = async (id) => ok(await owner.get(`/api/staff/clients/${id}`));
 const newClient = async (extra = {}) => ok(await owner.post('/api/staff/clients', { name: `Pessoa Teste ${++seq}`, phone: phone(), consent: 'granted', ...extra })).id;
 /** Atendimento gravado direto no banco (a API só aceita os últimos 7 dias). `ago` negativo = futuro. */
-const visit = (client, ago, { status = 'completed', service = 'corte', hour = 10 } = {}) => server.db((d) => {
+const visit = (client, ago, { status = 'completed', service = 'padrao', hour = 10 } = {}) => server.db((d) => {
   const start = +day(-ago) + hour * 3600_000;
   d.prepare("INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, customer_id, client_name, start, end, price, status, created_at) VALUES (?, 'est', 'rafael', ?, ?, ?, 'X', ?,?, 60, ?, ?)").run(`b_crm_${++seq}`, service, service, client, start, start + 45 * MIN, status, start - DAY);
 });
@@ -21,7 +21,7 @@ test('exemplo do João: vinha a cada 30 dias, última visita há 38 → 8 dias d
   const joao = ok(await owner.get('/api/staff/clients?q=Jo%C3%A3o%20Martins')).clients[0];
   assert.deepEqual([joao.cls, joao.interval, joao.intervalSource, joao.daysSince, joao.daysLate, joao.visits], ['overdue', 30, 'historico', 38, 8, 4]);
   assert.equal(dayKey(joao.nextExpected), dayKey(day(-8)));
-  assert.deepEqual([joao.habitualService, joao.habitualPro, joao.contact.ok], ['corte', 'rafael', true]);
+  assert.deepEqual([joao.habitualService, joao.habitualPro, joao.contact.ok], ['padrao', 'rafael', true]);
   assert.ok(await inReturns('overdue', joao.id));
   assert.ok(ok(await owner.get('/api/staff/clients?q=joao%20mart')).total === 1, 'busca sem acento encontra');
 });
@@ -36,8 +36,8 @@ test('sem histórico suficiente vale a frequência do serviço, e isso fica clar
   const none = await newClient();
   assert.deepEqual([(await card(none)).cls, (await card(none)).interval], ['none', null]);
   for (const cls of ['overdue', 'due_soon', 'inactive']) assert.equal(await inReturns(cls, none), undefined);
-  const tattoo = await newClient(); visit(tattoo, 80, { service: 'flash' });
-  assert.deepEqual([(await card(tattoo)).cls, (await card(tattoo)).nextExpected], ['new', null], 'tatuagem não tem retorno periódico');
+  const single = await newClient(); visit(single, 80, { service: 'sessao' });
+  assert.deepEqual([(await card(single)).cls, (await card(single)).nextExpected], ['new', null], 'serviço sem intervalo não tem retorno periódico');
 });
 
 test('cancelado, falta, em aberto e futuro não contam como visita', async () => {
@@ -139,16 +139,16 @@ test('link rastreável: não identifica a pessoa e liga a reserva ao contato', a
   const pub = ok(await server.browser().get(`/api/ref?r=${link[1]}`));
   assert.deepEqual(Object.keys(pub).sort(), ['proId', 'serviceId', 'start', 'valid']);
   assert.deepEqual(ok(await server.browser().get('/api/ref?r=inventado')), { valid: false });
-  const site = await siteLogin(server, 'Ana Ribeiro'), [start] = await laterSlots(site, 'rafael', 'corte');
-  const h = ok(await site.post('/api/holds', { proId: 'rafael', serviceId: 'corte', start, ref: link[1] }));
+  const site = await siteLogin(server, 'Ana Ribeiro'), [start] = await laterSlots(site, 'rafael', 'padrao');
+  const h = ok(await site.post('/api/holds', { proId: 'rafael', serviceId: 'padrao', start, ref: link[1] }));
   const bk = ok(await site.post('/api/bookings', { holdId: h.holdId, phone: phone() }));
   assert.equal((await card(ana.id)).contacts.find((i) => i.id === prep.interactionId).status, 'booked');
   const seen = ok(await owner.get(`/api/staff/agenda?date=${dayKey(start)}&pro=rafael`)).bookings.find((b) => b.id === bk.id);
   assert.equal(seen.attributed, true);
   // Outra pessoa usando o mesmo link agenda normalmente, sem contar como retorno da Ana
   const again = ok(await owner.post('/api/staff/crm/contacts', { clientId: ana.id })), ref = again.message.match(/\?r=([\w-]+)/)[1];
-  const friend = await visitor(server, 'Amiga da Ana'), [s2] = await laterSlots(friend, 'rafael', 'corte', 3);
-  const h2 = ok(await friend.post('/api/holds', { proId: 'rafael', serviceId: 'corte', start: s2, ref }));
+  const friend = await visitor(server, 'Amiga da Ana'), [s2] = await laterSlots(friend, 'rafael', 'padrao', 3);
+  const h2 = ok(await friend.post('/api/holds', { proId: 'rafael', serviceId: 'padrao', start: s2, ref }));
   ok(await friend.post('/api/bookings', { holdId: h2.holdId, phone: phone() }));
   assert.equal(server.db((d) => d.prepare('SELECT status FROM crm_interactions WHERE id = ?').get(again.interactionId).status), 'pending');
 });
@@ -160,8 +160,8 @@ test('resultado do CRM: retorno vem de agendamento de verdade feito depois do co
   ok(await owner.patch(`/api/staff/crm/contacts/${prep.interactionId}`, { status: 'contacted' }));
   const { results: r1 } = ok(await owner.get('/api/staff/crm/returns'));
   assert.deepEqual([r1.contacted - r0.contacted, r1.booked - r0.booked], [1, 0]);
-  const [start] = await laterSlots(server.browser(), 'leo', 'corte', 4);
-  const bk = ok(await owner.post('/api/staff/bookings', { proId: 'leo', serviceId: 'corte', start, clientId: c, interactionId: prep.interactionId }));
+  const [start] = await laterSlots(server.browser(), 'leo', 'padrao', 4);
+  const bk = ok(await owner.post('/api/staff/bookings', { proId: 'leo', serviceId: 'padrao', start, clientId: c, interactionId: prep.interactionId }));
   const { results: r2 } = ok(await owner.get('/api/staff/crm/returns'));
   assert.deepEqual([r2.booked - r1.booked, r2.revenue - r1.revenue], [1, 0], 'marcou, mas ainda não é receita');
   ok(await owner.post(`/api/staff/bookings/${bk.id}/cancel`));
@@ -174,7 +174,7 @@ test('mensagens e regras: a gestão edita e o próximo contato já usa', async (
   const t = templates.find((x) => x.reason === 'recovery');
   ok(await owner.put(`/api/staff/crm/templates/${t.id}`, { body: 'Oi [primeiro_nome], a [empresa] sente sua falta! [desconhecida]' }));
   const c = await newClient({ name: 'Rita Moura' }); visit(c, 45);
-  assert.equal(ok(await owner.post('/api/staff/crm/contacts', { clientId: c })).message, 'Oi Rita, a Navalha & Tinta sente sua falta! [desconhecida]');
+  assert.equal(ok(await owner.post('/api/staff/crm/contacts', { clientId: c })).message, 'Oi Rita, a Empresa Exemplo sente sua falta! [desconhecida]');
   for (const body of ['', 'oi', null, 'x'.repeat(1100)]) assert.equal((await owner.put(`/api/staff/crm/templates/${t.id}`, { body })).status, 400);
   for (const bad of [{ toleranceDays: -1 }, { toleranceDays: '3' }, { minVisitsForHabit: 1 }, { inactiveDays: 5 }, { requireConsent: 'nao' }]) assert.equal((await owner.put('/api/staff/crm/rules', bad)).status, 400);
   const late = await newClient(); visit(late, 40);
@@ -191,8 +191,8 @@ test('cadastro sem duplicidade: o mesmo telefone em outra grafia é o mesmo clie
   assert.deepEqual([dup.status, dup.data.code, dup.data.clientId], [409, 'duplicate', a]);
   const other = await newClient();
   assert.equal((await rec.patch(`/api/staff/clients/${other}`, { phone: '011 98888-7777' })).status, 409);
-  const [start] = await laterSlots(server.browser(), 'leo', 'barba', 5);
-  const bk = ok(await rec.post('/api/staff/bookings', { proId: 'leo', serviceId: 'barba', start, name: 'Fulano', phone: '11988887777', channel: 'telefone' }));
+  const [start] = await laterSlots(server.browser(), 'leo', 'manutencao', 5);
+  const bk = ok(await rec.post('/api/staff/bookings', { proId: 'leo', serviceId: 'manutencao', start, name: 'Fulano', phone: '11988887777', channel: 'telefone' }));
   assert.equal(bk.customerId, a, 'agendamento por telefone reaproveita o cadastro');
   ok(await rec.patch(`/api/staff/clients/${a}`, { notes: 'Alérgico a mentol', email: 'fulano@exemplo.com' }));
   assert.deepEqual([(await card(a)).notes, (await card(a)).phone, (await card(a)).history[0].id], ['Alérgico a mentol', '(11) 98888-7777', bk.id]);
@@ -201,19 +201,19 @@ test('cadastro sem duplicidade: o mesmo telefone em outra grafia é o mesmo clie
 
 test('reserva do site com telefone já cadastrado cai na ficha certa', async () => {
   const tel = phone(), id = await newClient({ name: 'Conhecido da Casa', phone: tel }), b = await visitor(server, 'Conhecido');
-  const [start] = await laterSlots(b, 'rafael', 'barba', 6);
-  const bk = await bookOnSite(b, 'rafael', 'barba', start, { phone: tel });
+  const [start] = await laterSlots(b, 'rafael', 'manutencao', 6);
+  const bk = await bookOnSite(b, 'rafael', 'manutencao', start, { phone: tel });
   assert.ok((await card(id)).history.some((h) => h.id === bk.id));
   assert.equal((await card(id)).name, 'Conhecido da Casa', 'o nome do cadastro não é trocado pelo digitado no site');
 });
 
 /* ── Lista de espera ── */
 test('lista de espera: horário liberado aponta os clientes compatíveis, e a reserva continua passando pela trava', async () => {
-  const [start] = await laterSlots(server.browser(), 'rafael', 'corte', 7), date = dayKey(start);
-  const bk = ok(await rec.post('/api/staff/bookings', { proId: 'rafael', serviceId: 'corte', start, name: 'Vai Cancelar', phone: phone() }));
-  const wait = async (extra = {}) => { const clientId = await newClient(); ok(await rec.post('/api/staff/waitlist', { clientId, serviceId: 'corte', dateFrom: date, dateTo: date, ...extra })); return clientId; };
-  const yes = await wait({ proId: 'rafael' }), any = await wait({ serviceId: 'sobrancelha' });
-  const no = [await wait({ proId: 'leo' }), await wait({ dateFrom: dayKey(day(20)), dateTo: dayKey(day(21)) }), await wait({ timeFrom: '00:00', timeTo: '00:15' }), await wait({ serviceId: 'combo' }).then(() => null), await wait({ serviceId: 'flash' })].filter(Boolean);
+  const [start] = await laterSlots(server.browser(), 'rafael', 'padrao', 7), date = dayKey(start);
+  const bk = ok(await rec.post('/api/staff/bookings', { proId: 'rafael', serviceId: 'padrao', start, name: 'Vai Cancelar', phone: phone() }));
+  const wait = async (extra = {}) => { const clientId = await newClient(); ok(await rec.post('/api/staff/waitlist', { clientId, serviceId: 'padrao', dateFrom: date, dateTo: date, ...extra })); return clientId; };
+  const yes = await wait({ proId: 'rafael' }), any = await wait({ serviceId: 'rapido' });
+  const no = [await wait({ proId: 'leo' }), await wait({ dateFrom: dayKey(day(20)), dateTo: dayKey(day(21)) }), await wait({ timeFrom: '00:00', timeTo: '00:15' }), await wait({ serviceId: 'completo' }).then(() => null), await wait({ serviceId: 'sessao' })].filter(Boolean);
   const cancel = ok(await rec.post(`/api/staff/bookings/${bk.id}/cancel`, { reason: 'Cliente pediu' }));
   assert.ok(cancel.waiting >= 2);
   const offers = async () => ok(await rec.get('/api/staff/waitlist')).offers.filter((o) => o.start === start);
@@ -224,9 +224,9 @@ test('lista de espera: horário liberado aponta os clientes compatíveis, e a re
   const prep = ok(await rec.post('/api/staff/crm/contacts', { clientId: yes, reason: 'slot_freed', offerId: offer.id }));
   assert.equal(ok(await server.browser().get(`/api/ref?r=${prep.message.match(/\?r=([\w-]+)/)[1]}`)).start, start, 'o link já leva ao horário liberado');
   const fast = await visitor(server, 'Cliente Rápido');
-  const h = ok(await fast.post('/api/holds', { proId: 'rafael', serviceId: 'corte', start }));
+  const h = ok(await fast.post('/api/holds', { proId: 'rafael', serviceId: 'padrao', start }));
   assert.equal((await offers()).length, 0, 'horário em reserva some da lista de oportunidades');
-  const book = () => rec.post('/api/staff/bookings', { proId: 'rafael', serviceId: 'corte', start, clientId: yes, offerId: offer.id });
+  const book = () => rec.post('/api/staff/bookings', { proId: 'rafael', serviceId: 'padrao', start, clientId: yes, offerId: offer.id });
   assert.equal((await book()).status, 409);
   await fast.del(`/api/holds/${h.holdId}`);
   assert.equal((await book()).status, 200);
@@ -234,7 +234,7 @@ test('lista de espera: horário liberado aponta os clientes compatíveis, e a re
 });
 
 test('cliente entra na lista pelo site; pedido repetido não duplica; dados inválidos são recusados', async () => {
-  const b = await visitor(server, 'Na Espera'), tel = phone(), ask = { serviceId: 'corte', dateFrom: dayKey(day(3)), dateTo: dayKey(day(5)), phone: tel };
+  const b = await visitor(server, 'Na Espera'), tel = phone(), ask = { serviceId: 'padrao', dateFrom: dayKey(day(3)), dateTo: dayKey(day(5)), phone: tel };
   assert.ok(ok(await b.post('/api/waitlist', ask)).id);
   assert.equal(ok(await b.post('/api/waitlist', ask)).repeated, true);
   const entries = ok(await rec.get('/api/staff/waitlist')).entries.filter((e) => e.clientName === 'Na Espera');

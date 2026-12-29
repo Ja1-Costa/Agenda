@@ -2,7 +2,7 @@
 import { addDays, date, dayOf, debounce, duration, esc, maskPhone, priceLabel, timeOf, todayKey } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, $$, avatar, checkbox, fail, field, invalid, onSubmit, sheet, toast } from '../../shared/ui.js';
-import { api, proOf, svcOf, T } from '../../shared/staff/session.js';
+import { api, proOf, svcOf, T } from '../session.js';
 
 /** Dias + horários livres de um colaborador. Devolve o instante escolhido em get(). */
 function picker(root, { service, pro, day, ignore = '' }) {

@@ -2,9 +2,9 @@
 import { date, dayOf, debounce, esc, money, plural, timeOf } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, $$, avatar, busy, empty, fail, loading } from '../../shared/ui.js';
-import { contact, registerContact } from '../../shared/staff/contact.js';
-import { STATUS } from '../../shared/staff/appointments.js';
-import { api, proOf, svcOf } from '../../shared/staff/session.js';
+import { contact, registerContact } from '../contact.js';
+import { STATUS } from '../appointments.js';
+import { api, proOf, svcOf } from '../session.js';
 import { newBooking } from './booking-form.js';
 import { clientForm } from './client-form.js';
 
@@ -16,7 +16,7 @@ let current = null;
 export async function render(el, id) {
   current = id;
   if (id) return page(el, id);
-  el.innerHTML = `<div class="page" style="gap:16px"><div class="page-head" style="margin:0"><h1>Clientes</h1><button class="btn primary" id="new">${icon('user-plus')} Novo cliente</button></div>
+  el.innerHTML = `<div class="page"><div class="page-head"><h1>Clientes</h1><button class="btn primary" id="new">${icon('plus')} <span>Novo<span class="hide-sm"> cliente</span></span></button></div>
     <div class="search">${icon('search')}<input class="input" type="search" id="q" value="${esc(L.q)}" placeholder="Nome, WhatsApp ou e-mail" aria-label="Buscar clientes" /></div><div class="chips" id="cls"></div><div id="list">${loading(5)}</div></div>`;
   $('#new', el).onclick = () => clientForm(null, (x) => { location.hash = `#/clientes/${x}`; });
   $('#q', el).oninput = debounce((e) => { L.q = e.target.value; load().catch(fail); }, 250);
@@ -53,7 +53,7 @@ async function page(el, id) {
   const c = await api(`clients/${id}`);
   if (current !== id || !$('#view')) return;
   const kv = (l, v) => `<div><dt>${l}</dt><dd>${v}</dd></div>`, why = { granted: ['ok', 'Aceita mensagens'], unknown: ['warn', 'Autorização não registrada'], denied: ['bad', 'Não quer mensagens'] }[c.doNotContact ? 'denied' : c.consent];
-  el.innerHTML = `<div class="page" data-client style="gap:16px"><a class="link" href="#/clientes" style="justify-self:start">${icon('left')} Clientes</a>
+  el.innerHTML = `<div class="page" data-client><a class="link" href="#/clientes" style="justify-self:start">${icon('left')} Clientes</a>
     <div class="card pad stack"><div style="display:flex;gap:16px;align-items:center">${avatar(c, 'lg')}<div class="grow"><h1>${esc(c.name)}</h1><p class="soft">${esc(c.phone || 'Sem WhatsApp')}</p><div class="cluster" style="margin-top:6px"><span class="tag ${CLS[c.cls]}">${esc(c.clsLabel)}</span><span class="tag ${why[0]}">${why[1]}</span></div></div></div>
       <div class="actions"><button class="btn wa wide" data-contact ${c.contact.ok ? '' : 'disabled'}>${icon('whatsapp')} Entrar em contato</button><button class="btn primary" data-book>${icon('calendar')} Agendar</button><button class="btn" data-edit>${icon('edit')} Editar</button></div>
       ${c.contact.ok ? '' : `<p class="small muted">${icon('info')} ${esc(c.contact.why)}.${c.contact.code === 'no_consent' ? ' Pergunte ao cliente e registre em Editar.' : ''}</p>`}</div>

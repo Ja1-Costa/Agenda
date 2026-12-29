@@ -18,31 +18,32 @@ export function seedDemo(db) {
   const now = Date.now(), today = midnight(now), est = 'est';
   const run = (sql, ...a) => db.prepare(sql).run(...a);
 
-  run('INSERT INTO establishments (id, slug, name, created_at) VALUES (?,?,?,?)', est, 'principal', 'Navalha & Tinta', now);
+  run('INSERT INTO establishments (id, slug, name, created_at) VALUES (?,?,?,?)', est, 'principal', 'Empresa Exemplo', now);
   const week = { 0: ['09:00', '15:00'], 1: ['09:00', '20:00'], 2: ['09:00', '20:00'], 3: ['09:00', '20:00'], 4: ['09:00', '20:00'], 5: ['09:00', '21:00'], 6: ['09:00', '18:00'] };
   run("INSERT INTO settings (establishment_id, key, value) VALUES (?, 'app', ?)", est, JSON.stringify({
-    name: 'Navalha & Tinta', brandColor: '#1f5f4a', headline: 'Corte, barba e tattoo com hora marcada.', about: 'Barbearia e estúdio de tatuagem no centro. Escolha o serviço, o profissional e o melhor horário para você.',
-    phone: '(11) 3000-0000', whatsapp: '+5511900000000', email: 'contato@navalhaetinta.example', address: 'Rua das Palmeiras, 120', city: 'São Paulo, SP', instagram: 'https://www.instagram.com/navalhaetinta.example', hours: week,
+    name: 'Empresa Exemplo', headline: 'Agende seu horário', about: 'Escolha o serviço, o profissional e o melhor horário para você.',
+    phone: '(11) 3000-0000', whatsapp: '+5511900000000', email: 'contato@empresa.example', address: 'Avenida Central, 100', city: 'São Paulo, SP', hours: week,
   }));
   DEFAULT_TEMPLATES.forEach((t, i) => run('INSERT INTO message_templates (id, establishment_id, reason, name, body, sort, updated_at) VALUES (?,?,?,?,?,?,?)', uid('t_'), est, t.reason, t.name, t.body, i, now));
 
-  const cats = [['cabelo', 'service', 'Cabelo', 0], ['barba', 'service', 'Barba', 0], ['tatuagem', 'service', 'Tatuagem', 1], ['cuidados', 'product', 'Cuidados com a barba', 0], ['cabelos', 'product', 'Cabelo', 0]];
-  cats.forEach(([id, kind, name, asks], i) => run('INSERT INTO categories (id, establishment_id, kind, name, sort, asks_details) VALUES (?,?,?,?,?,?)', id, est, kind, name, i, asks));
+  // Catálogo neutro de propósito: cada estabelecimento cadastra o seu
+  const cats = [['atendimentos', 'service', 'Atendimentos'], ['sessoes', 'service', 'Sessões'], ['itens', 'product', 'Produtos']];
+  cats.forEach(([id, kind, name], i) => run('INSERT INTO categories (id, establishment_id, kind, name, sort) VALUES (?,?,?,?,?)', id, est, kind, name, i));
   const SERVICES = [
-    ['corte', 'cabelo', 'Corte de cabelo', 45, 60, 30, 'Lavagem, corte na máquina ou tesoura e finalização.'],
-    ['combo', 'cabelo', 'Corte e barba', 75, 95, 30, 'Corte completo e barba com toalha quente.'],
-    ['sobrancelha', 'cabelo', 'Sobrancelha', 15, 20, 21, 'Limpeza na navalha ou na pinça.'],
-    ['barba', 'barba', 'Barba completa', 30, 45, 15, 'Toalha quente, navalha e hidratação.'],
-    ['consulta', 'tatuagem', 'Orçamento de tatuagem', 30, 0, null, 'Conversa sobre a ideia, o local e o tamanho. Sem custo.'],
-    ['flash', 'tatuagem', 'Flash tattoo', 90, 280, null, 'Desenho pronto do catálogo do artista.'],
-    ['media', 'tatuagem', 'Tatuagem autoral', 180, 900, null, 'De 10 a 20 cm, com ajuste do desenho.'],
+    ['padrao', 'atendimentos', 'Atendimento padrão', 45, 60, 30, ''],
+    ['completo', 'atendimentos', 'Atendimento completo', 75, 95, 30, 'Atendimento padrão com itens adicionais.'],
+    ['rapido', 'atendimentos', 'Atendimento rápido', 15, 20, 21, ''],
+    ['manutencao', 'atendimentos', 'Manutenção', 30, 45, 15, 'Entre um atendimento e outro.'],
+    ['avaliacao', 'sessoes', 'Avaliação inicial', 30, 0, null, 'Primeira conversa, sem custo.'],
+    ['sessao', 'sessoes', 'Sessão individual', 90, 280, null, ''],
+    ['projeto', 'sessoes', 'Sessão estendida', 180, 900, null, ''],
   ];
   const svc = Object.fromEntries(SERVICES.map((s) => [s[0], { id: s[0], name: s[2], duration: s[3], price: s[4] }]));
   SERVICES.forEach((s, i) => run('INSERT INTO services (id, establishment_id, category_id, name, duration, price, expected_days, description, sort) VALUES (?,?,?,?,?,?,?,?,?)', s[0], est, s[1], s[2], s[3], s[4], s[5], s[6], i));
   const PROS = [
-    { id: 'rafael', name: 'Rafael Duarte', title: 'Barbeiro', bio: 'Doze anos de navalha. Especialista em degradê e cortes clássicos.', hours: week, breaks: [['12:30', '13:30']], step: 30, services: ['corte', 'combo', 'sobrancelha', 'barba'], pct: 50 },
-    { id: 'leo', name: 'Léo Nogueira', title: 'Barbeiro', bio: 'Cortes modernos, freestyle e pigmentação.', hours: { ...week, 0: null }, breaks: [['14:00', '15:00']], step: 30, services: ['corte', 'combo', 'sobrancelha', 'barba'], pct: 40 },
-    { id: 'bia', name: 'Bia Kuroda', title: 'Tatuadora', bio: 'Fineline, botânico e blackwork delicado.', hours: { ...week, 0: null, 1: null }, breaks: [['13:00', '14:00']], step: 30, services: ['consulta', 'flash', 'media'], pct: 60 },
+    { id: 'rafael', name: 'Rafael Duarte', title: 'Atendimento geral', bio: '', hours: week, breaks: [['12:30', '13:30']], step: 30, services: ['padrao', 'completo', 'rapido', 'manutencao'], pct: 50 },
+    { id: 'leo', name: 'Léo Nogueira', title: 'Atendimento geral', bio: '', hours: { ...week, 0: null }, breaks: [['14:00', '15:00']], step: 30, services: ['padrao', 'completo', 'rapido', 'manutencao'], pct: 40 },
+    { id: 'bia', name: 'Bia Kuroda', title: 'Sessões', bio: '', hours: { ...week, 0: null, 1: null }, breaks: [['13:00', '14:00']], step: 30, services: ['avaliacao', 'sessao', 'projeto'], pct: 60 },
   ];
   const pro = Object.fromEntries(PROS.map((p) => [p.id, p]));
   PROS.forEach((p, i) => {
@@ -50,7 +51,7 @@ export function seedDemo(db) {
     for (const s of p.services) run('INSERT INTO professional_services (pro_id, service_id) VALUES (?,?)', p.id, s);
     run("INSERT INTO commission_rules (pro_id, service_id, percent) VALUES (?, '*', ?)", p.id, p.pct);
   });
-  [['oleo', 'cuidados', 'Óleo para barba 30 ml', 49.9, 'Hidrata e perfuma sem deixar oleoso.'], ['balm', 'cuidados', 'Balm modelador', 54.9, 'Controle leve e toque macio.'], ['pomada', 'cabelos', 'Pomada efeito matte', 45, 'Fixação média, acabamento seco.'], ['shampoo', 'cabelos', 'Shampoo 2 em 1', 39.9, 'Cabelo e barba no dia a dia.']]
+  [['kit', 'itens', 'Kit de manutenção', 49.9, 'Para usar em casa.'], ['essencial', 'itens', 'Item essencial', 39.9, ''], ['vale', 'itens', 'Vale-presente', 100, 'Válido para qualquer serviço.']]
     .forEach((x, i) => run('INSERT INTO products (id, establishment_id, category_id, name, price, description, sort, created_at) VALUES (?,?,?,?,?,?,?,?)', x[0], est, x[1], x[2], x[3], x[4], i, now));
 
   /* ── Contas de demonstração ── */
@@ -110,18 +111,18 @@ export function seedDemo(db) {
   }
   const visits = (c, p, sid, interval, last, count) => { for (let i = count - 1; i >= 0; i--) { const off = last + i * interval; for (let k = 0; k < 4; k++) if (book(c, p, sid, plus(today, -off - k))) break; } };
 
-  // Exemplo clássico: corte a cada 30 dias, último há 38 dias → retorno atrasado em 8 dias
+  // Exemplo clássico: um atendimento a cada 30 dias, último há 38 dias → retorno atrasado em 8 dias
   const joao = client({ name: 'João Martins', consent: 'granted', notes: 'Prefere fim de tarde.' });
-  for (const off of [128, 98, 68, 38]) book(joao, 'rafael', 'corte', plus(today, -off), { status: 'completed' });
+  for (const off of [128, 98, 68, 38]) book(joao, 'rafael', 'padrao', plus(today, -off), { status: 'completed' });
   const cAna = client({ name: 'Ana Ribeiro', userId: ana, consent: 'granted' });
-  visits(cAna, 'leo', 'sobrancelha', 21, 12, 5);
-  book(cAna, 'leo', 'sobrancelha', plus(today, 2), { source: 'site' });
+  visits(cAna, 'leo', 'rapido', 21, 12, 5);
+  book(cAna, 'leo', 'rapido', plus(today, 2), { source: 'site' });
   const cBruno = client({ name: 'Bruno Almeida', userId: bruno, consent: 'granted' });
-  book(cBruno, 'bia', 'consulta', plus(today, -30), { status: 'completed' });
+  book(cBruno, 'bia', 'avaliacao', plus(today, -30), { status: 'completed' });
 
   const late = [], regular = [];
   for (let i = 0; i < 84; i++) {
-    const p = rand() < 0.55 ? 'rafael' : 'leo', sid = pick(['corte', 'corte', 'combo', 'barba']), interval = sid === 'barba' ? int(12, 18) : int(24, 34);
+    const p = rand() < 0.55 ? 'rafael' : 'leo', sid = pick(['padrao', 'padrao', 'completo', 'manutencao']), interval = sid === 'manutencao' ? int(12, 18) : int(24, 34);
     const c = client(), kind = i % 10;
     if (kind < 6) { visits(c, p, sid, interval, int(1, Math.max(2, interval - 9)), int(3, 6)); regular.push(c); } // em dia
     else if (kind === 6) visits(c, p, sid, interval, interval - int(1, 4), 4);                       // retorno próximo
@@ -129,10 +130,10 @@ export function seedDemo(db) {
     else if (kind === 8) visits(c, p, sid, interval, int(110, 150), 3);                              // inativo
     else visits(c, p, sid, interval, int(2, 14), 1);                                                 // novo
   }
-  for (let i = 0; i < 14; i++) { const c = client(); book(c, 'bia', pick(['flash', 'media', 'consulta']), plus(today, -int(2, 80))); }
+  for (let i = 0; i < 14; i++) { const c = client(); book(c, 'bia', pick(['sessao', 'projeto', 'avaliacao']), plus(today, -int(2, 80))); }
 
   // Hoje e próximos dias com movimento, sem lotar
-  for (let d = 0; d <= 9; d++) for (const [p, menu, size] of [['rafael', ['corte', 'combo', 'barba'], 6], ['leo', ['corte', 'combo', 'sobrancelha'], 5], ['bia', ['flash', 'consulta', 'media'], 2]]) {
+  for (let d = 0; d <= 9; d++) for (const [p, menu, size] of [['rafael', ['padrao', 'completo', 'manutencao'], 6], ['leo', ['padrao', 'completo', 'rapido'], 5], ['bia', ['sessao', 'avaliacao', 'projeto'], 2]]) {
     const goal = Math.max(1, Math.round(size * (d < 3 ? 1 : d < 6 ? 0.6 : 0.3)));
     for (let k = 0; k < goal; k++) book(p !== 'bia' && rand() < 0.75 && regular.length ? regular.shift() : client(), p, pick(menu), plus(today, d));
   }
@@ -140,5 +141,5 @@ export function seedDemo(db) {
   for (const b of db.prepare("SELECT id FROM bookings WHERE status = 'completed' AND start >= ? AND start < ? LIMIT 2").all(+plus(today, -1), +today)) run("UPDATE bookings SET status = 'confirmed', completed_at = NULL, commission_pct = NULL, commission_value = NULL WHERE id = ?", b.id);
 
   for (const c of late.slice(0, 2)) run("INSERT INTO crm_interactions (id, establishment_id, client_id, user_id, reason, status, message, result_note, created_at, updated_at, contacted_at) VALUES (?,?,?,?, 'recovery', 'contacted', '', 'Vai ver a agenda e responde.', ?,?,?)", uid('i_'), est, c.id, reception, now - 3 * DAY, now - 3 * DAY, now - 3 * DAY);
-  for (const [c, sid, p, a, b] of [[late[2], 'corte', 'rafael', '09:00', '21:00'], [late[3], 'combo', null, '09:00', '13:00']]) if (c) run('INSERT INTO waitlist (id, establishment_id, client_id, service_id, pro_id, date_from, date_to, time_from, time_to, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)', uid('w_'), est, c.id, sid, p, key(today), key(plus(today, 14)), a, b, reception, now);
+  for (const [c, sid, p, a, b] of [[late[2], 'padrao', 'rafael', '09:00', '21:00'], [late[3], 'completo', null, '09:00', '13:00']]) if (c) run('INSERT INTO waitlist (id, establishment_id, client_id, service_id, pro_id, date_from, date_to, time_from, time_to, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)', uid('w_'), est, c.id, sid, p, key(today), key(plus(today, 14)), a, b, reception, now);
 }

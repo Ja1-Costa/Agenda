@@ -26,7 +26,7 @@ const RULES = {
   'GET crm/returns': FRONT, 'POST crm/contacts': FRONT, 'POST crm/contacts/register': FRONT, 'POST crm/contacts/:id/open': FRONT, 'PATCH crm/contacts/:id': FRONT, 'GET crm/templates': ADMIN, 'PUT crm/templates/:id': ADMIN, 'PUT crm/rules': ADMIN,
   'GET waitlist': FRONT, 'POST waitlist': FRONT, 'DELETE waitlist/:id': FRONT,
   'GET categories': ADMIN, 'POST categories': ADMIN, 'PATCH categories/:id': ADMIN, 'POST services': ADMIN, 'PATCH services/:id': ADMIN, 'GET products': ADMIN, 'POST products': ADMIN, 'PATCH products/:id': ADMIN, 'GET pros': ADMIN, 'POST pros': ADMIN, 'PATCH pros/:id': ADMIN,
-  'GET access': OWNER_ONLY, 'POST access': OWNER_ONLY, 'PATCH access/:id': OWNER_ONLY, 'PUT settings': ADMIN, 'POST media': ADMIN, 'GET audit': ADMIN,
+  'GET access': OWNER_ONLY, 'POST access': OWNER_ONLY, 'PATCH access/:id': OWNER_ONLY, 'PUT settings': ADMIN, 'GET integrations': ADMIN, 'POST media': ADMIN, 'GET audit': ADMIN,
 };
 const PUBLIC = ['GET me', 'GET auth/options', 'POST auth/demo', 'POST auth/logout'];
 
@@ -79,11 +79,11 @@ test('colaborador: só a própria agenda, ficha e comissão', async () => {
   assert.deepEqual([agenda.pros, agenda.bookings], [[], []], 'pedir a agenda do colega não devolve nada');
   const own = (await pro.get('/api/staff/agenda?days=7')).data;
   assert.ok(own.bookings.length && own.bookings.every((b) => b.proId === 'rafael') && own.pros.every((p) => p.id === 'rafael'));
-  assert.equal((await pro.get('/api/staff/slots?pro=leo&service=corte')).status, 403);
+  assert.equal((await pro.get('/api/staff/slots?pro=leo&service=padrao')).status, 403);
   assert.ok((await pro.get('/api/staff/my/history')).data.items.every((b) => b.proId === 'rafael'));
 
-  const [start] = await laterSlots(anon, 'leo', 'corte');
-  const theirs = (await owner.post('/api/staff/bookings', { proId: 'leo', serviceId: 'corte', start, name: 'Cliente do Léo', phone: phone() })).data;
+  const [start] = await laterSlots(anon, 'leo', 'padrao');
+  const theirs = (await owner.post('/api/staff/bookings', { proId: 'leo', serviceId: 'padrao', start, name: 'Cliente do Léo', phone: phone() })).data;
   assert.equal((await pro.patch(`/api/staff/bookings/${theirs.id}`, { status: 'confirmed' })).status, 403);
   assert.equal((await pro.post('/api/staff/blocks', { proId: 'leo', start: start + 60 * MIN, end: start + 75 * MIN })).status, 403);
   const blk = (await owner.post('/api/staff/blocks', { proId: 'leo', start: at(20, '23:00'), end: at(20, '23:15') })).data.id;
@@ -96,7 +96,7 @@ test('colaborador: só a própria agenda, ficha e comissão', async () => {
 
 test('baixa em lote do colaborador não alcança os atendimentos dos colegas', async () => {
   const start = at(-1, '10:00');
-  server.db((d) => { for (const p of ['rafael', 'leo']) d.prepare(`INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, client_name, start, end, price, created_at) VALUES (?, 'est', ?, 'corte', 'Corte', 'X', ?, ?, 60, 1)`).run(`b_lote_${p}`, p, start, start + 45 * MIN); });
+  server.db((d) => { for (const p of ['rafael', 'leo']) d.prepare(`INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, client_name, start, end, price, created_at) VALUES (?, 'est', ?, 'padrao', 'Curto', 'X', ?, ?, 60, 1)`).run(`b_lote_${p}`, p, start, start + 45 * MIN); });
   const status = (p) => server.db((d) => d.prepare('SELECT status FROM bookings WHERE id = ?').get(`b_lote_${p}`).status);
   assert.ok((await pro.post('/api/staff/bookings/close-all')).data.count >= 1);
   assert.deepEqual([status('rafael'), status('leo')], ['completed', 'confirmed']);
@@ -124,11 +124,11 @@ test('acessos: só o proprietário libera; ninguém altera o próprio nem cria o
 test('campo que não existe no esquema é ignorado: ninguém ganha permissão por parâmetro extra', async () => {
   const leo = await staffLogin(server, LEO);
   const before = (await leo.get('/api/staff/me')).data.perms;
-  await owner.patch('/api/staff/pros/leo', { title: 'Barbeiro', role: 'owner', perms_add: ['finance.view'], establishment_id: 'outro', id: 'zzz' });
+  await owner.patch('/api/staff/pros/leo', { title: 'Atendente', role: 'owner', perms_add: ['finance.view'], establishment_id: 'outro', id: 'zzz' });
   assert.deepEqual((await leo.get('/api/staff/me')).data.perms, before);
   assert.ok((await owner.get('/api/staff/pros')).data.pros.some((p) => p.id === 'leo'));
-  const b = await siteLogin(server, 'Bruno Almeida'), [start] = await laterSlots(b, 'rafael', 'corte', 4);
-  const h = (await b.post('/api/holds', { proId: 'rafael', serviceId: 'corte', start, price: 1, user_id: 'x' })).data;
+  const b = await siteLogin(server, 'Bruno Almeida'), [start] = await laterSlots(b, 'rafael', 'padrao', 4);
+  const h = (await b.post('/api/holds', { proId: 'rafael', serviceId: 'padrao', start, price: 1, user_id: 'x' })).data;
   assert.equal(h.price, 60, 'o preço vem do cadastro, não do navegador');
   assert.equal((await b.post('/api/bookings', { holdId: h.holdId, phone: phone(), price: 1, status: 'completed', client_id: 'x' })).data.price, 60);
   assert.ok(dayKey(start));

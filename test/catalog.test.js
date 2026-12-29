@@ -12,8 +12,8 @@ const staffPro = async (id) => (await owner.get('/api/staff/pros')).data.pros.fi
 const ok = (r) => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
 
 test('categoria: criar, renomear, desativar; nome repetido é recusado', async () => {
-  const cat = ok(await owner.post('/api/staff/categories', { kind: 'service', name: 'Estética', asksDetails: true }));
-  assert.deepEqual([cat.name, cat.active, cat.asksDetails], ['Estética', true, true]);
+  const cat = ok(await owner.post('/api/staff/categories', { kind: 'service', name: 'Estética'}));
+  assert.deepEqual([cat.name, cat.active], ['Estética', true]);
   assert.ok(!(await catalog()).categories.some((c) => c.id === cat.id), 'categoria sem serviço não aparece no site');
   const dup = await owner.post('/api/staff/categories', { kind: 'service', name: 'estética' });
   assert.deepEqual([dup.status, Object.keys(dup.data.fields)], [400, ['name']]);
@@ -29,49 +29,49 @@ test('categoria: criar, renomear, desativar; nome repetido é recusado', async (
 });
 
 test('serviço: criar, editar, publicar para os colaboradores certos e desativar sem perder o histórico', async () => {
-  const id = ok(await owner.post('/api/staff/services', { name: 'Corte infantil', description: 'Até 10 anos', categoryId: 'cabelo', price: 45.5, duration: 30, expectedDays: 45, pros: ['rafael'] })).id;
-  assert.deepEqual((await catalog()).services.find((s) => s.id === id), { id, categoryId: 'cabelo', name: 'Corte infantil', description: 'Até 10 anos', duration: 30, price: 45.5 });
+  const id = ok(await owner.post('/api/staff/services', { name: 'Atendimento infantil', description: 'Até 10 anos', categoryId: 'atendimentos', price: 45.5, duration: 30, expectedDays: 45, pros: ['rafael'] })).id;
+  assert.deepEqual((await catalog()).services.find((s) => s.id === id), { id, categoryId: 'atendimentos', name: 'Atendimento infantil', description: 'Até 10 anos', duration: 30, price: 45.5 });
   const b = await visitor(server), [start] = await laterSlots(b, 'rafael', id);
   const bk = await bookOnSite(b, 'rafael', id, start);
-  ok(await owner.patch(`/api/staff/services/${id}`, { price: 50, name: 'Corte kids' }));
+  ok(await owner.patch(`/api/staff/services/${id}`, { price: 50, name: 'Atendimento infantil II' }));
   const edited = (await owner.get('/api/staff/catalog')).data.services.find((s) => s.id === id);
-  assert.deepEqual([edited.price, edited.name, edited.duration, edited.expected_days], [50, 'Corte kids', 30, 45], 'só muda o que foi enviado');
+  assert.deepEqual([edited.price, edited.name, edited.duration, edited.expected_days], [50, 'Atendimento infantil II', 30, 45], 'só muda o que foi enviado');
   ok(await owner.patch(`/api/staff/services/${id}`, { active: false }));
   assert.ok(!(await catalog()).services.some((s) => s.id === id));
   const mine = (await b.get('/api/bookings')).data.bookings.find((x) => x.id === bk.id);
-  assert.deepEqual([mine.status, mine.serviceName, mine.price], ['confirmed', 'Corte infantil', 45.5], 'o agendamento guarda nome e preço da época');
+  assert.deepEqual([mine.status, mine.serviceName, mine.price], ['confirmed', 'Atendimento infantil', 45.5], 'o agendamento guarda nome e preço da época');
   ok(await owner.patch(`/api/staff/services/${id}`, { active: true, pros: [] }));
   assert.ok(!(await catalog()).services.some((s) => s.id === id), 'sem colaborador não há como agendar');
 });
 
 test('preço, duração e retorno: só valores de verdade', async () => {
-  const base = { name: 'Teste', categoryId: 'cabelo', price: 10, duration: 30 };
+  const base = { name: 'Teste', categoryId: 'atendimentos', price: 10, duration: 30 };
   const count = () => server.db((d) => d.prepare('SELECT COUNT(*) AS n FROM services').get().n), before = count();
   for (const price of [null, '', [], '12', -1, -0.01, 'abc', true, {}, 1e9, undefined]) {
     const r = await owner.post('/api/staff/services', { ...base, price });
     assert.equal(r.status, 400, `preço ${JSON.stringify(price)}`);
     assert.ok(r.data.fields.price);
-    if (price !== undefined) assert.equal((await owner.patch('/api/staff/services/corte', { price })).status, 400);
+    if (price !== undefined) assert.equal((await owner.patch('/api/staff/services/padrao', { price })).status, 400);
     if (price !== undefined) assert.equal((await owner.post('/api/staff/products', { name: 'Teste', price })).status, 400, `produto ${JSON.stringify(price)}`);
   }
   for (const duration of [0, 10, 20, 31, 615, '30', null, 30.5]) assert.equal((await owner.post('/api/staff/services', { ...base, duration })).status, 400, `duração ${duration}`);
   for (const expectedDays of [0, -1, 731, 1.5, '30']) assert.equal((await owner.post('/api/staff/services', { ...base, expectedDays })).status, 400, `retorno ${expectedDays}`);
-  assert.equal((await owner.post('/api/staff/services', { ...base, categoryId: 'cuidados' })).status, 400, 'categoria de produto não serve para serviço');
+  assert.equal((await owner.post('/api/staff/services', { ...base, categoryId: 'itens' })).status, 400, 'categoria de produto não serve para serviço');
   assert.equal((await owner.post('/api/staff/services', { ...base, pros: ['ninguem'] })).status, 400);
   assert.equal(count(), before, 'nada foi criado');
-  assert.equal((await catalog()).services.find((s) => s.id === 'corte').price, 60);
-  assert.equal(ok(await owner.patch('/api/staff/services/consulta', { price: 0 })).id, 'consulta', 'grátis é permitido');
+  assert.equal((await catalog()).services.find((s) => s.id === 'padrao').price, 60);
+  assert.equal(ok(await owner.patch('/api/staff/services/avaliacao', { price: 0 })).id, 'avaliacao', 'grátis é permitido');
 });
 
 test('produto: criar com foto, editar, esconder pela categoria e desativar', async () => {
   const photo = ok(await owner.post('/api/staff/media', png(10, 10))).id;
-  const id = ok(await owner.post('/api/staff/products', { name: 'Cera modeladora', description: 'Brilho leve', categoryId: 'cabelos', price: 39.9, photo })).id;
+  const id = ok(await owner.post('/api/staff/products', { name: 'Item novo', description: 'Brilho leve', categoryId: 'itens', price: 39.9, photo })).id;
   const shown = (await catalog()).products.find((p) => p.id === id);
-  assert.deepEqual(shown, { id, name: 'Cera modeladora', description: 'Brilho leve', categoryId: 'cabelos', photo, price: 39.9, active: true });
+  assert.deepEqual(shown, { id, name: 'Item novo', description: 'Brilho leve', categoryId: 'itens', photo, price: 39.9, active: true });
   assert.equal((await owner.post('/api/staff/products', { name: 'Foto falsa', price: 1, photo: 'm_naoexiste' })).status, 400);
-  ok(await owner.patch('/api/staff/categories/cabelos', { active: false }));
+  ok(await owner.patch('/api/staff/categories/itens', { active: false }));
   assert.ok(!(await catalog()).products.some((p) => p.id === id));
-  ok(await owner.patch('/api/staff/categories/cabelos', { active: true }));
+  ok(await owner.patch('/api/staff/categories/itens', { active: true }));
   ok(await owner.patch(`/api/staff/products/${id}`, { active: false }));
   assert.ok(!(await catalog()).products.some((p) => p.id === id));
   assert.equal((await owner.get('/api/staff/products')).data.products.find((p) => p.id === id).active, false, 'continua no cadastro');
@@ -79,26 +79,26 @@ test('produto: criar com foto, editar, esconder pela categoria e desativar', asy
 
 test('colaborador: horário, intervalo, ausência, comissão, serviços e e-mail', async () => {
   const id = ok(await owner.post('/api/staff/pros', {
-    name: 'Nina Paz', title: 'Barbeira', bio: 'Navalha e tesoura', email: 'Nina@Exemplo.com', services: ['corte', 'barba'], slotStep: 15,
-    hours: { ...ALL_DAY, 0: null }, breaks: [['12:00', '13:00']], commission: 45, commissions: { barba: 55 }, timeOff: [{ from: dayKey(day(4)), to: dayKey(day(6)), reason: 'Férias' }],
+    name: 'Nina Paz', title: 'Especialista', bio: 'Atende com calma', email: 'Nina@Exemplo.com', services: ['padrao', 'manutencao'], slotStep: 15,
+    hours: { ...ALL_DAY, 0: null }, breaks: [['12:00', '13:00']], commission: 45, commissions: { manutencao: 55 }, timeOff: [{ from: dayKey(day(4)), to: dayKey(day(6)), reason: 'Férias' }],
   })).id;
   const p = await staffPro(id);
-  assert.deepEqual([p.email, p.commission, p.commissions, p.breaks, p.slot_step, p.timeOff[0].reason], ['nina@exemplo.com', 45, { barba: 55 }, [['12:00', '13:00']], 15, 'Férias']);
+  assert.deepEqual([p.email, p.commission, p.commissions, p.breaks, p.slot_step, p.timeOff[0].reason], ['nina@exemplo.com', 45, { manutencao: 55 }, [['12:00', '13:00']], 15, 'Férias']);
   assert.deepEqual([p.role, p.canLogin, p.lastLoginAt], ['professional', true, null]);
-  const { days } = (await anon.get(`/api/availability?pro=${id}&service=corte`)).data;
+  const { days } = (await anon.get(`/api/availability?pro=${id}&service=padrao`)).data;
   for (const d of days) {
     const off = [4, 5, 6].some((n) => dayKey(day(n)) === d.date), sunday = new Date(`${d.date}T12:00`).getDay() === 0;
     assert.equal(d.closed, off || sunday, d.date);
-    assert.ok(d.slots.every((s) => s.time < '11:16' || s.time >= '13:00'), 'corte de 45 min não invade o intervalo');
+    assert.ok(d.slots.every((s) => s.time < '11:16' || s.time >= '13:00'), 'atendimento de 45 min não invade o intervalo');
   }
   // Campo não enviado não muda; ausência removida reabre os dias
-  ok(await owner.patch(`/api/staff/pros/${id}`, { timeOff: [], commissions: { barba: null } }));
+  ok(await owner.patch(`/api/staff/pros/${id}`, { timeOff: [], commissions: { manutencao: null } }));
   const q = await staffPro(id);
-  assert.deepEqual([q.title, q.commission, q.commissions, q.timeOff], ['Barbeira', 45, {}, []]);
+  assert.deepEqual([q.title, q.commission, q.commissions, q.timeOff], ['Especialista', 45, {}, []]);
 
   const bad = [
     { hours: { 1: ['18:00', '09:00'] } }, { hours: { 1: ['09:00', '09:00'] } }, { hours: { 1: ['09:10', '18:00'] } }, { hours: { 1: ['9h', '18h'] } }, { hours: [] }, { hours: null }, { breaks: [['13:00', '12:00']] }, { breaks: 'x' }, { slotStep: 10 },
-    { commission: 101 }, { commission: -1 }, { commission: '40' }, { commissions: { barba: 200 } }, { commissions: { naoexiste: 10 } }, { services: ['naoexiste'] }, { services: 'corte' }, { email: 'sem-arroba' },
+    { commission: 101 }, { commission: -1 }, { commission: '40' }, { commissions: { manutencao: 200 } }, { commissions: { naoexiste: 10 } }, { services: ['naoexiste'] }, { services: 'padrao' }, { email: 'sem-arroba' },
     { timeOff: [{ from: '2027-02-31', to: '2027-03-01' }] }, { timeOff: [{ from: '2027-03-02', to: '2027-03-01' }] }, { timeOff: [null] }, { name: '' }, { photo: 'm_nada' }, { active: 'sim' },
   ];
   for (const body of bad) assert.equal((await owner.patch(`/api/staff/pros/${id}`, body)).status, 400, JSON.stringify(body));
@@ -108,9 +108,9 @@ test('colaborador: horário, intervalo, ausência, comissão, serviços e e-mail
 });
 
 test('mudar o expediente avisa quantos atendimentos futuros ficaram de fora, sem desmarcar ninguém', async () => {
-  const id = ok(await owner.post('/api/staff/pros', { name: 'Temporário', hours: ALL_DAY, breaks: [], services: ['corte'] })).id;
-  const b = await visitor(server), slots = await laterSlots(b, id, 'corte', 3);
-  const bk = await bookOnSite(b, id, 'corte', slots[0]);
+  const id = ok(await owner.post('/api/staff/pros', { name: 'Temporário', hours: ALL_DAY, breaks: [], services: ['padrao'] })).id;
+  const b = await visitor(server), slots = await laterSlots(b, id, 'padrao', 3);
+  const bk = await bookOnSite(b, id, 'padrao', slots[0]);
   assert.equal(ok(await owner.patch(`/api/staff/pros/${id}`, { title: 'Novo título' })).conflicts, 0);
   const date = dayKey(slots[0]);
   assert.equal(ok(await owner.patch(`/api/staff/pros/${id}`, { timeOff: [{ from: date, to: date }] })).conflicts, 1);
@@ -124,7 +124,7 @@ test('desativar colaborador: some do site e perde o acesso, mas o histórico e a
   assert.ok(past > 0);
   ok(await owner.patch('/api/staff/pros/rafael', { active: false }));
   assert.ok(!(await catalog()).pros.some((p) => p.id === 'rafael'));
-  assert.equal((await anon.get('/api/availability?pro=rafael&service=corte')).status, 409);
+  assert.equal((await anon.get('/api/availability?pro=rafael&service=padrao')).status, 409);
   assert.equal(await signedIn(rafa), false, 'a sessão aberta cai na hora');
   assert.ok(!(await anon.get('/api/staff/auth/options')).data.demoUsers.some((u) => u.name === RAFAEL));
   assert.ok((await owner.get('/api/staff/agenda?days=7')).data.pros.some((p) => p.id === 'rafael'), 'atendimentos já marcados continuam na agenda');
@@ -179,17 +179,17 @@ test('personalização aparece no site na hora, inclusive no aplicativo instalad
   const logo = ok(await owner.post('/api/staff/media', png(64, 64))).id;
   const cover = ok(await owner.post('/api/staff/media', jpeg(800, 300))).id;
   ok(await owner.put('/api/staff/settings', {
-    name: 'Barbearia do Teste', logo, cover, brandColor: '#AB12CD', headline: 'Hora marcada', about: 'Sobre nós', phone: '(11) 3333-0000', whatsapp: '(11) 98888-7766', email: 'oi@teste.com',
-    address: 'Rua A, 1', city: 'Campinas, SP', mapUrl: 'https://maps.example.com/x', instagram: '@barbearia.teste', facebook: 'https://facebook.com/teste', tiktok: 'teste', website: 'https://teste.com', hours: { 1: ['08:00', '12:00'] },
+    name: 'Empresa do Teste', logo, cover, brandColor: '#AB12CD', headline: 'Hora marcada', about: 'Sobre nós', phone: '(11) 3333-0000', whatsapp: '(11) 98888-7766', email: 'oi@teste.com',
+    address: 'Rua A, 1', city: 'Campinas, SP', mapUrl: 'https://maps.example.com/x', instagram: '@empresa.teste', facebook: 'https://facebook.com/teste', tiktok: 'teste', website: 'https://teste.com', hours: { 1: ['08:00', '12:00'] },
   }));
   const { settings: s } = await catalog();
-  assert.deepEqual([s.name, s.logo, s.cover, s.brandColor, s.headline, s.whatsapp], ['Barbearia do Teste', logo, cover, '#ab12cd', 'Hora marcada', '+5511988887766']);
-  assert.deepEqual([s.instagram, s.facebook, s.tiktok], ['https://www.instagram.com/barbearia.teste', 'https://facebook.com/teste', 'https://www.tiktok.com/@teste']);
+  assert.deepEqual([s.name, s.logo, s.cover, s.brandColor, s.headline, s.whatsapp], ['Empresa do Teste', logo, cover, '#ab12cd', 'Hora marcada', '+5511988887766']);
+  assert.deepEqual([s.instagram, s.facebook, s.tiktok], ['https://www.instagram.com/empresa.teste', 'https://facebook.com/teste', 'https://www.tiktok.com/@teste']);
   assert.deepEqual([s.hours[1], s.hours[2]], [['08:00', '12:00'], null]);
-  assert.equal((await anon.get('/manifest-site.webmanifest')).data.name, 'Barbearia do Teste');
-  assert.equal((await anon.get('/api/staff/auth/options')).data.name, 'Barbearia do Teste');
+  assert.equal((await anon.get('/manifest-site.webmanifest')).data.name, 'Empresa do Teste');
+  assert.equal((await anon.get('/api/staff/auth/options')).data.name, 'Empresa do Teste');
   ok(await owner.put('/api/staff/settings', { logo: null, website: '' }));
-  assert.deepEqual([(await catalog()).settings.logo, (await catalog()).settings.name], [null, 'Barbearia do Teste']);
+  assert.deepEqual([(await catalog()).settings.logo, (await catalog()).settings.name], [null, 'Empresa do Teste']);
 });
 
 test('configurações inválidas são recusadas com o campo apontado', async () => {
@@ -205,7 +205,7 @@ test('o catálogo público não carrega nada interno', async () => {
   await owner.put('/api/staff/settings', { defaultCommission: 37 });
   const text = JSON.stringify(await catalog());
   for (const word of ['ommission', 'crm', 'minVisits', 'toleranceDays', 'establishment_id', 'expected', 'slot_step', 'email":"rafael', 'nina@', 'timeOff', 'breaks', '"perms', '"role"']) assert.ok(!text.includes(word), `vazou: ${word}`);
-  const av = JSON.stringify((await anon.get('/api/availability?pro=leo&service=corte')).data);
+  const av = JSON.stringify((await anon.get('/api/availability?pro=leo&service=padrao')).data);
   assert.ok(!/client|owner|kind|user/i.test(av), 'a disponibilidade só diz livre ou ocupado');
   // Quem não gerencia o catálogo recebe a versão enxuta na área da equipe
   const rec = await staffLogin(server, 'Júlia Reis');
@@ -215,10 +215,10 @@ test('o catálogo público não carrega nada interno', async () => {
 
 test('horário de atendimento registrado com o nome do serviço mesmo depois de renomear', async () => {
   const start = at(-2, '10:00');
-  const id = ok(await owner.post('/api/staff/pros', { name: 'Histórico', hours: ALL_DAY, breaks: [], services: ['barba'] })).id;
-  const bk = ok(await owner.post('/api/staff/bookings', { proId: id, serviceId: 'barba', start, name: 'Cliente Antigo', phone: phone() }));
-  ok(await owner.patch('/api/staff/services/barba', { name: 'Barba premium' }));
+  const id = ok(await owner.post('/api/staff/pros', { name: 'Histórico', hours: ALL_DAY, breaks: [], services: ['manutencao'] })).id;
+  const bk = ok(await owner.post('/api/staff/bookings', { proId: id, serviceId: 'manutencao', start, name: 'Cliente Antigo', phone: phone() }));
+  ok(await owner.patch('/api/staff/services/manutencao', { name: 'Manutenção premium' }));
   const agenda = (await owner.get(`/api/staff/agenda?date=${dayKey(start)}&pro=${id}`)).data;
-  assert.equal(agenda.bookings.find((b) => b.id === bk.id).serviceName, 'Barba completa');
-  assert.equal(await slotStatus(anon, id, 'barba', start), undefined, 'o passado não é oferecido');
+  assert.equal(agenda.bookings.find((b) => b.id === bk.id).serviceName, 'Manutenção');
+  assert.equal(await slotStatus(anon, id, 'manutencao', start), undefined, 'o passado não é oferecido');
 });

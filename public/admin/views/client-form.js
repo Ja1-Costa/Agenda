@@ -1,7 +1,7 @@
 // Cadastro de cliente (novo e edição).
 import { maskPhone } from '../../shared/core.js';
 import { $, field, onSubmit, sheet, toast } from '../../shared/ui.js';
-import { api } from '../../shared/staff/session.js';
+import { api } from '../session.js';
 
 export function clientForm(c, onDone) {
   const s = sheet({

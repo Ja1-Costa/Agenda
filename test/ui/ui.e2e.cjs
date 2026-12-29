@@ -1,6 +1,6 @@
-// Validação em navegador real dos três ambientes, em 7 larguras.
+// Validação em navegador real dos dois aplicativos (Agendamento e Gestão), em 7 larguras.
 // Uso: npm run test:ui   [UI_WIDTHS=360,1280]   Capturas e relatório em test-results/ui/.
-// Em cada largura: fluxos completos (cliente, administrador, colaborador) conferindo o CONTEÚDO das telas,
+// Em cada largura: fluxos completos (cliente, administrador, recepção e colaborador) conferindo o CONTEÚDO das telas,
 // e, em toda tela: rolagem horizontal, texto cortado em botões, alvos de toque < 44 px, janelas maiores que
 // a tela, contraste (WCAG AA) e erros no console.
 const { chromium } = require('playwright');
@@ -43,7 +43,7 @@ function audit([touch, W]) {
   for (const el of root.querySelectorAll('button, a[href], input, select, textarea')) {
     const r = vis(el);
     if (!r) continue;
-    const box = (el.closest('label, .with-prefix, .search') || el).getBoundingClientRect();
+    const box = (el.closest('label, .with-prefix, .search') || (el.matches('.who') && el.closest('li')) || el).getBoundingClientRect();
     if (touch && !el.closest('p, .notice, td, dd') && (box.height < 43.5 || box.width < 43.5)) out.push(`alvo pequeno ${name(el)} ${Math.round(box.width)}×${Math.round(box.height)}`);
     if (/^(BUTTON|A)$/.test(el.tagName) && el.scrollWidth > el.clientWidth + 1 && !el.matches('.wev, .ev') && getComputedStyle(el).overflow !== 'visible') out.push(`texto cortado ${name(el)}`);
     if (!el.matches('a, button') && !el.labels?.length && !el.getAttribute('aria-label') && el.type !== 'hidden') out.push(`campo sem rótulo ${name(el)}`);
@@ -92,62 +92,79 @@ async function run(W, browser) {
   const goto = async (p, path, sel) => { await p.goto(`${B}${path}`); await expect(p, sel, path); };
   const toast = async (p, text) => expect(p, `.toast:has-text("${text}")`, `aviso "${text}"`);
   const flows = {
-    async cliente() {
+    /* ── APP DE AGENDAMENTO ── */
+    async agendamento() {
       const p = await open();
-      await goto(p, '/', '.hero h1'); await check(p, 'cliente-inicio');
-      if (/admin|financeiro|comiss|dashboard/i.test(await p.innerText('body'))) say('cliente', 'texto interno visível para o consumidor');
-      await p.click('[data-service=corte]'); await expect(p, '[data-pro=any]', 'profissional'); await check(p, 'cliente-profissional');
-      await p.click('[data-pro=any]'); await expect(p, '.time', 'horários'); await p.click('.day:not(:disabled):not([aria-pressed=true]) >> nth=2'); await p.click('.time >> nth=0'); await check(p, 'cliente-horario');
-      await p.click('[data-take]:visible'); await expect(p, '#dn', 'login'); await check(p, 'cliente-login');
+      await goto(p, '/', '.hero h1'); await check(p, 'agendamento-inicio');
+      const text = await p.innerText('body');
+      if (/admin|gest[ãa]o|financeiro|comiss|dashboard|crm/i.test(text)) say('agendamento', 'texto interno visível para o cliente');
+      if (/navalha|barb|tatu|cabelo/i.test(text + await p.title())) say('agendamento', 'sobrou texto de segmento');
+      for (const s of ['Serviços', 'Profissionais', 'Produtos', 'Contato']) await p.locator(`h2:has-text("${s}")`).scrollIntoViewIfNeeded(); await check(p, 'agendamento-inicio-fim');
+      await goto(p, '/#/agendar', '[data-service]'); await check(p, 'agendamento-1-servico'); await p.click('[data-service=padrao]'); await expect(p, '[data-pro=any]', 'profissional'); await check(p, 'agendamento-2-profissional');
+      await p.click('[data-pro=any]'); await expect(p, '.time', 'horários sem login'); await p.click('.day:not(:disabled):not([aria-pressed=true]) >> nth=2'); await p.click('.time >> nth=0'); await check(p, 'agendamento-3-horario');
+      await p.click('[data-take]:visible'); await expect(p, '#dn', 'login só na confirmação'); await check(p, 'agendamento-entrar');
       await p.fill('#dn', 'Paula Teste'); await p.click('dialog [type=submit]'); await expect(p, '#count b', 'reserva');
+      if (await p.locator('[name=placement], [name=size]').count()) say('agendamento', 'campo de segmento específico na confirmação');
       await p.click('[form=confirm]:visible'); await expect(p, '.field .error', 'erro de telefone vazio');
-      await p.fill('[name=phone]', '11900007777'); await p.check('[name=consent]'); await check(p, 'cliente-confirmar');
+      await p.fill('[name=phone]', '11900007777'); await p.check('[name=consent]'); await check(p, 'agendamento-4-confirmar');
       await p.reload(); await expect(p, '#count b', 'reserva retomada ao recarregar'); await p.fill('[name=phone]', '11900007777'); await p.check('[name=consent]');
-      await p.click('[form=confirm]:visible'); await expect(p, '.done-mark', 'confirmado'); await check(p, 'cliente-confirmado');
-      await p.click('main a[href="#/agendamentos"]'); await expect(p, '[data-move]', 'meus agendamentos'); await check(p, 'cliente-agendamentos');
-      await p.click('[data-move]'); await expect(p, '.time', 'remarcar'); await p.click('.day:not(:disabled):not([aria-pressed=true]) >> nth=3'); await p.click('.time >> nth=1'); await p.click('[data-take]:visible'); await expect(p, '#count b', 'remarcação'); await p.click('[form=confirm]:visible'); await expect(p, 'h1:has-text("Horário remarcado")', 'remarcado');
-      await p.click('main a[href="#/agendamentos"]'); await p.click('[data-cancel]'); await expect(p, '[data-yes]', 'confirmar cancelamento'); await check(p, 'cliente-cancelar'); await p.click('[data-yes]'); await toast(p, 'Horário cancelado');
-      await goto(p, '/#/perfil', '#consent'); if (!await p.isChecked('#consent')) say('perfil', 'autorização dada no agendamento não apareceu'); await check(p, 'cliente-perfil');
-      await p.click('#out'); await expect(p, '[data-login]', 'saiu');
-      if (await p.evaluate(() => Object.keys(sessionStorage).length) || (await p.innerText('body')).includes('Paula')) say('cliente', 'dados da conta anterior sobraram depois de sair');
+      await p.click('[form=confirm]:visible'); await expect(p, '.done-mark', 'confirmado'); await check(p, 'agendamento-confirmado');
+      await p.click('main a[href="#/horarios"]'); await expect(p, '[data-move]', 'meus horários'); await check(p, 'agendamento-meus-horarios');
+      await p.click('[data-move]'); await expect(p, '.time', 'remarcar'); await p.click('.day:not(:disabled):not([aria-pressed=true]) >> nth=3'); await p.click('.time >> nth=1'); await p.click('[data-take]:visible'); await expect(p, '#count b', 'remarcação');
+      if (await p.locator('[name=phone]').isVisible()) say('agendamento', 'pediu de novo dados que já tinha'); await check(p, 'agendamento-cliente-conhecido');
+      await p.click('[form=confirm]:visible'); await expect(p, 'h1:has-text("Horário remarcado")', 'remarcado com um toque');
+      await goto(p, '/', '.mine-next'); await p.click('.mine-next'); await p.click('[data-cancel]'); await expect(p, '[data-yes]', 'confirmar cancelamento'); await check(p, 'agendamento-cancelar'); await p.click('[data-yes]'); await toast(p, 'Horário cancelado');
+      await goto(p, '/#/perfil', '#consent'); if (!await p.isChecked('#consent')) say('perfil', 'autorização dada no agendamento não apareceu'); await check(p, 'agendamento-perfil');
+      await p.click('#out'); await p.waitForFunction(() => !document.querySelector('#out')); await goto(p, '/#/perfil', 'main [data-login]');
+      if (await p.evaluate(() => Object.keys(sessionStorage).length) || (await p.innerText('body')).includes('Paula')) say('agendamento', 'dados da conta anterior sobraram depois de sair');
       await p.context().close();
     },
-    async admin() {
-      const p = await open();
-      await goto(p, '/admin/', '[data-id]'); await check(p, 'admin-login'); await p.click('[data-id]:has-text("Marina")');
-      await expect(p, '.amount b:has-text("R$")', 'dashboard com valores'); await check(p, 'admin-dashboard');
-      await p.click('[data-pending]'); await expect(p, '[data-st=completed]', 'baixas'); await check(p, 'admin-baixas'); const before = await p.locator('[data-row]').count(); await p.click('[data-st=completed] >> nth=0'); await p.waitForFunction((k) => document.querySelectorAll('[data-row]').length < k, before); await p.click('dialog [data-close] >> nth=0');
-      await goto(p, '/admin/#/agenda', '.strip'); await p.click('[data-go="1"]'); await expect(p, '[data-appt]', 'agenda do dia'); await check(p, 'admin-agenda-dia');
-      await p.click('[data-appt] >> nth=0'); await expect(p, 'dialog .kv', 'detalhe'); await check(p, 'admin-atendimento'); await p.click('[data-x=reschedule]'); await expect(p, 'dialog .time', 'remarcar'); await check(p, 'admin-remarcar'); await p.click('dialog .time >> nth=0'); await p.click('dialog [type=submit]'); await toast(p, 'Remarcado');
-      await p.click('[data-v=week]'); await expect(p, W >= 1024 ? '.week [data-appt]' : '.stack [data-appt]', 'semana'); await check(p, 'admin-agenda-semana');
-      await p.click('[data-new]:visible'); await expect(p, '#q', 'novo agendamento'); await p.click('dialog [type=submit]'); await expect(p, 'dialog .error', 'validação'); await p.click('dialog [data-new]'); await p.fill('dialog [name=name]', 'Cliente Balcão'); await p.fill('dialog [name=phone]', '11900006666'); await p.selectOption('dialog [name=serviceId]', 'barba');
-      const day = await p.evaluate(() => { const d = new Date(Date.now() + 6 * 864e5); return d.toLocaleDateString('sv-SE'); });
-      await p.fill('dialog [name=day]', day); await p.waitForTimeout(400); await p.click('dialog .time >> nth=0'); await check(p, 'admin-novo-agendamento'); await p.click('dialog [type=submit]'); await toast(p, 'Agendado');
-      await goto(p, '/admin/#/clientes', '#list a'); await check(p, 'admin-clientes'); await p.fill('#q', 'joao martins'); await p.waitForFunction(() => document.querySelectorAll('#list li').length === 1); await p.click('#list a'); await expect(p, 'text=Retorno atrasado em 8 dias', 'exemplo do João'); await check(p, 'admin-cliente');
-      await p.click('[data-contact]'); await expect(p, '#wa', 'contato'); await p.fill('[name=message]', 'Olá, João! Vamos agendar? ção & 1'); const href = new URL(await p.getAttribute('#wa', 'href')); if (href.host !== 'wa.me' || href.pathname !== '/5511900000001' || href.searchParams.get('text') !== 'Olá, João! Vamos agendar? ção & 1') say('whatsapp', `link errado: ${href}`); await check(p, 'admin-whatsapp');
-      await p.click('#wa'); await expect(p, '[data-s=contacted]', 'resultado'); await p.bringToFront(); await check(p, 'admin-resultado'); await p.click('[data-s=contacted]'); await toast(p, 'Contato registrado');
-      await goto(p, '/admin/#/crm', '[data-contact]'); await check(p, 'admin-crm'); await p.click('[data-v=espera]'); await expect(p, '[data-add]', 'espera'); await check(p, 'admin-espera');
-      await goto(p, '/admin/#/servicos', '#list [data-id]'); await check(p, 'admin-servicos'); await p.click('#new'); await expect(p, 'dialog [name=price]', 'form serviço'); await p.fill('[name=name]', 'Hidratação'); await p.click('dialog [type=submit]'); await expect(p, '.error:has-text("preço")', 'preço obrigatório'); await p.fill('[name=price]', '35,50'); await check(p, 'admin-servico-form'); await p.click('dialog [type=submit]'); await expect(p, '#list :text("R$ 35,50")', 'serviço salvo');
-      await goto(p, '/admin/#/produtos', '#list [data-id]'); await check(p, 'admin-produtos'); await p.click('#new'); await p.setInputFiles('dialog input[type=file]', { name: 'f.png', mimeType: 'image/png', buffer: png() }); await toast(p, 'Imagem enviada'); await p.fill('[name=name]', 'Cera'); await p.fill('[name=price]', '29,90'); await check(p, 'admin-produto-form'); await p.click('dialog [type=submit]'); await expect(p, '#list img', 'produto com foto');
-      await goto(p, '/admin/#/colaboradores', '#list a'); await check(p, 'admin-colaboradores'); await p.click('#list a >> nth=0'); await expect(p, '.hours-edit', 'ficha'); await check(p, 'admin-colaborador'); for (const s of ['.hours-edit', '[name=commission]', '[name=email]']) { await p.locator(s).scrollIntoViewIfNeeded(); await check(p, `admin-colaborador${s.replace(/\W+/g, '-')}`); }
-      await p.fill('[name=title]', 'Barbeiro sênior'); await p.click('main [type=submit]'); await toast(p, 'Colaborador salvo'); await expect(p, ':text("Barbeiro sênior")', 'especialidade salva');
-      await goto(p, '/admin/#/financeiro', '.amount b:has-text("R$")'); await expect(p, '.cardy tbody tr', 'comissões'); await check(p, 'admin-financeiro'); await p.click('[data-v=week]'); await p.waitForTimeout(300); await p.locator('.cardy').scrollIntoViewIfNeeded(); await check(p, 'admin-comissoes');
-      for (const s of ['', '/marca', '/contato', '/horario', '/agendamento', '/crm', '/acessos', '/registro']) { await goto(p, `/admin/#/configuracoes${s}`, s ? '#sec form, #sec ul' : 'main ul'); await check(p, `admin-config${s.replace('/', '-')}`); }
-      await goto(p, '/admin/#/configuracoes/marca', '[name=headline]'); await p.fill('[name=headline]', `Teste ${W}`); await p.evaluate(() => { const i = document.querySelector('[name=brandColor]'); i.value = '#f2c94c'; i.dispatchEvent(new Event('input', { bubbles: true })); }); await p.click('main [type=submit]'); await toast(p, 'Marca atualizada'); await check(p, 'admin-marca-amarela');
-      const v = await open(); await goto(v, '/', `h1:has-text("Teste ${W}")`); await expect(v, ':text("Hidratação")', 'serviço novo no site'); await check(v, 'cliente-marca-amarela'); await v.context().close();
-      await goto(p, '/admin/#/mais', '#out'); if (phone) await check(p, 'admin-mais'); await goto(p, '/admin/#/conta', '#mfa'); await check(p, 'admin-conta');
-      await goto(p, '/equipe/', '.stats'); if (!p.url().includes('/admin/')) say('admin', 'administrador ficou na área do colaborador');
-      await p.click(phone ? '#nav a[href="#/mais"]' : '#side a[href="#/conta"]'); await p.click('#out'); await expect(p, '[data-id]', 'saiu da equipe'); await p.context().close();
-      const r = await open(); await goto(r, '/admin/', '[data-id]'); await r.click('[data-id]:has-text("Júlia")'); await expect(r, '.stats', 'recepção'); if (/Faturamento|Ticket|Comiss/.test(await r.innerText('main'))) say('recepção', 'vê valores financeiros'); await check(r, 'recepcao-dashboard'); await r.context().close();
+    /* ── APP DE GESTÃO ── */
+    async gestao() {
+      const p = await open(), mais = async (r) => { if (phone) { await p.click('#nav a[href="#/mais"]'); await p.click(`main a[href="#/${r}"]`); } else await goto(p, `/admin/#/${r}`, '#view > *'); };
+      await goto(p, '/admin/', '[data-id]'); await check(p, 'gestao-entrar'); if (/agendar|cliente/i.test(await p.innerText('body'))) say('gestao', 'a entrada oferece outro aplicativo'); await p.click('[data-id]:has-text("Marina")');
+      await expect(p, '.stat b:has-text("R$")', 'início com valores'); await expect(p, '.people-list li', 'oportunidades de retorno'); await check(p, 'gestao-inicio');
+      const nav = await p.locator('#nav a').allInnerTexts(); if (phone && nav.map((x) => x.replace(/\d|\s/g, '')).join() !== 'Início,Agenda,CRM,Mais') say('gestao', `navegação inferior: ${nav}`);
+      await p.click('[data-pending]'); await expect(p, '[data-st=completed]', 'baixas'); await check(p, 'gestao-baixas'); const before = await p.locator('[data-row]').count(); await p.click('[data-st=completed] >> nth=0'); await p.waitForFunction((k) => document.querySelectorAll('[data-row]').length < k, before); await p.click('dialog [data-close] >> nth=0');
+      await p.click(phone ? '#nav a[href="#/agenda"]' : '#side a[href="#/agenda"]'); await expect(p, '.strip', 'agenda'); await p.click('[data-go="1"]'); await expect(p, '[data-appt]', 'agenda do dia'); await check(p, 'gestao-agenda-dia');
+      await p.click('[data-appt] >> nth=0'); await expect(p, 'dialog .kv', 'detalhe'); await check(p, 'gestao-atendimento'); await p.click('[data-x=reschedule]'); await expect(p, 'dialog .time', 'remarcar'); await check(p, 'gestao-remarcar'); await p.click('dialog .time >> nth=0'); await p.click('dialog [type=submit]'); await toast(p, 'Remarcado');
+      await p.click('[data-v=week]'); await expect(p, W >= 1024 ? '.week [data-appt]' : '.stack [data-appt]', 'semana'); await check(p, 'gestao-agenda-semana'); await p.click('[data-v=day]');
+      await p.click('[data-block-new]'); await expect(p, 'dialog [name=from]', 'bloqueio'); await p.click('dialog [data-close] >> nth=0');
+      await p.click('[data-new]:visible'); await expect(p, '#q', 'novo agendamento'); await p.click('dialog [type=submit]'); await expect(p, 'dialog .error', 'validação'); await p.click('dialog [data-new]'); await p.fill('dialog [name=name]', 'Cliente Balcão'); await p.fill('dialog [name=phone]', '11900006666'); await p.selectOption('dialog [name=serviceId]', 'manutencao');
+      const day = await p.evaluate(() => new Date(Date.now() + 6 * 864e5).toLocaleDateString('sv-SE'));
+      await p.fill('dialog [name=day]', day); await p.waitForTimeout(400); await p.click('dialog .time >> nth=0'); await check(p, 'gestao-novo-agendamento'); await p.click('dialog [type=submit]'); await toast(p, 'Agendado');
+      await p.click(phone ? '#nav a[href="#/crm"]' : '#side a[href="#/crm"]'); await expect(p, '.people-list li', 'crm'); await check(p, 'gestao-crm');
+      for (const c of ['due_soon', 'inactive', 'overdue']) { await p.click(`[data-v=${c}]`); await expect(p, `[data-v=${c}][aria-pressed=true]`, c); await expect(p, '.people-list li, .empty', `lista ${c}`); }
+      await p.click('.people-list li:has-text("João Martins") [data-contact]'); await expect(p, '#wa', 'contato'); await p.fill('[name=message]', 'Olá, João! Vamos agendar? ção & 1'); const href = new URL(await p.getAttribute('#wa', 'href')); if (href.host !== 'wa.me' || href.pathname !== '/5511900000001' || href.searchParams.get('text') !== 'Olá, João! Vamos agendar? ção & 1') say('whatsapp', `link errado: ${href}`); await check(p, 'gestao-whatsapp');
+      await p.click('#wa'); await expect(p, '[data-s=contacted]', 'resultado'); await p.bringToFront(); await check(p, 'gestao-resultado'); await p.click('[data-s=contacted]'); await toast(p, 'Contato registrado');
+      await p.click('a[href="#/crm/espera"]'); await expect(p, '[data-add]', 'espera'); await check(p, 'gestao-lista-espera'); await goto(p, '/admin/#/crm/mensagens', '[data-t]'); await check(p, 'gestao-mensagens');
+      if (phone) { await p.click('#nav a[href="#/mais"]'); await expect(p, '#out', 'mais'); await check(p, 'gestao-mais'); }
+      await mais('clientes'); await expect(p, '#list a', 'clientes'); await check(p, 'gestao-clientes'); await p.fill('#q', 'joao martins'); await p.waitForFunction(() => document.querySelectorAll('#list li').length === 1); await p.click('#list a'); await expect(p, 'text=Retorno atrasado em 8 dias', 'exemplo do João'); await check(p, 'gestao-cliente');
+      await mais('categorias'); await p.click('[data-k=service]'); await p.fill('dialog [name=name]', 'Categoria nova'); await p.click('dialog [type=submit]'); await expect(p, '#cats :text("Categoria nova")', 'categoria'); await check(p, 'gestao-categorias');
+      await mais('servicos'); await expect(p, '#list [data-id]', 'serviços'); await check(p, 'gestao-servicos'); await p.click('#new'); await expect(p, 'dialog [name=price]', 'form serviço'); await p.fill('[name=name]', 'Serviço novo'); await p.click('dialog [type=submit]'); await expect(p, '.error:has-text("preço")', 'preço obrigatório'); await p.fill('[name=price]', '35,50'); await check(p, 'gestao-servico-form'); await p.click('dialog [type=submit]'); await expect(p, '#list :text("R$ 35,50")', 'serviço salvo');
+      await mais('produtos'); await expect(p, '#list [data-id]', 'produtos'); await check(p, 'gestao-produtos'); await p.click('#new'); await p.setInputFiles('dialog input[type=file]', { name: 'f.png', mimeType: 'image/png', buffer: png() }); await toast(p, 'Imagem enviada'); await p.fill('[name=name]', 'Produto novo'); await p.fill('[name=price]', '29,90'); await check(p, 'gestao-produto-form'); await p.click('dialog [type=submit]'); await expect(p, '#list img', 'produto com foto');
+      await mais('colaboradores'); await expect(p, '#list a', 'colaboradores'); await check(p, 'gestao-colaboradores'); await p.click('#list a >> nth=0'); await expect(p, '.hours-edit', 'ficha'); await check(p, 'gestao-colaborador'); for (const s of ['.hours-edit', '[name=commission]', '[name=email]']) { await p.locator(s).scrollIntoViewIfNeeded(); await check(p, `gestao-colaborador${s.replace(/\W+/g, '-')}`); }
+      await p.fill('[name=title]', 'Especialista sênior'); await p.click('main [type=submit]'); await toast(p, 'Colaborador salvo'); await expect(p, ':text("Especialista sênior")', 'especialidade salva');
+      await mais('financeiro'); await expect(p, '.amount b:has-text("R$")', 'financeiro'); await check(p, 'gestao-financeiro'); await p.click('[data-v=week]'); await p.waitForTimeout(300); await check(p, 'gestao-financeiro-semana');
+      await mais('comissoes'); await expect(p, phone ? '.only-sm b:has-text("R$")' : 'tbody td:has-text("R$")', 'comissões'); await check(p, 'gestao-comissoes'); await p.click('#rate'); await p.fill('[name=defaultCommission]', '35'); await p.click('dialog [type=submit]'); await expect(p, '#rate:has-text("35%")', 'comissão da casa');
+      for (const [r, sel] of [['horarios', '.hours-edit'], ['permissoes', '#add'], ['permissoes/registro', '#sec li'], ['integracoes', '.uri'], ['conta', '#mfa'], ['identidade', '[name=headline]']]) { await goto(p, `/admin/#/${r}`, sel); await check(p, `gestao-${r.replace('/', '-')}`); }
+      await p.fill('[name=headline]', `Teste ${W}`); await p.evaluate(() => { const i = document.querySelector('[name=brandColor]'); i.value = '#f2c94c'; i.dispatchEvent(new Event('input', { bubbles: true })); }); await p.click('main [type=submit]'); await toast(p, 'Identidade salva'); await check(p, 'gestao-cor-clara');
+      const v = await open(); await goto(v, '/', `h1:has-text("Teste ${W}")`); await expect(v, ':text("Serviço novo")', 'serviço novo no agendamento'); await check(v, 'agendamento-cor-clara'); await v.context().close();
+      await goto(p, '/equipe/', '.stats'); if (!p.url().includes('/admin/')) say('gestao', 'endereço antigo não leva à Gestão');
+      await goto(p, '/admin/#/conta', '#out'); await p.click('#out'); await expect(p, '[data-id]', 'saiu da gestão'); await p.context().close();
+      const r = await open(); await goto(r, '/admin/', '[data-id]'); await r.click('[data-id]:has-text("Júlia")'); await expect(r, '.stats', 'recepção'); if (/Fatur|Previsto|Financeiro|Comiss/.test(await r.innerText('body'))) say('recepção', 'vê valores financeiros'); await check(r, 'recepcao-inicio'); await r.context().close();
     },
+    /* ── Gestão com permissão de colaborador ── */
     async colaborador() {
       const p = await open();
-      await goto(p, '/equipe/', '[data-id]'); await check(p, 'colab-login'); await p.click('[data-id]:has-text("Rafael")'); await expect(p, '.next-card .big', 'próximo cliente'); await check(p, 'colab-proximos');
-      if (/Léo|Bia Kuroda|Faturamento|Clientes|CRM/.test(await p.innerText('body'))) say('colaborador', 'vê informação de fora da própria agenda');
+      await goto(p, '/admin/', '[data-id]'); await p.click('[data-id]:has-text("Rafael")'); await expect(p, '.next-up', 'próximo atendimento'); await check(p, 'colaborador-inicio');
+      if (/Léo|Bia Kuroda|Fatur|Clientes|CRM|Cadastros|Configura/.test(await p.innerText('body'))) say('colaborador', 'vê o que não é dele');
       const done = p.locator('[data-close-appt]'); if (await done.count()) { await done.first().click(); await toast(p, 'Atendimento concluído'); }
-      await goto(p, '/equipe/#/agenda', '.strip'); await p.click('[data-day] >> nth=6'); await expect(p, '#list > *', 'dia'); await p.click('[data-new]'); await expect(p, 'dialog [name=from]', 'bloqueio'); await check(p, 'colab-bloquear');
-      await p.fill('dialog [name=day]', await p.evaluate(() => new Date(Date.now() + 12 * 864e5).toLocaleDateString('sv-SE'))); await p.selectOption('[name=from]', '20:00'); await p.selectOption('[name=to]', '20:30'); await p.click('dialog [type=submit]'); await toast(p, 'Horário bloqueado'); await check(p, 'colab-agenda');
-      await goto(p, '/equipe/#/historico', '[data-appt]'); await check(p, 'colab-historico'); await goto(p, '/equipe/#/comissoes', '.amount b:has-text("R$")'); await check(p, 'colab-comissoes'); await goto(p, '/equipe/#/perfil', '#mfa'); await check(p, 'colab-perfil');
+      await goto(p, '/admin/#/agenda', '.strip'); if (await p.locator('#fp, [data-new]:visible').count()) say('colaborador', 'agenda oferece o que ele não pode fazer'); await p.click('[data-block-new]'); await expect(p, 'dialog [name=from]', 'bloqueio'); await check(p, 'colaborador-bloquear');
+      await p.fill('dialog [name=day]', await p.evaluate(() => new Date(Date.now() + 12 * 864e5).toLocaleDateString('sv-SE'))); await p.selectOption('[name=from]', '20:00'); await p.selectOption('[name=to]', '20:30'); await p.click('dialog [type=submit]'); await toast(p, 'Horário bloqueado'); await check(p, 'colaborador-agenda');
+      await p.click('[data-v=week]'); await expect(p, '#body [data-appt]', 'semana do colaborador');
+      for (const [r, sel] of [['historico', '[data-appt]'], ['comissoes', '.amount b:has-text("R$")'], ['conta', '#mfa']]) { await goto(p, `/admin/#/${r}`, sel); await check(p, `colaborador-${r}`); }
+      await goto(p, '/admin/#/crm', '.next-up'); await goto(p, '/admin/#/financeiro', '.next-up'); // sem permissão: volta ao início
       const st = (await p.context().request.get(`${B}/api/staff/finance`)).status(); if (st !== 403) say('colaborador', `financeiro respondeu ${st}`);
       await p.context().close();
     },
@@ -158,11 +175,11 @@ async function run(W, browser) {
       // Resposta atrasada da tela anterior não pode desenhar sobre a atual
       await slow(/api\/staff\/(products|dashboard)$/, 700);
       await p.goto(`${B}/admin/#/produtos`); await p.waitForTimeout(150); await p.goto(`${B}/admin/#/servicos`); await p.waitForTimeout(1000);
-      if (!(await p.innerText('#list')).includes('Corte de cabelo')) say('troca de tela', 'Serviços mostrou o conteúdo de Produtos');
+      if (!(await p.innerText('#list')).includes('Atendimento padrão')) say('troca de tela', 'Serviços mostrou o conteúdo de Produtos');
       await p.goto(`${B}/admin/#/inicio`); await p.waitForTimeout(150); await p.goto(`${B}/admin/#/agenda`); await p.waitForTimeout(1000);
-      if (await p.locator('.stats').count()) say('troca de tela', 'Agenda mostrou o Dashboard');
+      if (await p.locator('.stats').count()) say('troca de tela', 'Agenda mostrou o Início');
       await p.unroute(/api\/staff\/(products|dashboard)$/);
-      for (const h of ['clientes/%E0', 'colaboradores/naoexiste', 'configuracoes/xyz', 'lixo/%']) { await p.goto(`${B}/admin/#/${h}`); await p.waitForTimeout(350); if ((await p.innerText('#view')).trim().length < 5) say(h, 'tela em branco'); }
+      for (const h of ['clientes/%E0', 'colaboradores/naoexiste', 'permissoes/xyz', 'lixo/%']) { await p.goto(`${B}/admin/#/${h}`); await p.waitForTimeout(350); if ((await p.innerText('#view')).trim().length < 5) say(h, 'tela em branco'); }
       await goto(p, '/admin/#/colaboradores/naoexiste', ':text("Colaborador não encontrado")');
       // Registrar autorização pelo CRM não apaga as observações
       const S = p.context().request, all = (await (await S.get(`${B}/api/staff/crm/returns?cls=overdue&limit=200`)).json()).items.concat((await (await S.get(`${B}/api/staff/crm/returns?cls=inactive&limit=200`)).json()).items), c = all.find((x) => x.contact.code === 'no_consent');
@@ -171,10 +188,10 @@ async function run(W, browser) {
       await p.click(`[data-auth="${c.id}"]`); await expect(p, 'dialog [name=consent]', 'autorização'); await p.selectOption('dialog [name=consent]', 'granted'); await p.click('dialog [type=submit]'); await toast(p, 'Cliente salvo');
       const now = await (await S.get(`${B}/api/staff/clients/${c.id}`)).json(); if (now.notes !== 'ALERGIA' || now.consent !== 'granted') say('crm', `observações perdidas ou autorização não salva (${now.notes}, ${now.consent})`);
       // Serviço desativado enquanto o cliente confirma
-      const v = await open(); await goto(v, '/#/agendar/%', '[data-service]'); await v.click('[data-service=barba]'); await v.click('[data-pro=any]'); await v.click('.day:not(:disabled):not(:has-text("Lotado")) >> nth=3'); await v.click('.time >> nth=0'); await v.click('[data-take]:visible'); await v.fill('#dn', 'Vera'); await v.click('dialog [type=submit]'); await expect(v, '#count b', 'reserva'); await v.fill('[name=phone]', '11900005555');
-      await S.patch(`${B}/api/staff/services/barba`, { data: { active: false }, headers: { Origin: B } }); quiet = true; await v.click('[form=confirm]:visible'); await toast(v, 'disponível'); quiet = false; await expect(v, '[data-service=corte]', 'volta à escolha do serviço'); await check(v, 'cliente-servico-saiu');
+      const v = await open(); await goto(v, '/#/agendar/%', '[data-service]'); await v.click('[data-service=manutencao]'); await v.click('[data-pro=any]'); await v.click('.day:not(:disabled):not(:has-text("Lotado")) >> nth=3'); await v.click('.time >> nth=0'); await v.click('[data-take]:visible'); await v.fill('#dn', 'Vera'); await v.click('dialog [type=submit]'); await expect(v, '#count b', 'reserva'); await v.fill('[name=phone]', '11900005555');
+      await S.patch(`${B}/api/staff/services/manutencao`, { data: { active: false }, headers: { Origin: B } }); quiet = true; await v.click('[form=confirm]:visible'); await toast(v, 'disponível'); quiet = false; await expect(v, '[data-service=padrao]', 'volta à escolha do serviço'); await check(v, 'cliente-servico-saiu');
       // Dois clientes, o mesmo horário: só um passa
-      const a = await open(), b = await open(); for (const [x, n] of [[a, 'Um'], [b, 'Dois']]) { await goto(x, '/', '[data-login]'); await x.context().request.post(`${B}/api/auth/demo`, { data: { name: `Cliente ${n}` }, headers: { Origin: B } }); await goto(x, '/#/agendar', '[data-service]'); await x.reload(); await x.click('[data-service=corte]'); await x.click('[data-pro=rafael]'); await x.click('.day:not(:disabled):not(:has-text("Lotado")) >> nth=4'); await expect(x, '.time', 'horários'); }
+      const a = await open(), b = await open(); for (const [x, n] of [[a, 'Um'], [b, 'Dois']]) { await goto(x, '/', '.hero'); await x.context().request.post(`${B}/api/auth/demo`, { data: { name: `Cliente ${n}` }, headers: { Origin: B } }); await goto(x, '/#/agendar', '[data-service]'); await x.reload(); await x.click('[data-service=padrao]'); await x.click('[data-pro=rafael]'); await x.click('.day:not(:disabled):not(:has-text("Lotado")) >> nth=4'); await expect(x, '.time', 'horários'); }
       const start = await a.getAttribute('.time >> nth=0', 'data-start'); await a.click(`[data-start="${start}"]`); await a.click('[data-take]:visible'); await expect(a, '#count b', 'primeiro reservou');
       try { await b.waitForFunction((t) => !document.querySelector(`[data-start="${t}"]`), start, { timeout: 5000 }); } catch { say('trava', 'o horário reservado continuou aparecendo para o segundo cliente'); }
       for (const x of [p, v, a, b]) await x.context().close();

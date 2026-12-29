@@ -2,16 +2,14 @@
 import { esc, money } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, bindPhotos, empty, field, invalid, loading, onSubmit, parseMoney, photoField, sheet, toast, toggle } from '../../shared/ui.js';
-import { api } from '../../shared/staff/session.js';
-import { categoriesSheet } from './categories.js';
+import { api } from '../session.js';
 
 const L = { q: '', cat: '', off: false };
 let D = null;
 export async function render(el) {
-  el.innerHTML = `<div class="page" style="gap:16px"><div class="page-head" style="margin:0"><h1>Produtos</h1><div class="cluster"><button class="btn" id="cats">Categorias</button><button class="btn primary" id="new">${icon('plus')} <span>Novo<span class="hide-sm"> produto</span></span></button></div></div>
+  el.innerHTML = `<div class="page"><div class="page-head"><h1>Produtos</h1><button class="btn primary" id="new">${icon('plus')} <span>Novo<span class="hide-sm"> produto</span></span></button></div>
     <div class="search">${icon('search')}<input class="input" type="search" id="q" value="${esc(L.q)}" placeholder="Buscar produto" aria-label="Buscar produto" /></div><div class="chips" id="chips"></div><div id="list">${loading(4)}</div></div>`;
   $('#new', el).onclick = () => form(null);
-  $('#cats', el).onclick = () => categoriesSheet('product', load);
   $('#q', el).oninput = (e) => { L.q = e.target.value; draw(); };
   $('#chips', el).onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; if (b.dataset.c === 'off') L.off = !L.off; else L.cat = L.cat === b.dataset.c ? '' : b.dataset.c; draw(); };
   $('#list', el).onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) form(D.products.find((s) => s.id === b.dataset.id)); };

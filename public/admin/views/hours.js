@@ -1,7 +1,7 @@
 // Editor de horários por dia da semana (colaborador e estabelecimento).
 import { toMin, WEEK, WEEKDAYS } from '../../shared/core.js';
 import { $, $$ } from '../../shared/ui.js';
-import { TIMES } from '../../shared/staff/appointments.js';
+import { TIMES } from '../appointments.js';
 
 const sel = (value, label) => `<select class="input" aria-label="${label}">${TIMES.map(([t]) => `<option ${t === value ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
 export const pair = (a, b, what) => `<span class="pair grow">${sel(a, `${what}: início`)}<span class="small muted">às</span>${sel(b, `${what}: fim`)}</span>`;

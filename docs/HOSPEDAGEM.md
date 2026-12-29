@@ -4,8 +4,8 @@ Cada estabelecimento é uma instância: um processo Node, um arquivo `.env` e um
 
 ```
 agenda.com.br                        página do produto (fora deste repositório)
-barbearia.agenda.com.br              cliente
-admin.barbearia.agenda.com.br        administrador (/admin/) e colaborador (/equipe/)
+empresa.agenda.com.br              aplicativo de Agendamento
+admin.empresa.agenda.com.br          aplicativo de Gestão
 ```
 
 ## DNS
@@ -13,9 +13,9 @@ admin.barbearia.agenda.com.br        administrador (/admin/) e colaborador (/equ
 | Tipo | Nome | Valor |
 |---|---|---|
 | A | `*.agenda.com.br` | IP do servidor |
-| A | `admin.barbearia.agenda.com.br` | IP do servidor |
+| A | `admin.empresa.agenda.com.br` | IP do servidor |
 
-O curinga cobre um nível só, por isso `admin.barbearia` precisa do próprio registro. Se preferir usar só o curinga, defina `ADMIN_URL=https://admin-barbearia.agenda.com.br`.
+O curinga cobre um nível só, por isso `admin.empresa` precisa do próprio registro. Se preferir usar só o curinga, defina `ADMIN_URL=https://admin-empresa.agenda.com.br`.
 
 ## Primeira instalação
 
@@ -27,20 +27,20 @@ sudo -u agenda git clone https://github.com/Ja1-Costa/Agenda.git /srv/agenda/app
 sudo install -d -o agenda -m 700 /var/lib/agenda /etc/agenda
 ```
 
-`/etc/agenda/barbearia.env` (permissão 600):
+`/etc/agenda/empresa.env` (permissão 600):
 
 ```ini
 NODE_ENV=production
 PORT=5201
-PUBLIC_URL=https://barbearia.agenda.com.br
-ADMIN_URL=https://admin.barbearia.agenda.com.br
+PUBLIC_URL=https://empresa.agenda.com.br
+ADMIN_URL=https://admin.empresa.agenda.com.br
 GOOGLE_CLIENT_ID=...
 GOOGLE_CLIENT_SECRET=...
 OWNER_EMAILS=dono@exemplo.com
-ESTABLISHMENT_NAME=Barbearia Exemplo
+ESTABLISHMENT_NAME=Empresa Exemplo
 TOKEN_ENCRYPTION_KEY=   # openssl rand -hex 32
 TRUST_PROXY=true
-DB_FILE=/var/lib/agenda/barbearia.db
+DB_FILE=/var/lib/agenda/empresa.db
 ```
 
 `/etc/systemd/system/agenda@.service`:
@@ -64,16 +64,20 @@ WantedBy=multi-user.target
 ```
 
 ```bash
-sudo systemctl enable --now agenda@barbearia
+sudo systemctl enable --now agenda@empresa
 curl -s localhost:5201/healthz     # {"ok":true}
 ```
+
+## Homologação
+
+Homologue num ambiente igual ao de produção, não na demonstração: mesma instalação, em um endereço como `homologacao.agenda.com.br`, com banco próprio e `NODE_ENV=production`. No Google Cloud, deixe o app "Em teste" e liste os e-mails de quem vai homologar. Roteiro: cadastrar tudo pela Gestão a partir do banco vazio, mudar a identidade, agendar como cliente em outro aparelho, concluir o atendimento e conferir financeiro e CRM.
 
 ## HTTPS
 
 Com o [Caddy](https://caddyserver.com), os certificados são automáticos:
 
 ```
-barbearia.agenda.com.br, admin.barbearia.agenda.com.br {
+empresa.agenda.com.br, admin.empresa.agenda.com.br {
     reverse_proxy 127.0.0.1:5201
 }
 ```
@@ -99,7 +103,7 @@ O servidor não inicia com `NODE_ENV=production` se faltar HTTPS, credenciais do
 ## Backup e atualização
 
 ```bash
-sqlite3 /var/lib/agenda/barbearia.db ".backup '/backup/barbearia-$(date +%F).db'"
+sqlite3 /var/lib/agenda/empresa.db ".backup '/backup/empresa-$(date +%F).db'"
 ```
 
-Guarde a `TOKEN_ENCRYPTION_KEY` em outro lugar. Para atualizar: `git pull` e `systemctl restart agenda@barbearia`. Migrações rodam ao iniciar e antes salvam uma cópia `.antes-da-v*.bak` ao lado do banco. Bancos de versões antigas tinham tokens do Google sem cifra, então **essa cópia ainda os contém**: apague-a depois de conferir a atualização.
+Guarde a `TOKEN_ENCRYPTION_KEY` em outro lugar. Para atualizar: `git pull` e `systemctl restart agenda@empresa`. Migrações rodam ao iniciar e antes salvam uma cópia `.antes-da-v*.bak` ao lado do banco. Bancos de versões antigas tinham tokens do Google sem cifra, então **essa cópia ainda os contém**: apague-a depois de conferir a atualização.

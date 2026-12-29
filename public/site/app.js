@@ -1,4 +1,4 @@
-// Site do cliente: navegação, login e avisos em tempo real. Não contém nada da área da equipe.
+// Aplicativo de AGENDAMENTO (cliente): navegação, login e avisos em tempo real. Não contém nada da Gestão.
 import { api, debounce, esc, first, setTimezone, subscribe } from '../shared/core.js';
 import { googleLogo, icon } from '../shared/icons.js';
 import { $, avatar, busy, closeSheet, fail, failed, guardBfcache, onSubmit, registerSW, route, sheet, sheetOpen, takeGoogleResult, toast } from '../shared/ui.js';
@@ -9,7 +9,7 @@ import * as home from './views/home.js';
 import * as mine from './views/mine.js';
 import * as profile from './views/profile.js';
 
-const ROUTES = { '': [home, 'Início', 'home'], agendar: [booking, 'Agendar', 'calendar'], agendamentos: [mine, 'Agendamentos', 'clock'], perfil: [profile, 'Perfil', 'user'] };
+const ROUTES = { '': [home, 'Início', 'home'], agendar: [booking, 'Agendar', 'calendar'], horarios: [mine, 'Meus horários', 'clock'], perfil: [profile, 'Perfil', 'user'] };
 const view = $('#view');
 
 function chrome(name) {
@@ -18,7 +18,7 @@ function chrome(name) {
   applyBrand(s.brandColor);
   const link = (r, inner) => `<a href="#/${r}" ${r === name ? 'aria-current="page"' : ''}>${inner}</a>`;
   $('#top').innerHTML = `<div class="in"><a class="brand" href="#/">${avatar({ name: s.name, photo: s.logo }, 'sq')}<span>${esc(s.name)}</span></a>
-    <nav aria-label="Principal">${['', 'agendar', 'agendamentos'].map((r) => link(r, ROUTES[r][1])).join('')}${S.me ? link('perfil', esc(first(S.me.name))) : ''}</nav>${S.me ? '' : '<button class="btn" data-login>Entrar</button>'}</div>`;
+    <nav aria-label="Principal">${['', 'agendar', 'horarios'].map((r) => link(r, ROUTES[r][1])).join('')}${S.me ? link('perfil', esc(first(S.me.name))) : ''}</nav>${S.me ? '' : '<button class="btn" data-login>Entrar</button>'}</div>`;
   $('#nav').innerHTML = Object.entries(ROUTES).map(([r, [, label, ico]]) => link(r, `${icon(ico)}<span>${label}</span>`)).join('');
 }
 
@@ -26,7 +26,8 @@ function render() {
   const { name, param } = route();
   const r = ROUTES[name] ? name : '';
   S.nav++;
-  document.body.classList.toggle('booking', false);
+  document.body.classList.remove('booking');
+  document.body.dataset.page = r || 'inicio';
   chrome(r);
   ROUTES[r][0].render(view, param);
 }

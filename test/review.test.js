@@ -19,8 +19,8 @@ const client = async (id) => ok(await owner.get(`/api/staff/clients/${id}`));
 test('quem só digitou o telefone de outra pessoa não vê nem muda a preferência dela', async () => {
   const tel = phone(), victim = ok(await owner.post('/api/staff/clients', { name: 'João', phone: tel, consent: 'granted' })).id;
   const other = await enter(server, google, 'estranho@exemplo.com');
-  const [start] = await laterSlots(other, r.rafa, r.corte);
-  const b = await bookOnSite(other, r.rafa, r.corte, start, { phone: tel });
+  const [start] = await laterSlots(other, r.rafa, r.curto);
+  const b = await bookOnSite(other, r.rafa, r.curto, start, { phone: tel });
   assert.equal(ok(await other.get('/api/catalog')).me.consent, 'unknown', 'não revela a preferência');
   ok(await other.put('/api/me/consent', { consent: 'denied' }));
   let c = await client(victim);
@@ -32,7 +32,7 @@ test('quem só digitou o telefone de outra pessoa não vê nem muda a preferênc
 test('depois de ser atendida, a pessoa controla o cadastro feito pela recepção', async () => {
   const tel = phone(), id = ok(await owner.post('/api/staff/clients', { name: 'Maria', phone: tel, consent: 'granted' })).id;
   const maria = await enter(server, google, 'maria@exemplo.com');
-  const start = (await laterSlots(maria, r.leo, r.corte))[0], b = await bookOnSite(maria, r.leo, r.corte, start, { phone: tel });
+  const start = (await laterSlots(maria, r.leo, r.curto))[0], b = await bookOnSite(maria, r.leo, r.curto, start, { phone: tel });
   server.db((d) => d.prepare('UPDATE bookings SET start = start - 864000000, end = end - 864000000 WHERE id = ?').run(b.id));
   ok(await owner.patch(`/api/staff/bookings/${b.id}`, { status: 'completed' }));
   ok(await maria.put('/api/me/consent', { consent: 'denied' }));
@@ -42,7 +42,7 @@ test('depois de ser atendida, a pessoa controla o cadastro feito pela recepção
 
 test('baixa desfeita e remarcada para outro colaborador usa a comissão de quem atendeu', async () => {
   ok(await owner.patch(`/api/staff/pros/${r.leo}`, { commission: 40 }));
-  const b = await book(r.rafa, r.corte, at(-1, '09:00'));
+  const b = await book(r.rafa, r.curto, at(-1, '09:00'));
   assert.equal(ok(await owner.patch(`/api/staff/bookings/${b.id}`, { status: 'completed' })).commissionValue, 30);
   ok(await owner.patch(`/api/staff/bookings/${b.id}`, { status: 'confirmed' }));
   ok(await owner.post(`/api/staff/bookings/${b.id}/reschedule`, { proId: r.leo, start: at(-1, '11:00') }));
@@ -51,7 +51,7 @@ test('baixa desfeita e remarcada para outro colaborador usa a comissão de quem 
 });
 
 test('a recepção não recebe comissão nem receita em nenhuma resposta', async () => {
-  const b = await book(r.rafa, r.corte, at(-1, '13:00'));
+  const b = await book(r.rafa, r.curto, at(-1, '13:00'));
   const seen = [ok(await reception.patch(`/api/staff/bookings/${b.id}`, { status: 'completed' })), ok(await reception.get(`/api/staff/agenda?date=${dayKey(day(-1))}&days=1`)), ok(await reception.get('/api/staff/dashboard')), ok(await reception.get('/api/staff/crm/returns')), ok(await reception.get('/api/staff/clients'))];
   assert.ok(seen[1].bookings.length > 0);
   for (const x of seen) assert.doesNotMatch(JSON.stringify(x), /"(commission\w*|revenue|ticket)":/);
@@ -59,27 +59,27 @@ test('a recepção não recebe comissão nem receita em nenhuma resposta', async
 });
 
 test('colaborador promovido volta a ser só colaborador', async () => {
-  const email = 'leo@exemplo.com', role = async () => { const b = await enter(server, google, email, 'staff'); return ok(await b.get('/api/staff/me')).area; };
+  const email = 'leo@exemplo.com', role = async () => { const b = await enter(server, google, email, 'staff'); return ok(await b.get('/api/staff/me')).role; };
   ok(await owner.post('/api/staff/access', { email, role: 'receptionist' }));
-  assert.equal(await role(), 'admin');
+  assert.equal(await role(), 'receptionist');
   const row = ok(await owner.get('/api/staff/access')).access.find((a) => a.email === email);
   assert.equal(row.proId, r.leo);
   ok(await owner.patch(`/api/staff/access/${row.id}`, { role: 'professional' }));
-  assert.equal(await role(), 'equipe');
+  assert.equal(await role(), 'professional');
   // Outro caminho: acesso administrativo desligado e e-mail regravado na ficha
   ok(await owner.post('/api/staff/access', { email, role: 'receptionist' }));
   ok(await owner.patch(`/api/staff/access/${row.id}`, { active: false }));
   ok(await owner.patch(`/api/staff/pros/${r.leo}`, { email: null }));
   ok(await owner.patch(`/api/staff/pros/${r.leo}`, { email }));
-  assert.equal(await role(), 'equipe');
+  assert.equal(await role(), 'professional');
   const plain = ok(await owner.get('/api/staff/access')).access.find((a) => a.email === 'recepcao@exemplo.com');
   assert.equal((await owner.patch(`/api/staff/access/${plain.id}`, { role: 'professional' })).status, 400, 'sem ficha de colaborador não há para onde voltar');
 });
 
 test('lista de espera: nada de oferta em dia de ausência; agendar pela oferta encerra a espera', async () => {
-  const wait = async (name) => { const id = ok(await owner.post('/api/staff/clients', { name, phone: phone() })).id; ok(await owner.post('/api/staff/waitlist', { clientId: id, serviceId: r.corte, dateFrom: dayKey(day(3)), dateTo: dayKey(day(4)) })); return id; };
+  const wait = async (name) => { const id = ok(await owner.post('/api/staff/clients', { name, phone: phone() })).id; ok(await owner.post('/api/staff/waitlist', { clientId: id, serviceId: r.curto, dateFrom: dayKey(day(3)), dateTo: dayKey(day(4)) })); return id; };
   const id = await wait('Espera Um'), list = async () => ok(await owner.get('/api/staff/waitlist'));
-  const a = await book(r.rafa, r.corte, at(3, '15:00')), b = await book(r.rafa, r.corte, at(4, '15:00'));
+  const a = await book(r.rafa, r.curto, at(3, '15:00')), b = await book(r.rafa, r.curto, at(4, '15:00'));
   ok(await owner.patch(`/api/staff/pros/${r.rafa}`, { timeOff: [{ from: dayKey(day(3)), to: dayKey(day(3)), reason: 'Folga' }] }));
   assert.equal(ok(await owner.post(`/api/staff/bookings/${a.id}/cancel`)).waiting, 0);
   assert.equal(ok(await owner.post(`/api/staff/bookings/${b.id}/cancel`)).waiting, 1);
@@ -90,10 +90,10 @@ test('lista de espera: nada de oferta em dia de ausência; agendar pela oferta e
 });
 
 test('bloqueio fora do expediente não muda a ocupação; dentro dele, muda', async () => {
-  const id = ok(await owner.post('/api/staff/pros', { name: 'Caio', hours: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, ['10:00', '12:00']])), breaks: [['11:00', '11:30']], services: [r.corte], commission: 50 })).id;
+  const id = ok(await owner.post('/api/staff/pros', { name: 'Caio', hours: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, ['10:00', '12:00']])), breaks: [['11:00', '11:30']], services: [r.curto], commission: 50 })).id;
   for (const p of [r.rafa, r.leo]) ok(await owner.patch(`/api/staff/pros/${p}`, { active: false }));
   const future = 20, occ = async () => ok(await owner.get(`/api/staff/finance?period=week&date=${dayKey(day(future))}`)).occupancy;
-  await book(id, r.corte, at(future, '10:00'));
+  await book(id, r.curto, at(future, '10:00'));
   const start = await occ();
   assert.ok(start > 0);
   ok(await owner.post('/api/staff/blocks', { proId: id, start: at(future, '15:00'), end: at(future, '20:00') }));

@@ -60,28 +60,28 @@ function draw() {
   const titles = ['', 'Escolha o serviço', 'Escolha o profissional', B.move ? 'Escolha o novo horário' : 'Escolha o dia e o horário', B.move ? 'Confirme a remarcação' : 'Confirme seu horário'];
   view.innerHTML = `<div class="book-head ${B.step === 1 ? 'first' : ''}">${B.step > 1 ? `<button class="icon-btn" data-back aria-label="Voltar">${icon('left')}</button>` : ''}<h1>${titles[B.step]}</h1></div>
     <ol class="steps" aria-label="Etapa ${B.step} de 4">${[1, 2, 3, 4].map((n) => `<li class="${n <= B.step ? 'on' : ''}"></li>`).join('')}</ol>
-    ${B.step < 3 ? '<div id="step"></div>' : '<div class="book"><div id="step"></div><aside class="card pad stack" id="side"></aside></div><div class="bar" id="bar"></div>'}`;
+    ${B.step < 3 ? '<div id="step"></div>' : '<div class="book"><div id="step"></div><aside id="side"></aside></div><div class="bar" id="bar"></div>'}`;
   [null, stepService, stepPro, stepTime, stepConfirm][B.step]($('#step'));
   if (B.step >= 3) summary();
   $('[data-back]')?.addEventListener('click', back);
 }
 async function back() {
   if (B.step === 4) await release();
-  if (B.step === 3 && B.move) { B = blank(); store.del('draft'); go('agendamentos'); return; }
+  if (B.step === 3 && B.move) { B = blank(); store.del('draft'); go('horarios'); return; }
   B.step -= 1;
   if (B.step === 2 && prosOf(B.serviceId).length === 1) B.step = 1;
   save(); draw();
 }
 
 function stepService(el) {
-  el.innerHTML = S.cat.services.length ? serviceMenu() : `<div class="card">${empty('scissors', 'Nenhum serviço disponível no momento.')}</div>`;
+  el.innerHTML = S.cat.services.length ? serviceMenu() : `<div class="card">${empty('calendar', 'Nenhum serviço disponível no momento.')}</div>`;
   el.onclick = (e) => { const b = e.target.closest('[data-service]'); if (!b) return; if (B.serviceId !== b.dataset.service) B = { ...blank(), serviceId: b.dataset.service }; B.step = 2; skipSinglePro(); save(); draw(); window.scrollTo(0, 0); };
 }
 function stepPro(el) {
   const list = prosOf(B.serviceId);
-  el.innerHTML = `<div class="card narrow" style="margin-inline:0"><ul>
-    <li><button class="row" data-pro="any"><span class="avatar">${icon('users')}</span><span class="grow"><span class="title">Qualquer profissional</span><span class="small muted">Mostra mais horários</span></span>${icon('right')}</button></li>
-    ${list.map((p) => `<li><button class="row" data-pro="${esc(p.id)}">${avatar(p)}<span class="grow"><span class="title">${esc(p.name)}</span><span class="small muted">${esc(p.title)}</span></span>${icon('right')}</button></li>`).join('')}</ul></div>`;
+  el.innerHTML = `<ul class="list narrow" style="margin-inline:0">
+    <li><button class="svc" data-pro="any"><span class="avatar">${icon('users')}</span><span class="grow"><span class="title">Qualquer disponível</span><span class="small muted">Mostra mais horários</span></span>${icon('right')}</button></li>
+    ${list.map((p) => `<li><button class="svc" data-pro="${esc(p.id)}">${avatar(p)}<span class="grow"><span class="title">${esc(p.name)}</span><span class="small muted">${[p.title, p.bio].filter(Boolean).map(esc).join(' · ')}</span></span>${icon('right')}</button></li>`).join('')}</ul>`;
   el.onclick = (e) => { const b = e.target.closest('[data-pro]'); if (!b) return; if (B.proId !== b.dataset.pro) Object.assign(B, { proId: b.dataset.pro, day: null, start: null, avail: null }); B.step = 3; save(); draw(); window.scrollTo(0, 0); };
 }
 
@@ -133,7 +133,7 @@ export const onSlots = debounce(async (proId) => {
 
 function summary() {
   const s = service(B.serviceId), p = B.hold ? pro(B.hold.proId) : pro(B.proId), price = B.hold ? B.hold.price : B.move ? B.move.price : s.price;
-  const when = B.start ? `${date.near(dayOf(B.start))}, ${timeOf(B.start)}` : null, who = p?.name || 'Qualquer profissional';
+  const when = B.start ? `${date.near(dayOf(B.start))}, ${timeOf(B.start)}` : null, who = p?.name || 'Qualquer disponível';
   const button = B.step === 3 ? `<button class="btn primary" data-take ${B.start ? '' : 'disabled'}>Continuar</button>` : `<button class="btn primary" type="submit" form="confirm">${B.move ? 'Confirmar troca' : 'Confirmar'}</button>`;
   const side = $('#side'), bar = $('#bar');
   if (!side) return;
@@ -159,21 +159,21 @@ async function take() {
 
 /* ── Etapa 4 ── */
 function stepConfirm(el) {
-  const s = service(B.serviceId), h = B.hold, p = pro(h.proId), day = dayOf(h.start), extra = S.cat.categories.find((c) => c.id === s.categoryId)?.asksDetails && !B.move;
-  const f = B.form || {};
+  const s = service(B.serviceId), h = B.hold, p = pro(h.proId), day = dayOf(h.start), f = B.form || {};
+  const name = f.name ?? S.me.name, phone = f.phone ?? S.me.phone, known = !B.form && name && phone; // já conhecido: confirma com um toque
   el.innerHTML = `<div class="stack narrow" style="margin-inline:0">
-    <div class="countdown" id="count" role="timer">${icon('timer')}<span>Horário reservado para você</span><b></b></div>
-    <div class="card pad when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${timeOf(h.start)} às ${timeOf(h.end)}</p><p class="small soft">${esc(s.name)} com ${esc(p?.name || '')}</p><p class="small strong">${priceLabel(h.price)}</p></div></div>
+    <div class="countdown" id="count" role="timer">${icon('timer')}<span>Reservado para você por</span><b></b></div>
+    <div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${esc(s.name)}</p><p class="small soft">${timeOf(h.start)} às ${timeOf(h.end)}${p ? ` · ${esc(p.name)}` : ''}</p><p class="small strong num">${priceLabel(h.price)}</p></div></div>
     <form class="form" id="confirm" novalidate>
-      ${B.move ? '' : field('name', 'Nome', { value: f.name ?? S.me.name, attrs: 'autocomplete="name" maxlength="120"' })}
-      ${field('phone', 'WhatsApp', { type: 'tel', value: f.phone ?? S.me.phone, attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"', hint: B.move ? '' : 'Para o estabelecimento falar com você sobre este horário.' })}
-      ${extra ? `<div class="cols">${field('placement', 'Local do corpo', { value: f.placement, optional: true, attrs: 'maxlength="60" placeholder="Ex.: antebraço"' })}${field('size', 'Tamanho aproximado', { value: f.size, optional: true, attrs: 'maxlength="30" placeholder="Ex.: 10 cm"' })}</div>` : ''}
-      ${B.move ? '' : field('notes', 'Observação', { type: 'textarea', value: f.notes, optional: true, attrs: 'maxlength="1000" rows="2" style="min-height:72px"' })}
-      ${B.move || S.me.consent !== 'unknown' ? '' : checkbox('consent', 'Aceito receber avisos de horários pelo WhatsApp', f.consent, { hint: 'Você muda isso quando quiser, no perfil.' })}
+      <details class="who" ${known ? '' : 'open'}><summary ${known ? '' : 'hidden'}><span class="grow"><span class="small muted">Seus dados</span><span>${esc(name)}, ${esc(phone)}</span></span><span class="link">Alterar</span></summary><div class="form">
+      ${B.move ? '' : field('name', 'Nome', { value: name, attrs: 'autocomplete="name" maxlength="120"' })}
+      ${field('phone', 'WhatsApp', { type: 'tel', value: phone, attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"' })}
+      ${B.move ? '' : field('notes', 'Observação', { value: f.notes, optional: true, attrs: 'maxlength="1000"' })}</div></details>
+      ${B.move || S.me.consent !== 'unknown' ? '' : checkbox('consent', 'Aceito receber avisos pelo WhatsApp', f.consent, { hint: 'Você muda isso quando quiser, no perfil.' })}
     </form></div>`;
   const form = $('#confirm', el);
   form.phone.addEventListener('input', () => { form.phone.value = maskPhone(form.phone.value); });
-  form.addEventListener('input', () => { B.form = Object.fromEntries(['name', 'phone', 'notes', 'placement', 'size'].filter((k) => form[k]).map((k) => [k, form[k].value])); if (form.consent) B.form.consent = form.consent.checked; });
+  form.addEventListener('input', () => { B.form = Object.fromEntries(['name', 'phone', 'notes'].filter((k) => form[k]).map((k) => [k, form[k].value])); if (form.consent) B.form.consent = form.consent.checked; });
   onSubmit(form, () => confirm(form));
   tick();
   timer = setInterval(tick, 1000);
@@ -195,14 +195,14 @@ async function confirm(form) {
   const bad = {};
   if (form.name && typeof form.name === 'object' && form.elements.name?.value.trim().length < 2) bad.name = 'Informe seu nome';
   if (form.phone.value.replace(/\D/g, '').length < 10) bad.phone = 'Informe seu WhatsApp com DDD';
-  if (Object.keys(bad).length) throw invalid(bad);
+  if (Object.keys(bad).length) { $('details', form).open = true; throw invalid(bad); }
   const el = form.elements, body = { holdId: B.hold.holdId, phone: el.phone.value };
   if (el.name) body.name = el.name.value;
-  for (const k of ['notes', 'placement', 'size']) if (el[k]) body[k] = el[k].value;
+  if (el.notes) body.notes = el.notes.value;
   if (el.consent) body.consent = el.consent.checked;
   let b;
   try { b = await send(body); } catch (err) {
-    if (err.fields && Object.keys(err.fields).length) throw err;
+    if (err.fields && Object.keys(err.fields).length) { $('details', form).open = true; throw err; }
     if (['hold_expired', 'unavailable', 'slot_taken'].includes(err.code)) {
       if (err.code === 'unavailable') await loadCatalog().catch(() => {});
       // Serviço ou profissional saiu do ar: recomeça de onde ainda faz sentido
@@ -233,9 +233,9 @@ function done() {
   const b = B.done, day = dayOf(b.start), p = pro(b.proId), st = S.cat.settings, iso = (ms) => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, '');
   const gcal = `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: `${b.serviceName} · ${st.name}`, dates: `${iso(b.start)}/${iso(b.end)}`, location: [st.address, st.city].filter(Boolean).join(', ') })}`;
   view.innerHTML = `<div class="stack narrow" style="gap:var(--s5)"><div class="stack tight"><span class="done-mark">${icon('check')}</span><h1>${b.moved ? 'Horário remarcado' : 'Horário confirmado'}</h1><p class="soft">Esperamos você, ${esc(first(b.clientName))}.</p></div>
-    <div class="card pad when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${date.long(day)}, ${timeOf(b.start)}</p><p class="small soft">${esc(b.serviceName)}${p ? ` com ${esc(p.name)}` : ''}</p><p class="small strong">${priceLabel(b.price)}</p></div></div>
+    <div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${date.long(day)}, ${timeOf(b.start)}</p><p class="small soft">${esc(b.serviceName)}${p ? ` com ${esc(p.name)}` : ''}</p><p class="small strong">${priceLabel(b.price)}</p></div></div>
     ${S.me.calendar.status === 'linked' ? `<p class="small soft">${icon('calendar')} O horário vai aparecer no seu Google Agenda.</p>` : ''}
-    <div class="cols"><a class="btn primary" href="#/agendamentos">Ver meus agendamentos</a>${S.me.calendar.status === 'linked' ? '' : `<a class="btn" target="_blank" rel="noopener" href="${esc(gcal)}">${icon('calendar')} Pôr na minha agenda</a>`}</div></div>`;
+    <div class="cols"><a class="btn primary" href="#/horarios">Ver meus horários</a>${S.me.calendar.status === 'linked' ? '' : `<a class="btn" target="_blank" rel="noopener" href="${esc(gcal)}">${icon('calendar')} Pôr na minha agenda</a>`}</div></div>`;
   B = { ...blank() }; // a tela fica; o estado recomeça limpo
 }
 

@@ -265,12 +265,12 @@ const must = (r) => { if (r.status !== 200) throw new Error(`${r.status} ${JSON.
 export async function realServer(google, env = {}) {
   const server = await startServer((port) => ({ ...google.env, OWNER_EMAILS: OWNER_EMAIL, ...(typeof env === 'function' ? env(port) : env) }));
   const owner = await enter(server, google, OWNER_EMAIL, 'staff');
-  const cat = must(await owner.post('/api/staff/categories', { kind: 'service', name: 'Cabelo' })).id;
-  const corte = must(await owner.post('/api/staff/services', { name: 'Corte', categoryId: cat, price: 60, duration: 30, expectedDays: 30 })).id;
-  const barba = must(await owner.post('/api/staff/services', { name: 'Barba', categoryId: cat, price: 40, duration: 60, expectedDays: 15 })).id;
-  const pro = async (name, email) => must(await owner.post('/api/staff/pros', { name, email, hours: ALL_DAY, breaks: [], services: [corte, barba], commission: 50 })).id;
+  const cat = must(await owner.post('/api/staff/categories', { kind: 'service', name: 'Geral' })).id;
+  const curto = must(await owner.post('/api/staff/services', { name: 'Curto', categoryId: cat, price: 60, duration: 30, expectedDays: 30 })).id;
+  const longo = must(await owner.post('/api/staff/services', { name: 'Longo', categoryId: cat, price: 40, duration: 60, expectedDays: 15 })).id;
+  const pro = async (name, email) => must(await owner.post('/api/staff/pros', { name, email, hours: ALL_DAY, breaks: [], services: [curto, longo], commission: 50 })).id;
   const rafa = await pro('Rafa', 'rafa@exemplo.com'), leo = await pro('Leo', 'leo@exemplo.com');
-  return { server, owner, cat, corte, barba, rafa, leo };
+  return { server, owner, cat, curto, longo, rafa, leo };
 }
 
 /** Sessão da equipe valendo? Confere numa rota protegida e em "quem sou eu", que sem sessão só diz { pending: 'login' }. */
