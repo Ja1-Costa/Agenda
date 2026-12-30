@@ -12,12 +12,12 @@ import { addDays, dayKey, parseDay, startOfDay, startOfWeek, toMin } from './tim
 
 const cents = (n) => Math.round(n * 100) / 100;
 const sum = (list, f) => cents(list.reduce((s, b) => s + f(b), 0));
-const between = (from, to, proId = null) => db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND start >= ? AND start < ? AND status <> 'cancelled' ${proId ? 'AND pro_id = ?' : ''} ORDER BY start`).all(...[EST, +from, +to, ...(proId ? [proId] : [])]);
+export const between = (from, to, proId = null) => db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND start >= ? AND start < ? AND status <> 'cancelled' ${proId ? 'AND pro_id = ?' : ''} ORDER BY start`).all(...[EST, +from, +to, ...(proId ? [proId] : [])]);
 
 const cancelled = (from, to) => db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE establishment_id = ? AND start >= ? AND start < ? AND status = 'cancelled'").get(EST, +from, +to).n;
 
 /** Separa uma lista de agendamentos nos três valores. */
-function split(rows, now = Date.now()) {
+export function split(rows, now = Date.now()) {
   const done = rows.filter((b) => b.status === 'completed');
   const ahead = rows.filter((b) => b.status === 'confirmed' && b.end > now);
   const open = rows.filter((b) => b.status === 'confirmed' && b.end <= now);
@@ -69,7 +69,7 @@ export function dashboard(ctx) {
   return out;
 }
 
-function range(q) {
+export function range(q) {
   const mode = q.get('period') === 'week' ? 'week' : 'month';
   const base = parseDay(q.get('date')) || new Date();
   const from = mode === 'week' ? startOfWeek(base) : new Date(base.getFullYear(), base.getMonth(), 1);

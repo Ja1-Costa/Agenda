@@ -30,6 +30,7 @@ test('textos e situações do sistema passam no contraste mínimo nos dois temas
   for (const t of ['light', 'dark']) {
     const k = tokens(t);
     for (const [fg, ...bgs] of [['--ink', '--bg', '--surface', '--surface-2'], ['--ink-2', '--bg', '--surface', '--surface-2'], ['--ink-3', '--bg', '--surface', '--surface-2'], ['--ok', '--ok-bg', '--surface'], ['--warn', '--warn-bg', '--surface'], ['--bad', '--bad-bg', '--surface'], ['--info', '--info-bg'], ['--on-solid', '--bad-solid', '--toast']]) for (const bg of bgs) assert.ok(ratio(k[fg], k[bg]) >= 4.5, `${fg} sobre ${bg} no ${t}: ${ratio(k[fg], k[bg]).toFixed(2)}`);
+    for (const [bg, fg] of [['--heat-0', '--ink-2'], ['--heat-1', '--heat-ink'], ['--heat-2', '--heat-ink'], ['--heat-3', '--on-solid'], ['--heat-4', '--heat-ink-strong']]) assert.ok(ratio(k[fg], k[bg]) >= 4.5, `mapa de ocupação: ${fg} sobre ${bg} (${t}): ${ratio(k[fg], k[bg]).toFixed(2)}`);
     assert.ok(ratio(k['--field'], k['--surface']) >= 3, `contorno dos campos (${t}): ${ratio(k['--field'], k['--surface']).toFixed(2)}`);
     assert.ok(ratio(k['--placeholder'], k['--surface']) >= 4.5, `exemplo nos campos (${t})`);
   }

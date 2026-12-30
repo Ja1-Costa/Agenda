@@ -3,19 +3,27 @@ import { addDays, addMonths, date, dayOf, esc, money, percent, plural, timeOf, t
 import { icon } from '../../shared/icons.js';
 import { $, fail, loading, onSeg, seg } from '../../shared/ui.js';
 import { api } from '../session.js';
+import * as byHour from './finance-hours.js';
 import { pending } from './home.js';
 
 /** Um backup foi restaurado: entre a data dele e a restauração, o sistema pode não saber de tudo. */
 export const gapNotice = (g) => (g ? `<div class="notice warn">${icon('info')}<span class="grow">Valores a conferir: de ${date.full(dayOf(g.from))}, ${timeOf(g.from)}, até ${date.full(dayOf(g.to))}, ${timeOf(g.to)}, podem faltar registros por causa da restauração de um backup. O sistema não os refaz sozinho.</span></div>` : '');
 const F = { period: 'month', day: null };
-export async function render(el) {
+/** Duas abas do mesmo módulo, com o mesmo período. */
+const tabs = (cur) => seg('aba', [['', 'Resumo'], ['horarios', 'Horários']], cur);
+const bindTabs = (el) => onSeg(el, 'aba', (v) => { location.hash = `#/financeiro${v ? `/${v}` : ''}`; });
+let tab = '';
+export async function render(el, param) {
+  tab = param === 'horarios' ? param : '';
+  if (tab) { const done = byHour.render(el, F, tabs(tab)); bindTabs(el); return done; }
   F.day ||= todayKey();
-  el.innerHTML = `<div class="page"><div class="page-head" style="margin:0"><h1>Financeiro</h1></div><p class="small muted">Valores dos serviços da agenda. Os pagamentos recebidos não são controlados aqui.</p><div class="toolbar">${seg('period', [['month', 'Mês'], ['week', 'Semana']], F.period)}<div class="when long"><button class="icon-btn" data-go="-1" aria-label="Período anterior">${icon('left')}</button><span class="pick-date" id="label"></span><button class="icon-btn" data-go="1" aria-label="Próximo período">${icon('right')}</button></div></div><div id="body">${loading(4)}</div></div>`;
+  el.innerHTML = `<div class="page"><div class="page-head" style="margin:0"><h1>Financeiro</h1>${tabs('')}</div><p class="small muted">Valores dos serviços da agenda. Os pagamentos recebidos não são controlados aqui.</p><div class="toolbar">${seg('period', [['month', 'Mês'], ['week', 'Semana']], F.period)}<div class="when long"><button class="icon-btn" data-go="-1" aria-label="Período anterior">${icon('left')}</button><span class="pick-date" id="label"></span><button class="icon-btn" data-go="1" aria-label="Próximo período">${icon('right')}</button></div></div><div id="body">${loading(4)}</div></div>`;
+  bindTabs(el);
   onSeg(el, 'period', (v) => { F.period = v; load().catch(fail); });
   el.onclick = (e) => { const g = e.target.closest('[data-go]'); if (g) { const n = Number(g.dataset.go); F.day = F.period === 'week' ? addDays(F.day, 7 * n) : addMonths(F.day, n); load().catch(fail); } if (e.target.closest('[data-pending]')) pending(refresh); };
   await load();
 }
-export const refresh = () => load().catch(() => {});
+export const refresh = () => (tab ? byHour.refresh() : load().catch(() => {}));
 
 async function load() {
   const d = await api(`finance?${new URLSearchParams({ period: F.period, date: F.day })}`), box = $('#body');

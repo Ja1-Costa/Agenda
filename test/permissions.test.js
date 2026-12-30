@@ -20,7 +20,7 @@ const ALL = 'owner manager reception pro', ADMIN = 'owner manager', FRONT = 'own
 const RULES = {
   'POST mfa/verify': ALL, 'POST mfa/setup': ALL, 'POST mfa/enable': ALL, 'POST mfa/disable': ALL, 'GET sessions': ALL, 'POST sessions/revoke-others': ALL,
   'POST calendar/connect': ALL, 'POST calendar/disconnect': ALL, 'GET stream': ALL, 'GET catalog': ALL,
-  'GET dashboard': FRONT, 'GET finance': ADMIN, 'GET my/day': ALL, 'GET my/history': ALL, 'GET my/commissions': ALL,
+  'GET dashboard': FRONT, 'GET finance': ADMIN, 'GET finance/hours': ADMIN, 'GET my/day': ALL, 'GET my/history': ALL, 'GET my/commissions': ALL,
   'GET agenda': ALL, 'GET slots': ALL, 'POST bookings': FRONT, 'GET bookings/pending': FRONT, 'POST bookings/close-all': ALL, 'PATCH bookings/:id': ALL, 'GET bookings/:id/sync': ALL, 'POST bookings/:id/sync': ALL, 'GET backup': ADMIN, 'POST backup': ADMIN, 'POST restore/ack': ADMIN, 'POST alerts/restore': FRONT, 'GET alerts': FRONT, 'POST alerts/ack': FRONT, 'POST bookings/:id/reschedule': FRONT, 'POST bookings/:id/cancel': FRONT, 'POST blocks': ALL, 'DELETE blocks/:id': ALL,
   'GET clients': FRONT, 'POST clients': FRONT, 'GET clients/:id': FRONT, 'PATCH clients/:id': FRONT, 'GET clients/duplicates': ADMIN, 'POST clients/:id/merge': ADMIN, 'POST clients/:id/distinct': ADMIN,
   'GET crm/returns': FRONT, 'POST crm/contacts': FRONT, 'POST crm/contacts/register': FRONT, 'POST crm/contacts/:id/open': FRONT, 'PATCH crm/contacts/:id': FRONT, 'GET crm/templates': ADMIN, 'PUT crm/templates/:id': ADMIN, 'PUT crm/rules': ADMIN,
