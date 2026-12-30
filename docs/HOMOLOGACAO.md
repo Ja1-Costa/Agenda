@@ -4,14 +4,15 @@ Faça em um ambiente igual ao de produção, com banco próprio e vazio ([hosped
 
 ## Só dá para fazer com credenciais reais (pendente)
 
-- [ ] Os seis itens de [conferência com uma conta real](GOOGLE.md#conferência-com-uma-conta-real)
+- [ ] Os dez itens de [conferência com uma conta real](GOOGLE.md#conferência-com-uma-conta-real)
 
 ## Instalação
 
 - [ ] HTTPS válido nos dois endereços; `/healthz` responde
-- [ ] A porta da aplicação está fechada para a internet
-- [ ] Backup diário agendado e copiado para outra máquina
-- [ ] Uma restauração feita e conferida (*automatizado*)
+- [ ] A porta da aplicação está fechada para a internet, e a 443 só aceita a Cloudflare
+- [ ] Backup diário agendado, cifrado e copiado para outra máquina; o Início não mostra aviso de backup
+- [ ] As duas chaves guardadas em um cofre de senhas, fora do servidor
+- [ ] Uma restauração isolada feita **com a cópia de produção** (`--to`)
 - [ ] O servidor volta sozinho depois de reiniciar a máquina
 
 ## Configuração, a partir do banco vazio (*automatizado*)
@@ -33,5 +34,6 @@ Faça em um ambiente igual ao de produção, com banco próprio e vazio ([hosped
 - [ ] O agendamento aparece sem recarregar; remarcar, concluir, registrar falta (*automatizado*)
 - [ ] Financeiro e comissões batem com uma conta feita à mão
 - [ ] CRM: abrir o WhatsApp no celular e no computador com um número seu, e registrar o resultado
+- [ ] Depois do registro, o convite fica indisponível, com explicação, também para o proprietário (*automatizado*)
 - [ ] Recepção e colaborador veem só o que devem (*automatizado*)
 - [ ] Uma semana de uso acompanhado antes de abrir a todos os clientes

@@ -11,10 +11,10 @@ Categorias, serviços, produtos, preços, colaboradores, nome, logotipo, cor e t
 
 ## Começar
 
-Requer Node 22.13 ou mais novo. Não há dependências para instalar. A versão atual está na branch `versao-comercial`:
+Requer Node 22.13 ou mais novo. Não há dependências para instalar. **Versão 1.0.0-rc.1, candidata à homologação**, na branch `estabilizacao-v1`:
 
 ```bash
-git clone --branch versao-comercial https://github.com/Ja1-Costa/Agenda.git
+git clone --branch estabilizacao-v1 https://github.com/Ja1-Costa/Agenda.git
 ```
 
 Para **uso real ou homologação**, copie `.env.example` para `.env`, preencha e rode `npm start`. O banco começa vazio, e o Início da Gestão mostra o que falta configurar até um cliente conseguir agendar.
@@ -24,7 +24,16 @@ Para **uso real ou homologação**, copie `.env.example` para `.env`, preencha e
 
 Para **apresentar com dados fictícios**, sem Google e sem senha, rode `npm run demo`. A demonstração usa outro banco e não liga em produção.
 
-Guias: [Google](docs/GOOGLE.md), [hospedagem e homologação](docs/HOSPEDAGEM.md), [checklist de homologação](docs/HOMOLOGACAO.md), [roteiro de apresentação](docs/DEMONSTRACAO.md).
+| Guia | Para quê |
+|---|---|
+| [Hospedagem](docs/HOSPEDAGEM.md) | Instalar, DNS, Cloudflare, HTTPS, ambientes |
+| [Google](docs/GOOGLE.md) | Credenciais, login, agenda, conferência com contas reais |
+| [Operação](docs/OPERACAO.md) | Backup, restauração, chaves, atualização, logs, plano de recuperação |
+| [Regras do CRM](docs/CRM.md) | Retorno, carência, contatos |
+| [Arquitetura](docs/ARQUITETURA.md) | Partes do sistema e decisões |
+| [Homologação](docs/HOMOLOGACAO.md) | Checklist antes do piloto |
+| [Relatório da V1.0](docs/RELATORIO-V1.md) | O que mudou, testes e parecer |
+| [Apresentação](docs/DEMONSTRACAO.md) | Roteiro com dados fictícios |
 
 ## Agendamento
 
@@ -50,6 +59,8 @@ No computador, menu lateral. No celular, Início, Agenda, CRM e Mais. O menu mos
 - **Realizado não é previsto.** Só atendimento marcado como *Realizado* entra no financeiro e nas comissões. São valores de serviços, não de pagamentos recebidos.
 - **Comissão congelada.** Percentual e valor são gravados na conclusão; mudar a regra depois não altera o passado.
 - **Retorno sem adivinhação.** Cada serviço tem a própria frequência: a mediana dos intervalos entre as visitas daquele cliente àquele serviço. Com pouco histórico, vale o intervalo do cadastro, mostrado como estimativa. Serviço já marcado não gera convite.
+- **Carência de 7 dias.** Depois de um contato comercial registrado, ninguém convida a mesma pessoa de novo, nem o proprietário. É por número e não tem exceção.
+- **O Google não para a agenda.** Se ele falhar, o atendimento vale, a gestão é avisada e decide.
 - **WhatsApp manual.** O sistema abre `wa.me` com o texto editável. Não envia nem marca como enviado sozinho.
 
 ## Aparência
@@ -59,11 +70,10 @@ Claro, escuro ou automático, em **Perfil** (Agendamento, mesmo sem login) e em 
 ## Backup
 
 ```bash
-npm run backup                       # com o servidor ligado; grava em data/backups/
-npm run restore -- caminho/copia.db  # com o servidor parado
+npm run backup                                 # com o servidor ligado
+npm run backup:verify -- caminho/copia.db      # confere sem alterar nada
+npm run restore -- caminho/copia.db --to novo.db   # restaura à parte
 ```
-
-Detalhes em [hospedagem](docs/HOSPEDAGEM.md#backup-e-restauração).
 
 ## Estrutura
 
@@ -87,12 +97,12 @@ npm i && npx playwright install chromium   # uma vez
 npm run test:ui                            # navegador
 ```
 
-`test:ui` percorre os dois aplicativos em 320, 360, 390, 430, 768, 1280 e 1920 px, conferindo conteúdo, rolagem horizontal, texto cortado, área de toque, contraste (nos dois temas) e erros no console. Depois roda o ciclo completo de um estabelecimento novo, em celular e computador: banco vazio, cadastros e identidade pela interface, agendamento do cliente, remarcação, conclusão, financeiro e CRM.
+`test:ui` percorre os dois aplicativos em 320, 360, 390, 430, 768, 1280, 1440 e 1920 px, conferindo conteúdo, rolagem horizontal, texto cortado, área de toque, contraste (nos dois temas) e erros no console. Depois roda o ciclo completo de um estabelecimento novo, em celular e computador: banco vazio, cadastros e identidade pela interface, agendamento do cliente, remarcação, conclusão, financeiro e CRM.
 
 ## Limitações
 
 - O login com uma conta Google real ainda não foi validado: faltam as credenciais (`docs/GOOGLE.md`).
-- O Google e o banco são sistemas separados: um compromisso criado no Google no mesmo instante da confirmação pode escapar da conferência (`docs/GOOGLE.md`).
+- O Google e o banco são sistemas separados: um compromisso criado no Google no instante da confirmação, ou enquanto ele está fora do ar, só aparece depois, como alerta de conflito.
 - Quem alterna entre serviços parecidos pode aparecer como atrasado no que deixou de fazer, porque cada serviço é analisado sozinho.
 - Um estabelecimento por instância.
 - Não envia mensagens nem lembretes sozinho.
