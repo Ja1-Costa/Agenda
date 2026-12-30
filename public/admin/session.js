@@ -31,6 +31,7 @@ async function login() {
   applyBrand(o.brandColor);
   document.title = `Gestão · ${o.name}`;
   bare(`<div class="stack tight">${avatar({ name: o.name, photo: o.logo }, 'lg sq')}<h1>${esc(o.name)}</h1><p class="soft">Gestão</p></div>
+    ${o.notice ? `<div class="notice plain" role="status">${icon('info')}<span>${esc(o.notice)}</span></div>` : ''}
     ${o.google ? `<a class="btn block" href="/auth/google?area=staff&next=${encodeURIComponent(location.hash)}">${googleLogo} Entrar com Google</a><p class="small muted">Use o e-mail que o administrador liberou.</p>` : ''}
     ${o.demo ? `<div><p class="small muted" style="margin-bottom:8px">Demonstração, sem senha. Entrar como:</p><ul class="plain">${o.demoUsers.map((u) => `<li><button class="row" data-id="${esc(u.id)}">${avatar(u)}<span class="grow"><span class="title">${esc(u.name)}</span><span class="small muted">${esc(u.roleLabel)}</span></span>${icon('right')}</button></li>`).join('')}</ul></div>` : ''}
     ${!o.google && !o.demo ? `<div class="notice warn">${icon('info')}<span>O login com Google ainda não foi configurado neste servidor. O passo a passo está em docs/GOOGLE.md.</span></div>` : ''}`);

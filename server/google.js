@@ -3,7 +3,7 @@
 // O acesso à agenda (calendar.events) só é pedido quando a pessoa toca em "Conectar Google Agenda".
 import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
 import { config } from './config.js';
-import { db, tx } from './db.js';
+import { db, INSTANCE_ID, tx } from './db.js';
 import { log } from './log.js';
 import { open, seal } from './vault.js';
 
@@ -161,7 +161,28 @@ export async function deleteEvent(user, id) {
 }
 
 /** Evento criado por ESTA instância: o horário já está no banco. O de outro estabelecimento onde a pessoa trabalha é compromisso externo. */
-const ours = (ev) => { const p = ev.extendedProperties?.private; return Boolean(p?.bookingId && db.prepare('SELECT 1 FROM bookings WHERE id = ?').get(p.bookingId)); };
+const ours = (ev) => {
+  const p = ev.extendedProperties?.private;
+  if (!p?.bookingId || !db.prepare('SELECT 1 FROM bookings WHERE id = ?').get(p.bookingId)) return false;
+  // Restauração: o evento está em outro horário e ninguém decidiu qual vale. Até lá, o horário do Google também fica ocupado.
+  return !db.prepare("SELECT 1 FROM restore_items WHERE booking_id = ? AND kind = 'changed' AND event_id = ?").get(p.bookingId, ev.id || '');
+};
+
+/** Eventos criados por este sistema na agenda da pessoa, de `from` em diante. Só leitura. */
+export async function appEvents(user, from) {
+  const out = [];
+  let pageToken;
+  do {
+    const data = await calendar(user, 'GET', EVENTS, { query: { privateExtendedProperty: 'app=agenda', timeMin: new Date(from).toISOString(), maxResults: '250', ...(pageToken ? { pageToken } : {}) } });
+    for (const ev of data?.items || []) {
+      const p = ev.extendedProperties?.private;
+      if (ev.status === 'cancelled' || p?.app !== 'agenda' || !p.bookingId || !ev.start || !ev.end) continue;
+      out.push({ id: ev.id, bookingId: p.bookingId, instance: p.instance || null, summary: p.instance === INSTANCE_ID ? String(ev.summary || '').slice(0, 200) : null, start: Date.parse(ev.start.dateTime || `${ev.start.date}T00:00:00`), end: Date.parse(ev.end.dateTime || `${ev.end.date}T00:00:00`) });
+    }
+    pageToken = data?.nextPageToken;
+  } while (pageToken);
+  return out;
+}
 
 /* Compromissos pessoais do colaborador bloqueiam horários. Cache curto para não estourar a cota.
    Leitura fresca ou com falha descarta o que estava guardado da pessoa: lista velha não passa por atual. */

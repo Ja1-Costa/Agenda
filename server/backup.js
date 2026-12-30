@@ -1,21 +1,21 @@
 // Backup, conferência e restauração do banco (um arquivo só: cadastros, agendamentos, configurações e imagens).
 //   npm run backup                                 com o servidor ligado; grava em BACKUP_DIR e aplica a retenção
-//   npm run backup:verify -- <arquivo>             abre, decifra e confere, sem alterar nada
+//   npm run backup:verify -- <arquivo>             abre, decifra e confere o conteúdo, sem alterar nada
 //   npm run restore -- <arquivo> --to <novo.db>    restaura em um arquivo novo (ambiente isolado)
-//   npm run restore -- <arquivo> --replace         troca o banco da instância: exige o servidor parado e guarda o atual
-// Opções: --db <banco>  --dir <pasta>  --keep <n>. Toda cópia é aberta e conferida antes de ser dada como boa.
-import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+//   npm run restore -- <arquivo> --replace --admin <e-mail>   troca o banco da instância (servidor parado)
+// Opções: --db <banco>  --dir <pasta>  --keep <n>  --empresa "<nome>". Nada é dado como bom sem passar por backup-check.js.
+import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import './env.js';
+import { inspect, Problem, TABLES } from './backup-check.js';
 import { decrypt, encrypt, makeKey, splitKeys } from './keys.js';
+import { applyMigrations, SCHEMA_VERSION } from './migrate.js';
+import { lockForRestore, readGuard, rollbackSwap, serverRunning, swapDatabase, syncPath as sync, wipeSessions, writeGuard } from './restore-guard.js';
 
-const TABLES = { clients: 'clientes', bookings: 'agendamentos', services: 'serviços', products: 'produtos', professionals: 'colaboradores', crm_interactions: 'contatos do CRM', media: 'imagens' };
 const MAGIC = 'AGENDABK1:';
-export class Problem extends Error {}
 
-const sync = (path) => { const fd = openSync(path, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } };
 const hash = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 /** Nome e marca do banco de origem: duas instâncias na mesma pasta não se confundem nem apagam as cópias uma da outra. */
 const idOf = (file) => `${basename(file).replace(/\.db$/, '').replace(/[^\w-]/g, '_')}-${createHash('sha256').update(resolve(file)).digest('hex').slice(0, 6)}`;
@@ -25,25 +25,6 @@ const backupKeys = () => [process.env.BACKUP_ENCRYPTION_KEY, ...splitKeys(proces
   return makeKey(s.trim(), 'agenda-backup');
 });
 
-/** Abre só para leitura e confere: integridade, relações, horários e se é mesmo um banco da Agenda. */
-export function inspect(file) {
-  if (!existsSync(file)) throw new Problem(`Arquivo não encontrado: ${file}`);
-  let db;
-  try {
-    db = new DatabaseSync(file, { readOnly: true });
-    const bad = db.prepare('PRAGMA integrity_check').all().map((r) => r.integrity_check).filter((x) => x !== 'ok');
-    if (bad.length) throw new Problem(`Banco danificado: ${bad.slice(0, 3).join('; ')}`);
-    const fk = db.prepare('PRAGMA foreign_key_check').all();
-    if (fk.length) throw new Problem(`Banco com ${fk.length} relações quebradas`);
-    const loose = db.prepare("SELECT COUNT(*) AS n FROM slot_units u WHERE u.kind = 'booking' AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.id = u.ref)").get().n;
-    if (loose) throw new Problem(`Banco com ${loose} horários ocupados sem agendamento`);
-    const count = Object.fromEntries(Object.keys(TABLES).map((t) => [t, db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n]));
-    const app = JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'app'").get()?.value || '{}');
-    return { name: app.name || '', version: db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get().v, ...count };
-  } catch (err) {
-    throw err instanceof Problem ? err : new Problem(`${file} não é um banco válido da Agenda (${err.message})`);
-  } finally { try { db?.close(); } catch { /* não chegou a abrir */ } }
-}
 const summary = (i) => `${i.name || 'Sem nome'}: ${Object.entries(TABLES).map(([t, l]) => `${i[t]} ${l}`).join(', ')}`;
 
 /** Grava uma foto consistente em `out`, inclusive do que ainda só está no diário (-wal). Nunca copia o arquivo direto. */
@@ -51,6 +32,20 @@ function snapshot(file, out, readOnly = false) {
   const db = new DatabaseSync(file, { readOnly });
   try { db.exec('PRAGMA busy_timeout = 10000'); db.prepare('VACUUM INTO ?').run(out); } finally { db.close(); }
   chmodSync(out, 0o600); sync(out);
+}
+/** Altera uma cópia ainda não entregue. secure_delete: o que sai dela não fica nas páginas livres. */
+function edit(file, fn) {
+  const db = new DatabaseSync(file);
+  try { db.exec('PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON; BEGIN'); const out = fn(db); db.exec('COMMIT'); return out; } finally { db.close(); }
+}
+const setKey = (db, k, v) => db.prepare('INSERT INTO instance (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, String(v));
+/** Leva uma cópia de versão anterior até a atual. Se não der, ela não serve para restaurar. */
+async function upgrade(file) {
+  const from = inspect(file).version;
+  if (from === SCHEMA_VERSION) return;
+  // Só bancos muito antigos guardavam segredos abertos, e precisam da chave para cifrá-los na atualização
+  const seal = from < 3 ? (await import('./vault.js')).seal : undefined, db = new DatabaseSync(file);
+  try { applyMigrations(db, { seal }); db.exec('VACUUM'); } catch (err) { throw new Problem(`Não foi possível atualizar os dados da versão ${from} para a ${SCHEMA_VERSION} (${err.message})`); } finally { db.close(); }
 }
 const isEncrypted = (file) => { const fd = openSync(file, 'r'), b = Buffer.alloc(MAGIC.length); try { readSync(fd, b, 0, b.length, 0); return b.toString() === MAGIC; } finally { closeSync(fd); } };
 
@@ -73,13 +68,22 @@ function decode(file) {
   try { return decrypt(key, raw.subarray(at + 1), head); } catch { throw new Problem(`${file} foi alterado ou está danificado: a autenticação do conteúdo falhou`); }
 }
 /** Entrega um banco aberto para `fn`. Se estiver cifrado, decifra em `near`, em um arquivo temporário que é apagado no fim. */
-function withPlain(file, near, fn) {
+async function withPlain(file, near, fn) {
   if (!existsSync(file)) throw new Problem(`Arquivo não encontrado: ${file}`);
-  if (!isEncrypted(file)) return fn(file);
+  if (!isEncrypted(file)) return await fn(file);
   const plain = decode(file), temp = tempIn(near);
-  try { writeFileSync(temp, plain, { mode: 0o600 }); return fn(temp); } finally { drop(temp); }
+  try { writeFileSync(temp, plain, { mode: 0o600 }); return await fn(temp); } finally { drop(temp); }
 }
-export const verify = (file, near) => { mkdirSync(near, { recursive: true }); sweepTemps(near); return withPlain(file, near, inspect); };
+/** Conferência completa: além de ler, ensaia a restauração em uma cópia quando o arquivo é de uma versão anterior. */
+export async function verify(file, near) {
+  mkdirSync(near, { recursive: true }); sweepTemps(near);
+  return withPlain(file, near, async (plain) => {
+    const info = inspect(plain);
+    if (info.version === SCHEMA_VERSION) return info;
+    const temp = tempIn(near);
+    try { snapshot(plain, temp, true); await upgrade(temp); return { ...inspect(temp), version: info.version }; } finally { drop(temp); }
+  });
+}
 
 export function backup(file, dest) {
   if (!existsSync(file)) throw new Problem(`Banco não encontrado: ${file}`);
@@ -89,6 +93,8 @@ export function backup(file, dest) {
   const [key] = process.env.BACKUP_ENCRYPTION_KEY ? backupKeys() : [], temp = tempIn(dirname(file)), part = `${dest}.${randomBytes(4).toString('hex')}.parcial`;
   try {
     snapshot(file, temp);
+    // Sessões e logins em andamento não vão para a cópia: quem saiu não volta com ela
+    edit(temp, (db) => { wipeSessions(db); if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'instance'").get()) setKey(db, 'backup_at', Date.now()); });
     const info = inspect(temp);
     if (key) { const head = `${MAGIC}${key.kid}\n`; writeFileSync(part, Buffer.concat([Buffer.from(head), encrypt(key, readFileSync(temp), head)]), { mode: 0o600 }); } else { copyFileSync(temp, part); chmodSync(part, 0o600); }
     sync(part);
@@ -108,34 +114,140 @@ export function prune(dir, keep, file) {
   return old.length;
 }
 
-/** O servidor grava o próprio processo em <banco>.pid. Sobra de um encerramento brusco não conta. */
-function running(file) {
-  const pid = existsSync(`${file}.pid`) && Number(readFileSync(`${file}.pid`, 'utf8'));
-  if (!pid) return false;
-  // O número pode ter sido reaproveitado por outro programa depois de uma queda: no Linux dá para conferir quem é
-  if (existsSync('/proc/self/cmdline')) { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('server/index.js'); } catch { return false; } }
-  try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
+/** Só o dono dos arquivos do banco opera sobre ele. Outro usuário (inclusive root) deixaria arquivos que o servidor não consegue abrir. */
+function sameUser(file) {
+  const at = existsSync(file) ? file : dirname(file);
+  if (process.getuid && existsSync(at) && statSync(at).uid !== process.getuid()) throw new Problem('Sem autorização: execute com o mesmo usuário do servidor da Agenda (por exemplo, sudo -u agenda …)');
+}
+/** O banco atual, se ainda der para ler. Danificado não impede a restauração: é para isso que ela existe. */
+const readable = (file) => { try { return existsSync(file) ? inspect(file, { full: false }) : null; } catch { return null; } };
+const isOwner = (file, email) => { const db = new DatabaseSync(file, { readOnly: true }); try { return Boolean(db.prepare("SELECT 1 FROM staff WHERE lower(email) = lower(?) AND role = 'owner' AND active = 1").get(email)); } catch { return false; } finally { db.close(); } };
+
+/** As chaves que o servidor vai usar conseguem abrir os segredos desta cópia? Melhor saber antes de trocar. */
+function checkKeys(info, from, file) {
+  const secrets = [process.env.TOKEN_ENCRYPTION_KEY, ...splitKeys(process.env.TOKEN_ENCRYPTION_KEYS_OLD)].filter(Boolean).map((x) => x.trim());
+  if (!secrets.length) for (const f of [`${from}.key`, `${file}.key`]) if (existsSync(f)) { secrets.push(readFileSync(f, 'utf8').trim()); break; }
+  const have = new Set(secrets.map((x) => makeKey(x, 'agenda-vault').kid));
+  return info.kids.filter((k) => !have.has(k)).length === 0;
 }
 
-export function restore(from, file, { replace = false } = {}) {
-  if (resolve(from) === resolve(file)) throw new Problem('A origem e o destino são o mesmo arquivo');
-  if (running(file)) throw new Problem(`O servidor está usando este banco. Pare o servidor antes de restaurar. (Se ele já estiver parado, apague ${file}.pid.)`);
-  const exists = existsSync(file);
-  if (exists && !replace) throw new Problem(`Já existe um banco em ${file}. Para conferir o backup sem tocar nele, use --to <novo.db>. Para trocá-lo de propósito, acrescente --replace (o atual é guardado ao lado).`);
-  mkdirSync(dirname(file), { recursive: true });
-  sweepTemps(dirname(file));
-  const ready = tempIn(dirname(file)), old = `${file}.antes-da-restauracao-${stamp()}`;
-  let info;
+/**
+ * O backup traz os dados de volta no tempo, mas não as decisões de segurança e de respeito ao cliente tomadas depois dele:
+ * recusas e contatos feitos, acessos retirados, agendas desconectadas e verificação em duas etapas vêm do banco que está saindo.
+ */
+function carryOver(db, current) {
+  db.prepare('ATTACH DATABASE ? AS atual').run(`file:${encodeURI(current)}?mode=ro`);
   try {
-    withPlain(from, dirname(file), (plain) => { inspect(plain); snapshot(plain, ready, true); });
-    inspect(ready); // confere a cópia pronta, antes de mexer no banco atual
-    // O diário (-wal) pertence ao banco antigo e vai com ele, MESMO que o banco em si tenha sumido: ao lado do restaurado, o corromperia
-    for (const ext of ['', '-wal', '-shm', '-journal']) if (existsSync(file + ext)) renameSync(file + ext, old + ext);
+    db.exec(`BEGIN;
+      INSERT OR IGNORE INTO contact_refusals SELECT phone_e164, at FROM atual.contact_refusals;
+      INSERT OR IGNORE INTO contact_refusals SELECT phone_e164, MAX(updated_at) FROM atual.clients WHERE phone_e164 IS NOT NULL AND (do_not_contact = 1 OR consent = 'denied') GROUP BY phone_e164;
+      UPDATE clients SET consent = 'denied', do_not_contact = 1 WHERE id IN (SELECT id FROM atual.clients WHERE do_not_contact = 1 OR consent = 'denied');
+      INSERT INTO contact_carry SELECT phone_e164, MAX(at) FROM (
+          SELECT phone_e164, COALESCE(contacted_at, opened_at, created_at) AS at FROM atual.crm_interactions WHERE phone_e164 IS NOT NULL AND reason <> 'confirmation' AND status NOT IN ('pending','not_sent')
+          UNION ALL SELECT phone_e164, at FROM atual.contact_carry) WHERE true GROUP BY phone_e164
+        ON CONFLICT(phone_e164) DO UPDATE SET at = MAX(at, excluded.at);
+      UPDATE staff SET active = 0 WHERE NOT EXISTS (SELECT 1 FROM atual.staff a WHERE a.email = staff.email AND a.establishment_id = staff.establishment_id AND a.active = 1);
+      UPDATE staff SET (role, perms_add, perms_remove) = (SELECT a.role, a.perms_add, a.perms_remove FROM atual.staff a WHERE a.email = staff.email AND a.establishment_id = staff.establishment_id) WHERE active = 1;
+      UPDATE users SET (refresh_token, access_token, token_expiry, calendar_linked, calendar_status, calendar_error, totp_secret, totp_enabled, totp_last_step) =
+          (SELECT a.refresh_token, a.access_token, a.token_expiry, a.calendar_linked, a.calendar_status, a.calendar_error, a.totp_secret, a.totp_enabled, a.totp_last_step FROM atual.users a WHERE a.id = users.id)
+        WHERE EXISTS (SELECT 1 FROM atual.users a WHERE a.id = users.id);
+      COMMIT;`);
+    return true;
+  } catch (err) { if (db.isTransaction) db.exec('ROLLBACK'); throw err; } finally { db.exec('DETACH DATABASE atual'); }
+}
+
+/** Só nos testes: falha ou queda em um ponto escolhido da troca. */
+const testStep = (name) => {
+  if (process.env.NODE_ENV !== 'test') return;
+  if (process.env.RESTORE_FAIL_AT === name) throw new Error(`falha simulada em ${name}`);
+  if (process.env.RESTORE_KILL_AT === name) process.kill(process.pid, 'SIGKILL');
+  if (process.env.RESTORE_WAIT_AT === name) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+};
+
+/** Restaura em um arquivo novo, para conferir. Não toca na instância. */
+export async function restoreTo(from, file) {
+  if (existsSync(file)) throw new Problem(`Já existe um arquivo em ${file}. Escolha outro nome.`);
+  mkdirSync(dirname(file), { recursive: true }); sweepTemps(dirname(file));
+  const ready = tempIn(dirname(file));
+  try {
+    await withPlain(from, dirname(file), (plain) => { inspect(plain); snapshot(plain, ready, true); });
+    await upgrade(ready);
+    edit(ready, (db) => { wipeSessions(db); db.exec('DELETE FROM sync_jobs'); });
+    const info = inspect(ready);
+    for (const e of ['-wal', '-shm', '-journal']) rmSync(file + e, { force: true }); // sobra de um banco que já não existe
     renameSync(ready, file); sync(dirname(file));
-    info = inspect(file); // e confere de novo, já no lugar definitivo
+    if (existsSync(`${from}.key`)) { copyFileSync(`${from}.key`, `${file}.key`); chmodSync(`${file}.key`, 0o600); }
+    return info;
   } finally { drop(ready); }
-  if (existsSync(`${from}.key`)) { if (existsSync(`${file}.key`)) renameSync(`${file}.key`, `${old}.key`); copyFileSync(`${from}.key`, `${file}.key`); chmodSync(`${file}.key`, 0o600); }
-  return { ...info, kept: exists ? old : null };
+}
+
+/** Troca o banco da instância. Tudo é preparado e conferido em uma cópia; a troca em si é uma operação só, e o anterior fica guardado. */
+export async function restoreInstance(from, file, { replace = false, admin = '', company = '' } = {}) {
+  if (resolve(from) === resolve(file)) throw new Problem('A origem e o destino são o mesmo arquivo');
+  mkdirSync(dirname(file), { recursive: true });
+  sameUser(file);
+  if (existsSync(file) && !replace) throw new Problem(`Já existe um banco em ${file}. Para conferir o backup sem tocar nele, use --to <novo.db>. Para trocá-lo de propósito, acrescente --replace (o atual é guardado ao lado).`);
+  if (!admin) throw new Problem('Informe quem autorizou: --admin <e-mail do proprietário>');
+  const old = `${file}.antes-da-restauracao-${stamp()}`, unlock = lockForRestore(file, old);
+  if (!unlock) throw new Problem('Já há uma restauração em andamento neste banco. Espere ela terminar.');
+  const before = existsSync(file) ? statSync(file).ino : null;
+  let ready = null, swapping = false;
+  try {
+    if (serverRunning(file)) throw new Problem('O servidor está usando este banco. Pare o servidor antes de restaurar.');
+    sweepTemps(dirname(file));
+    ready = tempIn(dirname(file));
+    let source;
+    await withPlain(from, dirname(file), (plain) => { source = inspect(plain); snapshot(plain, ready, true); });
+    await upgrade(ready);
+    const info = inspect(ready), current = readable(file), guard = readGuard(file);
+
+    // De quem é? O banco atual manda. Sem ele, vale a identificação guardada ao lado; sem nada, a pessoa confirma o nome.
+    const used = current && current.clients + current.bookings + current.services + current.professionals > 0;
+    const same = used ? (source.instance && current.instance ? source.instance === current.instance : source.origin === current.origin) : null;
+    const other = () => new Problem(`Este backup pertence a outra empresa (${info.name}). Nada foi alterado.`);
+    if (used && !same) throw other();
+    if (!used && !(source.instance && guard?.instance === source.instance)) {
+      if (!company) throw new Problem(`Não há dados atuais para comparar. O backup é de “${info.name}”. Confirme com --empresa "${info.name}".`);
+      if (company.trim().toLowerCase() !== info.name.trim().toLowerCase()) throw other();
+    }
+    if (current?.kind && info.kind && current.kind !== info.kind) throw new Problem('Dados de demonstração e dados reais não se misturam');
+    if (!isOwner(used ? file : ready, admin)) throw new Problem(`Sem autorização: ${admin} não é proprietário ativo de ${info.name}. Nada foi alterado.`);
+    if (!checkKeys(info, from, file) && process.env.ACCEPT_LOST_KEY !== 'true') throw new Problem('A chave configurada (TOKEN_ENCRYPTION_KEY) não abre os segredos deste backup. Inclua a chave da época em TOKEN_ENCRYPTION_KEYS_OLD. Nada foi alterado.');
+
+    const now = Date.now(), seq = Math.max(guard?.seq || 0, 0) + 1, backupAt = source.backupAt || Math.trunc(statSync(from).mtimeMs);
+    let carried = false;
+    if (used && current.version === SCHEMA_VERSION) { const db = new DatabaseSync(ready); try { db.exec('PRAGMA secure_delete = ON'); carried = carryOver(db, file); } catch { /* o banco atual não permite: a pessoa é avisada */ } finally { db.close(); } }
+    edit(ready, (db) => {
+      wipeSessions(db);
+      // Reservas temporárias, fila e avisos eram daquele momento. O Google é conferido antes de qualquer envio (reconcile.js).
+      db.exec("DELETE FROM slot_units WHERE kind = 'hold'; DELETE FROM holds; DELETE FROM sync_jobs; DELETE FROM agenda_conflicts; DELETE FROM alert_acks; DELETE FROM external_busy; DELETE FROM restore_items; DELETE FROM reconcile_state; DELETE FROM crm_interactions WHERE status = 'pending'");
+      db.exec("INSERT INTO reconcile_state (user_id, pro_id) SELECT s.user_id, s.pro_id FROM staff s JOIN users u ON u.id = s.user_id WHERE s.active = 1 AND s.pro_id IS NOT NULL AND u.calendar_status IN ('linked','error')");
+      if (used) setKey(db, 'id', current.instance || info.instance);
+      for (const [k, x] of Object.entries({ session_seq: seq, restored_at: now, restored_backup_at: backupAt, restored_carried: carried ? 1 : 0, restored_ack: 0 })) setKey(db, k, x);
+      const est = db.prepare("SELECT id FROM establishments WHERE status = 'active' ORDER BY created_at, rowid").get().id;
+      db.prepare("INSERT INTO audit_log (establishment_id, actor_kind, action, target, details, created_at) VALUES (?, 'system', 'backup.restored', ?, ?, ?)").run(est, admin.toLowerCase(), JSON.stringify({ backupAt, carried }), now);
+    });
+    const final = inspect(ready);
+    sync(ready);
+    if (existsSync(file)) try { const db = new DatabaseSync(file); try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } finally { db.close(); } } catch { /* danificado: vai como está */ }
+
+    swapping = true;
+    testStep('antes-de-guardar');
+    swapDatabase(file, ready, old, testStep);
+    inspect(file); // no lugar definitivo, antes de dar por concluído
+    testStep('conferido');
+    swapping = false;
+    writeGuard(file, final.instance, seq);
+    if (existsSync(`${from}.key`) && !process.env.TOKEN_ENCRYPTION_KEY) { if (existsSync(`${file}.key`)) renameSync(`${file}.key`, `${old}.key`); copyFileSync(`${from}.key`, `${file}.key`); chmodSync(`${file}.key`, 0o600); }
+    return { ...final, kept: before === null ? null : old, carried, backupAt };
+  } catch (err) {
+    if (swapping) {
+      const swapped = existsSync(file) && statSync(file).ino !== before;
+      if (swapped) rollbackSwap(file, old, before); else for (const e of ['', '-wal', '-shm', '-journal']) if (existsSync(old + e)) { if (existsSync(file + e)) rmSync(old + e); else renameSync(old + e, file + e); }
+      if (!(err instanceof Problem)) throw new Problem(`A restauração falhou e foi desfeita. Os dados atuais continuam como estavam. (${err.message})`);
+    }
+    throw err;
+  } finally { if (ready) drop(ready); unlock(); }
 }
 
 /* ── Registro: uma linha por operação, e a última situação para o painel avisar ── */
@@ -144,20 +256,24 @@ export const lastBackup = (file) => { try { return JSON.parse(readFileSync(statu
 function record(file, dir, op, ok, fields) {
   const at = new Date().toISOString(), line = `${at} ${ok ? 'INFO' : 'ERROR'} ${op}.${ok ? 'ok' : 'failed'} ${Object.entries(fields).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ')}`;
   // Separados: se a pasta de backup sumiu, a falha ainda precisa chegar ao painel
-  if (op === 'backup') try { writeFileSync(statusFile(file), JSON.stringify({ ok, at: Date.now(), okAt: ok ? Date.now() : lastBackup(file)?.okAt ?? null, error: ok ? null : String(fields.error).slice(0, 200) }), { mode: 0o600 }); } catch { /* o resultado já foi para a tela */ }
+  if (op === 'backup') try {
+    const last = lastBackup(file), good = ok ? { okAt: Date.now(), okFile: join(dir, fields.file), okBytes: fields.bytes } : { okAt: last?.okAt ?? null, okFile: last?.okFile ?? null, okBytes: last?.okBytes ?? null };
+    writeFileSync(`${statusFile(file)}.${process.pid}`, JSON.stringify({ ok, at: Date.now(), ...good }), { mode: 0o600 }); renameSync(`${statusFile(file)}.${process.pid}`, statusFile(file));
+  } catch { /* o resultado já foi para a tela */ }
   try { mkdirSync(dir, { recursive: true, mode: 0o700 }); appendFileSync(join(dir, 'registro.log'), `${line}\n`, { mode: 0o600 }); } catch { /* idem */ }
 }
 
 /* ── Linha de comando ── */
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
   const args = process.argv.slice(2), take = (name) => { const i = args.indexOf(name); return i < 0 ? null : args.splice(i, 2)[1]; }, flag = (name) => { const i = args.indexOf(name); return i >= 0 && Boolean(args.splice(i, 1)); };
-  const root = dirname(dirname(import.meta.filename)), replace = flag('--replace'), to = take('--to');
+  const root = dirname(dirname(import.meta.filename)), replace = flag('--replace'), to = take('--to'), admin = take('--admin') || '', company = take('--empresa') || '';
   const file = resolve(take('--db') || process.env.DB_FILE || join(root, 'data/agenda.db')), dir = resolve(take('--dir') || process.env.BACKUP_DIR || join(dirname(file), 'backups'));
   const keep = Number(take('--keep') ?? process.env.BACKUP_KEEP ?? 14), [action, path] = args;
   let where = dir;
   try {
     if (action === 'backup') {
       if (!Number.isInteger(keep) || keep < 1) throw new Problem('A retenção (--keep ou BACKUP_KEEP) precisa ser um número inteiro a partir de 1');
+      sameUser(file);
       const enc = Boolean(process.env.BACKUP_ENCRYPTION_KEY);
       const dest = path ? resolve(path) : join(dir, `${idOf(file)}-${stamp()}-${randomBytes(2).toString('hex')}.db${enc ? '.enc' : ''}`);
       where = dirname(dest);
@@ -174,18 +290,24 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
       console.log(existsSync(`${dest}.key`) ? '  A chave dos segredos foi copiada para o arquivo .key ao lado. Guarde os dois.' : `  Guarde em outro lugar a TOKEN_ENCRYPTION_KEY${enc ? ' e a BACKUP_ENCRYPTION_KEY. Sem esta última, o backup não abre' : ''}.`);
       if (!enc) console.log('  Este arquivo NÃO está cifrado e contém dados de clientes. Defina BACKUP_ENCRYPTION_KEY para cifrar.');
     } else if (action === 'verify' && path) {
-      const i = verify(resolve(path), dirname(file));
+      const i = await verify(resolve(path), dirname(file));
       record(file, dirname(resolve(path)), 'verify', true, { file: basename(path) });
       console.log(`Backup íntegro: ${resolve(path)}\n  ${summary(i)}\n  Estrutura: versão ${i.version}`);
     } else if (action === 'restore' && path) {
-      const target = to ? resolve(to) : file;
       where = dirname(resolve(path));
-      const i = restore(resolve(path), target, { replace: replace && !to });
-      record(file, where, 'restore', true, { from: basename(path), to: basename(target), replaced: Boolean(i.kept) });
-      console.log(`Restaurado em ${target}\n  ${summary(i)}${i.kept ? `\n  O banco anterior foi guardado em ${i.kept}` : ''}`);
-    } else { console.log('Uso:\n  npm run backup -- [destino] [--db banco.db] [--dir pasta] [--keep n]\n  npm run backup:verify -- <arquivo>\n  npm run restore -- <arquivo> --to <novo.db>\n  npm run restore -- <arquivo> --replace [--db banco.db]'); process.exitCode = 1; }
+      if (to) {
+        const i = await restoreTo(resolve(path), resolve(to));
+        record(file, where, 'restore', true, { from: basename(path), to: basename(to), isolated: true });
+        console.log(`Restaurado à parte em ${resolve(to)}\n  ${summary(i)}`);
+      } else {
+        const i = await restoreInstance(resolve(path), file, { replace, admin, company });
+        record(file, where, 'restore', true, { from: basename(path), admin, backupAt: new Date(i.backupAt).toISOString(), carried: i.carried });
+        console.log(`A restauração foi concluída. Por segurança, as sessões anteriores foram encerradas. Entre novamente para continuar utilizando o sistema.\n  ${summary(i)}\n  Dados de ${new Date(i.backupAt).toLocaleString('pt-BR')}${i.kept ? `\n  O banco anterior foi guardado em ${i.kept}` : ''}`);
+        console.log(i.carried ? '  Mantidos do banco anterior: recusas e contatos com clientes, acessos retirados, agendas e verificação em duas etapas.' : '  Não havia banco anterior legível: confira as Permissões e as recusas de contato registradas depois da data do backup.');
+      }
+    } else { console.log('Uso:\n  npm run backup -- [destino] [--db banco.db] [--dir pasta] [--keep n]\n  npm run backup:verify -- <arquivo>\n  npm run restore -- <arquivo> --to <novo.db>\n  npm run restore -- <arquivo> --replace --admin <e-mail do proprietário> [--db banco.db] [--empresa "nome"]'); process.exitCode = 1; }
   } catch (err) {
-    if (['backup', 'verify', 'restore'].includes(action)) record(file, where, action, false, { error: err.message });
+    if (['backup', 'verify', 'restore'].includes(action)) record(file, where, action, false, { error: err.message, ...(admin ? { admin } : {}) });
     if (!(err instanceof Problem) && !err.code) throw err;
     console.error(`Não foi possível concluir: ${err.message}`); process.exitCode = 1;
   }

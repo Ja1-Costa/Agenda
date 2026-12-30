@@ -1,5 +1,6 @@
 // Migrations versionadas. Cada uma roda uma única vez, dentro de transação, e fica registrada
 // em schema_migrations. Nunca edite uma migration já publicada: crie a próxima.
+import { randomUUID } from 'node:crypto';
 import { normalizePhone } from './phone.js';
 
 export const MIGRATIONS = [
@@ -140,6 +141,26 @@ export const MIGRATIONS = [
   CREATE INDEX crm_int_client ON crm_interactions (client_id, created_at);
   CREATE INDEX crm_int_est ON crm_interactions (establishment_id, created_at);
   CREATE INDEX crm_int_phone ON crm_interactions (phone_e164) WHERE phone_e164 IS NOT NULL;`,
+  },
+  {
+    version: 6,
+    name: '1.0: identidade da instância e conferência depois de restaurar',
+    sql: `
+  -- Último contato comercial de cada número, trazido do banco substituído em uma restauração: a carência não volta no tempo
+  CREATE TABLE contact_carry (phone_e164 TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
+  -- Conferência com o Google Agenda depois de restaurar: uma linha por agenda, até a consulta dar certo
+  CREATE TABLE reconcile_state (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, pro_id TEXT NOT NULL REFERENCES professionals(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done')), attempts INTEGER NOT NULL DEFAULT 0,
+    next_at INTEGER NOT NULL DEFAULT 0, last_at INTEGER, acked_at INTEGER
+  );
+  -- Divergências encontradas. Nada é corrigido sozinho: cada uma espera a decisão de alguém.
+  CREATE TABLE restore_items (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, pro_id TEXT NOT NULL REFERENCES professionals(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('changed','missing','unmatched')), booking_id TEXT REFERENCES bookings(id) ON DELETE CASCADE,
+    event_id TEXT, start INTEGER, end INTEGER, summary TEXT, found_at INTEGER NOT NULL, acked_at INTEGER, acked_by TEXT
+  );`,
+    run: (db) => { db.prepare("INSERT OR IGNORE INTO instance (key, value) VALUES ('id', ?)").run(randomUUID()); },
   },
 ];
 

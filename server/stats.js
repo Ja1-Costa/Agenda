@@ -78,7 +78,7 @@ function range(q) {
   return { mode, from, to, prev };
 }
 
-export function finance(ctx, q) {
+export function finance(ctx, q, gapOf = () => null) {
   requirePerm(ctx, 'finance.view');
   const { mode, from, to, prev } = range(q);
   const now = Date.now(), rows = between(from, to), before = between(prev, from), pct = commissionResolver(EST);
@@ -104,6 +104,7 @@ export function finance(ctx, q) {
   for (const b of s.done) { const x = services.get(b.service_id) || { name: b.service_name, count: 0, realized: 0 }; x.count++; x.realized = cents(x.realized + b.price); services.set(b.service_id, x); }
   const realized = money(s.done), commissions = sum(s.done, (b) => b.commission_value ?? 0);
   return {
+    gap: gapOf(+from, +to),
     period: mode, from: dayKey(from), to: dayKey(addDays(to, -1)), days, projection,
     realized, realizedCount: s.done.length, previous: money(p.done), ticket: s.done.length ? cents(realized / s.done.length) : null, commissions, house: cents(realized - commissions),
     forecast: money(s.ahead), forecastCount: s.ahead.length, open: money(s.open), openCount: s.open.length, noShow: s.noShow.length, cancelled: cancelled(from, to), occupancy: occupancy(from, to),

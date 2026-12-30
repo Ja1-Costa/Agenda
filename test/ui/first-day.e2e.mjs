@@ -131,6 +131,7 @@ try {
 
   /* 7. O horário chega (relógio adiantado no servidor e no navegador): concluir o atendimento */
   shift = when + 50 * 60_000 - Date.now(); env.TIME_SHIFT_MIN = String(Math.round(shift / 60_000)); env.NODE_OPTIONS = `--import ${new URL('../clock.js', import.meta.url).href}`; await server.restart();
+  if (shift > 2.9 * 86400_000) console.log(`(relógio avançado ${(shift / 86400_000).toFixed(1)} dias: a sessão da equipe venceria por inatividade)`); server.db((d) => d.prepare("UPDATE sessions SET last_seen = last_seen + ?, expires_at = expires_at + ? WHERE kind = 'staff'").run(shift, shift));
   const later = async (old) => { const state = await old.context().storageState(); const p = await open(); await p.context().addCookies(state.cookies); await old.context().close(); return p; };
   await zeca.context().close(); page = await later(admin); await go('/admin/#/inicio'); await page.click('[data-pending]'); await page.click('[data-st=completed]'); await page.waitForTimeout(500);
   await go('/admin/#/financeiro'); await page.waitForSelector('.stat'); await page.waitForTimeout(300); await shot('gestao-realizado');
@@ -148,6 +149,18 @@ try {
   page = client; await go('/'); expect(await page.evaluate(() => document.documentElement.dataset.theme) === 'light', 'o tema da administradora mudou o do cliente');
   await go('/#/perfil'); await page.click('[data-set-theme=dark]'); await go('/'); await page.reload(); await page.waitForSelector('.hero'); expect(await page.evaluate(() => document.documentElement.dataset.theme) === 'dark', 'tema do cliente não foi mantido'); await shot('agendamento-escuro');
   await go('/#/perfil'); await page.click('[data-set-theme=auto]'); expect(await page.evaluate(() => document.documentElement.dataset.theme) === 'light', 'automático não seguiu o aparelho');
+  /* 10. Backup que falha, novo backup pelo painel, restauração e volta ao trabalho */
+  const { execFileSync } = await import('node:child_process'), CLI = fileURLToPath(new URL('../../server/backup.js', import.meta.url));
+  const cli = (...a) => { try { return [0, execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...a, '--db', server.dbFile], { env: { ...process.env, NT_IGNORE_DOTENV: '1', NODE_OPTIONS: env.NODE_OPTIONS, TIME_SHIFT_MIN: env.TIME_SHIFT_MIN }, stdio: 'pipe' }).toString()]; } catch (e) { return [e.status, String(e.stderr)]; } };
+  google.shift = shift; page = await open(); await go('/admin/'); await signIn({ email: 'dona@exemplo.com', name: 'Dona Silva' }); await page.waitForSelector('.stats'); const boss = page;
+  const price = server.db((d) => { const p = d.prepare('SELECT id, price FROM bookings LIMIT 1').get(); d.prepare('UPDATE bookings SET price = -1 WHERE id = ?').run(p.id); return p; }); expect(cli('backup')[0] === 1, 'aprovou um backup incoerente');
+  await page.reload(); await see('Não foi possível concluir o backup dos seus dados'); await shot('gestao-backup-falhou'); server.db((d) => d.prepare('UPDATE bookings SET price = ? WHERE id = ?').run(price.price, price.id));
+  await page.click('[data-new-backup]'); await see('Backup concluído e conferido'); await page.waitForTimeout(500); expect(!await page.locator('[data-backup]').count(), 'o aviso não saiu depois do backup bem-sucedido');
+  const { readdirSync } = await import('node:fs'), dir = `${server.dbFile.slice(0, server.dbFile.lastIndexOf('/'))}/backups`, file = `${dir}/${readdirSync(dir).filter((f) => f.endsWith('.db')).sort().at(-1)}`;
+  await server.halt(); const [code, out] = cli('restore', file, '--replace', '--admin', 'dona@exemplo.com'); expect(code === 0, `restauração: ${out}`); await server.start(server.port);
+  await page.reload(); await see('Por segurança, as sessões anteriores foram encerradas'); await shot('gestao-entrar-de-novo');
+  await signIn({ email: 'dona@exemplo.com', name: 'Dona Silva' }); await see('recomendamos conferir os agendamentos'); await shot('gestao-restaurado'); await go('/admin/#/financeiro'); await see('Valores a conferir'); await shot('gestao-financeiro-a-conferir'); await go('/admin/#/inicio'); await page.click('[data-restored]'); await page.waitForTimeout(500); expect(!await page.locator('[data-restored]').count(), 'o aviso não saiu depois da conferência');
+  const before = problems.length; page = client; await go('/#/horarios'); await page.reload(); await see('Entre'); const denied = problems.splice(before); expect(denied.every((x) => /401 .*\/api\/bookings/.test(x)), `erros além da sessão encerrada: ${denied}`); await shot('agendamento-sessao-encerrada'); await boss.context().close();
   await client.context().close();
 } catch (e) { problems.push(`interrompido: ${e.message.split('\n').slice(0, 4).join(' | ')} em ${e.stack.match(/first-day\.e2e\.mjs:(\d+)/)?.[1]}`); await page.screenshot({ path: `${OUT}falha.png` }).catch(() => {}); }
 await browser.close();

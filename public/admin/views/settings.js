@@ -5,6 +5,7 @@ import { bindCalendar, calendarCard } from '../../shared/calendar-card.js';
 import { icon } from '../../shared/icons.js';
 import { $, $$, avatar, bindPhotos, busy, fail, field, invalid, loading, onSubmit, parseNumber, photoField, sheet, toast, toggle } from '../../shared/ui.js';
 import { api, can, loadCatalog, T } from '../session.js';
+import { backupNotice, bindBackup } from './home.js';
 import { bindHours, hoursEditor, readHours } from './hours.js';
 
 async function save(body, message = 'Alterações salvas.') { await api('settings', { method: 'PUT', body }); await loadCatalog(); T.chrome(); toast(message); }
@@ -76,14 +77,16 @@ export const access = {
 export const integrations = {
   async render(el) {
     el.innerHTML = `<div class="narrow page"><div class="page-head"><h1>Integrações</h1></div><div id="sec">${loading(2)}</div></div>`;
-    const { google: g } = await api('integrations'), sec = $('#sec', el), me = T.me;
+    const [{ google: g }, b] = await Promise.all([api('integrations'), api('backup')]), sec = $('#sec', el), me = T.me;
     if (!sec) return;
     const status = g.enabled ? ['ok', 'Configurado'] : ['warn', 'Não configurado'];
     sec.innerHTML = `<div class="page"><section class="card pad stack"><div class="between"><h2>Login com Google</h2><span class="tag ${status[0]}">${status[1]}</span></div>
         ${g.enabled ? '<p class="small soft">Clientes e equipe entram com a conta Google. Se o Google mostrar “redirect_uri_mismatch”, confira se estes endereços estão cadastrados lá, exatamente assim:</p>' : `<p class="small soft">${g.demo ? 'Este é o modo de demonstração, que não usa o Google. ' : 'Sem isto, ninguém consegue entrar. '}Para configurar, quem cuida do servidor precisa:</p><ol class="steps-list small"><li>Criar um ID do cliente OAuth do tipo “Aplicativo da Web” em console.cloud.google.com.</li><li>Cadastrar lá os endereços de redirecionamento abaixo, exatamente assim.</li><li>Preencher GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET no servidor e reiniciar.</li></ol>`}
         ${g.callbacks.map((u) => `<code class="uri">${esc(u)}</code>`).join('')}</section>
       ${me.proId && me.calendar.available ? calendarCard(me.calendar, 'Seus atendimentos aparecem no seu Google Agenda, e seus compromissos pessoais bloqueiam horários.') : `<section class="card pad stack"><h2>Google Agenda</h2><p class="small soft">Opcional. Cada colaborador e cada cliente conecta a própria agenda em sua conta${g.enabled ? '' : ', depois que o login com Google estiver configurado'}.</p></section>`}
+      ${b.failed ? backupNotice(b) : `<section class="card pad stack" data-backup><div class="between"><h2>Backup</h2>${b.lastValidAt ? '<span class="tag ok">Conferido</span>' : ''}</div><p class="small soft">${b.lastValidAt ? `Último backup válido: ${date.full(dayOf(b.lastValidAt))}, ${timeOf(b.lastValidAt)}.` : 'Ainda não há backup.'} Cada cópia é conferida por inteiro antes de valer.</p><div><button class="btn" data-new-backup>Gerar novo backup</button></div></section>`}
       <section class="card pad stack"><div class="between"><h2>WhatsApp</h2><span class="tag ok">Pronto</span></div><p class="small soft">O CRM abre a conversa com a mensagem escrita, e você envia. Nada é enviado sozinho.</p>${can('crm.templates') ? '<div><a class="link" href="#/crm/mensagens">Editar mensagens</a></div>' : ''}</section></div>`;
+    bindBackup(sec, () => integrations.render(el));
     bindCalendar(sec, '/api/staff/calendar', () => { me.calendar = { ...me.calendar, status: 'none', error: null }; integrations.render(el).catch(fail); });
   },
 };

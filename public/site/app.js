@@ -72,6 +72,7 @@ const onCatalog = debounce(async () => { try { await loadCatalog(); if (!sheetOp
 
 async function boot() {
   try { await loadCatalog(); } catch (err) { view.innerHTML = failed(err); $('[data-retry]').onclick = (e) => { e.stopPropagation(); boot(); }; return; }
+  if (S.cat.notice) toast(S.cat.notice);
   setTimezone(S.cat.timezone);
   const google = takeGoogleResult();
   if (google?.message) toast(...google.message);

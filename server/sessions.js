@@ -1,6 +1,6 @@
 // Sessões separadas: site (consumidor) e equipe. O token só existe no cookie; o banco guarda o hash SHA-256.
 import { config } from './config.js';
-import { db, sha256, token } from './db.js';
+import { db, sessionsChanged, sha256, token } from './db.js';
 import { clientIp } from './ratelimit.js';
 
 export const COOKIES = {
@@ -38,6 +38,7 @@ export function createSession(req, res, { kind, userId, establishmentId, mfaOk =
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
     .run(sha256(t), userId, kind, establishmentId, now, now, now + absoluteMs, idleMs, mfaOk ? 1 : 0, clientIp(req), String(req.headers['user-agent'] || '').slice(0, 200));
   db.prepare('DELETE FROM sessions WHERE expires_at < ? OR last_seen + idle_ms < ?').run(now, now);
+  sessionsChanged();
   const c = COOKIES[kind];
   appendCookie(res, cookie(c.name, t, absoluteMs / 1000, c));
 }
@@ -61,12 +62,14 @@ export function readSession(req, kind) {
 
 export function destroySession(req, res, kind) {
   const t = parseCookies(req)[COOKIES[kind].name];
-  if (t) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(t));
+  if (t && db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(t)).changes) sessionsChanged();
   appendCookie(res, cookie(COOKIES[kind].name, '', 0, COOKIES[kind]));
 }
 
 export function revokeSessions({ userId, kind, exceptHash }) {
-  return db.prepare('DELETE FROM sessions WHERE user_id = ? AND kind = ? AND token_hash <> ?').run(userId, kind, exceptHash || '').changes;
+  const n = db.prepare('DELETE FROM sessions WHERE user_id = ? AND kind = ? AND token_hash <> ?').run(userId, kind, exceptHash || '').changes;
+  if (n) sessionsChanged();
+  return n;
 }
 
 export const sessionId = (hash) => hash.slice(0, 12); // identificador exibível (não permite reconstruir o token)

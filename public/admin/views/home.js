@@ -21,14 +21,13 @@ async function load() {
   if (!box) return;
   const f = d.finance, late = r?.items || [], t = d.today;
   const today = [t.ahead && `${t.ahead} por atender`, t.open && `${t.open} sem baixa`, t.noShow && plural(t.noShow, 'falta')].filter(Boolean).join(' · ') || (t.total ? 'todos atendidos' : 'sem horários');
-  box.innerHTML = `<div class="page">${attention(a.items)}${firstSteps(d.setup)}
+  box.innerHTML = `<div class="page">${d.restored ? restoredNotice(d.restored) : ''}${d.backup ? backupNotice(d.backup) : ''}${attention(a.items)}${firstSteps(d.setup)}
     <div class="stats four">
       <a class="stat" href="#/agenda"><span>Hoje</span><b>${t.total}</b><span class="muted">${today}</span></a>
       ${f ? `<a class="stat" href="#/financeiro"><span>Realizado no mês</span><b>${money(f.realized)}</b><span class="muted">${plural(f.realizedCount, 'atendimento')}</span></a>
       <a class="stat" href="#/financeiro"><span>Previsto no mês</span><b class="soft">${money(f.forecast)}</b><span class="muted">${plural(f.forecastCount, 'horário marcado', 'horários marcados')}</span></a>` : `<div class="stat"><span>Ocupação hoje</span><b>${percent(d.today.occupancy)}</b><span class="muted">do tempo disponível</span></div>`}
       <a class="stat" href="#/crm"><span>Para chamar de volta</span><b>${d.overdueClients}</b><span class="muted">${d.overdueClients === 1 ? 'retorno atrasado' : 'retornos atrasados'}</span></a></div>
     ${d.pending ? `<button class="notice warn" data-pending>${icon('check-circle')}<span class="grow">${plural(d.pending, 'atendimento')} sem baixa. ${d.pending === 1 ? 'Confirme se foi realizado' : 'Confirme quais foram realizados'} para entrar no realizado.</span>${icon('right')}</button>` : ''}
-    ${d.backup ? `<div class="notice warn">${icon('info')}<span>${d.backup.failed ? 'O último backup falhou.' : d.backup.okAt ? `Não há backup desde ${date.full(dayOf(d.backup.okAt))}.` : 'Ainda não há backup deste sistema.'} Avise quem cuida do servidor.</span></div>` : ''}
     ${d.calendarBroken?.length ? `<div class="notice warn">${icon('info')}<span>O Google Agenda de ${esc(d.calendarBroken.join(', '))} desconectou: os compromissos pessoais deixaram de bloquear horários. A própria pessoa reconecta em Minha conta.</span></div>` : ''}
     <div class="two">
       <section><div class="sec-head"><h2>Próximos horários</h2><a class="link" href="#/agenda">Ver agenda</a></div><div class="card">${d.next.length ? `<ul>${d.next.map((b) => `<li>${row(b, { showPro: true, showDay: true })}</li>`).join('')}</ul>` : empty('calendar', 'Nenhum horário marcado.')}</div></section>
@@ -42,21 +41,41 @@ async function load() {
 /** Alertas da agenda. Ficam até se resolverem ou alguém dar ciência; nada é cancelado ou remarcado sozinho. */
 let showAll = false;
 const span = (x) => { const at = (ms) => `${date.short(dayOf(ms))} às ${timeOf(ms)}`; return dayOf(x.start) === dayOf(x.end) && dayOf(x.start) === dayOf(x.booking.start) ? `${timeOf(x.start)} a ${timeOf(x.end)}` : `${at(x.start)} a ${at(x.end)}`; };
+const restoredNotice = (x) => `<div class="notice plain">${icon('info')}<div class="grow stack tight"><p class="strong">Backup de ${date.full(dayOf(x.backupAt))}, ${timeOf(x.backupAt)}, restaurado</p><p class="small">${esc(x.text)}${x.carried ? '' : ' Confira também as Permissões e as recusas de contato registradas depois dessa data.'}</p><div class="cluster"><a class="btn" href="#/agenda">Conferir agenda</a><button class="btn" data-restored>Já conferi</button></div></div></div>`;
+export const backupNotice = (b) => `<div class="notice warn" data-backup>${icon('info')}<div class="grow stack tight"><p class="small">${b.failed ? esc(b.message) : b.lastValidAt ? 'Faz mais de dois dias que não há um novo backup. Recomendamos gerar um agora.' : 'Ainda não há backup dos seus dados. Recomendamos gerar um agora.'}</p>${b.lastValidAt ? `<p class="small">Último backup válido: ${date.full(dayOf(b.lastValidAt))}, ${timeOf(b.lastValidAt)}.</p>` : ''}<div><button class="btn" data-new-backup>Gerar novo backup</button></div></div></div>`;
+/** Liga o botão "Gerar novo backup" onde ele aparecer. */
+export function bindBackup(box, done) {
+  $('[data-new-backup]', box)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { try { await api('backup', { method: 'POST' }); toast('Backup concluído e conferido.'); } catch (err) { fail(err); } await done(); }));
+}
+
+const EVENT = { changed: 'No Google Agenda, está em', missing: '', unmatched: 'Horário', unchecked: '' };
 function attention(items) {
   if (!items.length) return '';
   const shown = showAll ? items : items.slice(0, 3);
-  return `<section aria-label="Alertas da agenda"><h2>Precisa da sua atenção</h2><ul class="stack tight alerts">${shown.map((x, i) => { const b = x.booking; return `<li class="notice ${x.kind === 'conflict' ? 'bad' : 'warn'}" data-alert="${i}">${icon(x.kind === 'conflict' ? 'calendar' : 'sync')}<div class="grow stack tight"><div><p class="strong">${esc(x.title)}</p><p class="small"><span class="strong">${esc(b.clientName)}</span>, ${date.near(dayOf(b.start)).toLowerCase()} às ${timeOf(b.start)}, ${esc(b.serviceName)}${proOf(b.proId) ? ` com ${esc(proOf(b.proId).name)}` : ''}${x.kind === 'conflict' ? `. O outro compromisso vai de ${span(x)}` : ''}.</p></div>
-      <p class="small">${esc(x.text)}</p><div class="cluster"><button class="btn" data-see>Ver atendimento</button>${x.kind === 'conflict' ? '<button class="btn" data-ack>Manter assim</button>' : `${x.variant === 'reconnect' ? '' : '<button class="btn" data-retry-sync>Tentar agora</button>'}<button class="btn" data-ack>Estou ciente</button>`}</div></div></li>`; }).join('')}</ul>${items.length > 3 ? `<button class="link" data-all-alerts>${showAll ? 'Mostrar menos' : `Mostrar todos (${items.length})`}</button>` : ''}</section>`;
+  const item = (x, i) => {
+    const b = x.booking, pro = proOf(b?.proId || x.proId)?.name, bad = ['conflict', 'changed', 'unmatched'].includes(x.variant);
+    const what = b ? `<span class="strong">${esc(b.clientName)}</span>, ${date.near(dayOf(b.start)).toLowerCase()} às ${timeOf(b.start)}, ${esc(b.serviceName)}${pro ? ` com ${esc(pro)}` : ''}` : `<span class="strong">${esc(x.summary || pro || '')}</span>${x.summary && pro ? `, ${esc(pro)}` : ''}`;
+    const extra = x.kind === 'conflict' ? `. O outro compromisso vai de ${span(x)}` : EVENT[x.variant] && x.start ? `. ${EVENT[x.variant]}: ${date.near(dayOf(x.start)).toLowerCase()}, ${timeOf(x.start)} a ${timeOf(x.end)}` : '';
+    const see = b ? '<button class="btn" data-see>Ver atendimento</button>' : '';
+    const acts = x.kind === 'conflict' ? '<button class="btn" data-ack>Manter assim</button>'
+      : x.kind === 'restore' ? `${x.variant === 'unchecked' ? '<button class="btn" data-item="retry">Conferir de novo</button>' : b ? '<button class="btn" data-item="push">Enviar ao Google</button>' : ''}<button class="btn" data-item="ack">Já conferi</button>`
+        : `${x.variant === 'reconnect' ? '' : '<button class="btn" data-retry-sync>Tentar agora</button>'}<button class="btn" data-ack>Estou ciente</button>`;
+    return `<li class="notice ${bad ? 'bad' : 'warn'}" data-alert="${i}">${icon(bad ? 'calendar' : 'sync')}<div class="grow stack tight"><div><p class="strong">${esc(x.title)}</p><p class="small">${what}${extra}.</p></div><p class="small">${esc(x.text)}</p><div class="cluster">${see}${acts}</div></div></li>`;
+  };
+  return `<section aria-label="Alertas da agenda"><h2>Precisa da sua atenção</h2><ul class="stack tight alerts">${shown.map(item).join('')}</ul>${items.length > 3 ? `<button class="link" data-all-alerts>${showAll ? 'Mostrar menos' : `Mostrar todos (${items.length})`}</button>` : ''}</section>`;
 }
 function bindAttention(box, items) {
+  bindBackup(box, load);
   box.addEventListener('click', (e) => {
     const hit = (s) => e.target.closest(`[data-${s}]`), x = items[hit('alert')?.dataset.alert];
-    if (hit('all-alerts')) { showAll = !showAll; refresh(); }
-    if (!x) return;
     const run = (btn, path, body, msg) => busy(btn, async () => { try { await api(path, { method: 'POST', body }); toast(msg); await load(); } catch (err) { fail(err); } });
+    if (hit('all-alerts')) { showAll = !showAll; refresh(); }
+    if (hit('restored')) run(hit('restored'), 'restore/ack', {}, 'Certo. Os valores do período continuam sinalizados no Financeiro.');
+    if (!x) return;
     if (hit('see')) openAppt(x.booking, refresh);
     if (hit('ack')) run(hit('ack'), 'alerts/ack', { bookingId: x.bookingId, kind: x.kind }, x.kind === 'conflict' ? 'Atendimento mantido.' : 'Ciência registrada.');
     if (hit('retry-sync')) run(hit('retry-sync'), `bookings/${x.bookingId}/sync`, {}, 'Nova tentativa em andamento.');
+    if (hit('item')) run(hit('item'), 'alerts/restore', { itemId: x.itemId, action: hit('item').dataset.item }, { ack: 'Conferência registrada.', push: 'Enviando ao Google Agenda.', retry: 'Conferindo de novo.' }[hit('item').dataset.item]);
   });
 }
 

@@ -6,10 +6,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
 import { DEFAULT_TEMPLATES } from './defaults.js';
 import { log } from './log.js';
-import { MIGRATIONS } from './migrations.js';
+import { applyMigrations, pendingMigrations, SCHEMA_VERSION } from './migrate.js';
+import { claimDatabase, guardSessions } from './restore-guard.js';
 import { checkVault, seal } from './vault.js';
 
 mkdirSync(dirname(config.dbFile), { recursive: true });
+claimDatabase(config.dbFile, (undone) => log.warn('db.restore_interrupted', { undone })); // não abre no meio de uma restauração
 const isNewFile = !existsSync(config.dbFile);
 export const db = new DatabaseSync(config.dbFile);
 // WAL + synchronous FULL: uma confirmação respondida ao cliente já está gravada no disco.
@@ -34,47 +36,35 @@ export function tx(fn) {
 
 /* ───────────── Migrations ───────────── */
 function migrate() {
-  db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)');
-  const applied = new Set(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version));
-  const pending = MIGRATIONS.filter((m) => !applied.has(m.version));
+  const { applied, v2Existing, pending } = pendingMigrations(db), upgrade = applied.size > 0 || v2Existing;
+  const newest = Math.max(0, ...applied);
+  if (newest > SCHEMA_VERSION) throw new Error(`O banco é da versão ${newest}, e este programa conhece até a ${SCHEMA_VERSION}. Atualize o programa; não use uma versão antiga com este banco.`);
   if (!pending.length) return;
-  // Bancos da v2 já têm as tabelas de base mas não têm o registro de migrations.
-  const v2Existing = !applied.size && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='slot_units'").get();
   let backup = null;
-  if ((applied.size || v2Existing) && !config.dbFile.includes(':memory:')) {
-    const copy = `${config.dbFile}.antes-da-v${pending[0].version}-${Date.now()}.bak`;
-    db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
-    backup = copy;
-    log.info('db.backup', { file: copy });
+  if (upgrade) {
+    backup = `${config.dbFile}.antes-da-v${pending[0].version}-${Date.now()}.bak`;
+    db.exec(`VACUUM INTO '${backup.replace(/'/g, "''")}'`);
+    log.info('db.backup', { file: backup });
   }
-  db.exec('PRAGMA foreign_keys = OFF'); // necessário para reconstruir tabelas
-  let firstAdmin = false;
-  let done = 0;
-  for (const m of pending) try {
-    tx(() => {
-      if (!(m.version === 1 && v2Existing)) db.exec(m.sql);
-      m.run?.(db, {
-        uid, seal, defaultSlug: 'principal', legacyAdminEmails: config.ownerEmails,
-        firstAdmin: () => (config.ownerEmails.length || firstAdmin ? false : (firstAdmin = true)),
-      });
-      db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)').run(m.version, m.name, Date.now());
-    });
-    done++;
-    log.info('db.migration', { version: m.version, name: m.name });
+  try {
+    applyMigrations(db, { seal, ownerEmails: config.ownerEmails, onDone: (m) => log.info('db.migration', { version: m.version, name: m.name }) });
   } catch (err) {
     // A transação desta versão foi desfeita: o banco continua inteiro, na versão anterior
-    log.error('db.migration_failed', { version: m.version, message: err.message });
-    if (backup && !done) { rmSync(backup, { force: true }); backup = null; } // nada mudou: sem isto, cada nova subida deixaria outra cópia
-    throw new Error(`A atualização do banco para a versão ${m.version} falhou e foi desfeita. Nada foi perdido: o banco continua na versão anterior${backup ? `, e há uma cópia em ${backup}` : ''}. Causa: ${err.message}`, { cause: err });
+    log.error('db.migration_failed', { version: err.version, message: err.message });
+    if (backup && !err.done) { rmSync(backup, { force: true }); backup = null; } // nada mudou: sem isto, cada nova subida deixaria outra cópia
+    throw new Error(`A atualização do banco para a versão ${err.version} falhou e foi desfeita. Nada foi perdido: o banco continua na versão anterior${backup ? `, e há uma cópia em ${backup}` : ''}. Causa: ${err.message}`, { cause: err });
   }
   // Páginas livres ainda guardariam os tokens em texto puro das versões anteriores: reescreve o arquivo sem elas
-  if (applied.size || v2Existing) db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);');
+  if (upgrade) db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);');
   const broken = db.prepare('PRAGMA foreign_key_check').all();
   if (broken.length) log.warn('db.foreign_keys', { broken: broken.slice(0, 5) });
 }
 migrate();
 checkVault(db, tx);
 db.exec('PRAGMA foreign_keys = ON');
+export const INSTANCE_ID = db.prepare("SELECT value FROM instance WHERE key = 'id'").get().value;
+/** Conta cada entrada e saída, no banco e em um arquivo ao lado. É o que revela um banco que voltou no tempo (restore-guard.js). */
+export const sessionsChanged = guardSessions(db, config.dbFile, INSTANCE_ID, (n) => log.warn('security.sessions_invalidated', { sessions: n, reason: 'older_database' }));
 
 /* ───────────── Dados fictícios × reais ───────────── */
 const kindNow = config.demoMode ? 'demo' : 'real';

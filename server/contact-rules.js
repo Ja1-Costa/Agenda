@@ -26,6 +26,7 @@ export function contactHistory(only = null) {
   const h = { last: new Map(), opened: new Map(), preparing: new Map(), refused: new Set(db.prepare('SELECT phone_e164 AS p FROM contact_refusals').all().map((r) => r.p)) };
   const keep = (map, r, value) => { for (const k of [r.client_id, r.phone_e164]) if (k && !(map.get(k)?.at >= value.at)) map.set(k, value); };
   for (const r of db.prepare(`SELECT i.client_id, i.phone_e164, MAX(COALESCE(i.contacted_at, i.created_at)) AS at FROM crm_interactions i WHERE ${COMMERCIAL} AND i.status IN (${list(HAPPENED)})${who} GROUP BY i.client_id, i.phone_e164`).all(...args)) keep(h.last, r, { at: r.at });
+  for (const r of db.prepare('SELECT phone_e164, at FROM contact_carry').all()) keep(h.last, r, { at: r.at }); // veio do banco anterior, em uma restauração
   for (const r of db.prepare(`SELECT i.client_id, i.phone_e164, i.id AS interaction, i.status, i.user_id, u.name AS user, COALESCE(i.opened_at, i.created_at) AS at FROM crm_interactions i LEFT JOIN users u ON u.id = i.user_id
     WHERE ${COMMERCIAL} AND i.status IN ('pending','whatsapp_opened')${who}`).all(...args)) keep(r.status === 'pending' ? h.preparing : h.opened, r, r);
   for (const c of db.prepare("SELECT phone_e164 AS p FROM clients WHERE establishment_id = ? AND phone_e164 IS NOT NULL AND (do_not_contact = 1 OR consent = 'denied')").all(EST)) h.refused.add(c.p);

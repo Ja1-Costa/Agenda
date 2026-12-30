@@ -369,7 +369,7 @@ export function staffSync(ctx, id, { retry = false } = {}) {
 }
 export function staffAlerts(ctx) {
   requirePerm(ctx, 'agenda.all');
-  return { items: alerts().map(({ signature: _s, periods: _p, ...a }) => ({ ...a, booking: toPublicBooking(db.prepare('SELECT * FROM bookings WHERE id = ?').get(a.bookingId), true) })) };
+  return { items: alerts().map(({ signature: _s, periods: _p, ...a }) => ({ ...a, booking: a.bookingId ? toPublicBooking(db.prepare('SELECT * FROM bookings WHERE id = ?').get(a.bookingId), true) : null })) };
 }
 
 export function toPublicBooking(b, full) {

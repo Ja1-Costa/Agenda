@@ -3,7 +3,7 @@ import * as alerts from './alerts.js';
 import { config } from './config.js';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { rmSync, writeFileSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,10 @@ import { db, EST, getCategories, getPros, getServices, getSettings } from './db.
 import { stream } from './events.js';
 import { disconnectCalendar } from './google.js';
 import { HttpError } from './http-error.js';
-import { lastBackup } from './backup.js';
+import { destroySession } from './sessions.js';
+import { backupNotice, backupStatus, createBackup } from './manual-backup.js';
+import { reconcilePending, reconcileSoon } from './reconcile.js';
+import { acknowledgeRestore, restoreGap, restoreNotice, sessionEndedByRestore } from './restored.js';
 import { log, request } from './log.js';
 import * as media from './media.js';
 import * as oauth from './oauth.js';
@@ -41,8 +44,16 @@ const on = (area, method, path, handler, auth) => {
 const S = (m, p, h, auth) => on('site', m, p, h, auth);
 const T = (m, p, h, auth) => on('staff', m, p, h, auth);
 
+/** Diz uma vez por que a pessoa precisa entrar de novo, e descarta o cookie que já não vale. */
+function endedNotice(req, res, kind) {
+  const text = sessionEndedByRestore(req, kind);
+  if (text) destroySession(req, res, kind);
+  return text;
+}
+
 /* ── Site ── */
-S('GET', 'catalog', ({ user }) => {
+S('GET', 'catalog', ({ user, req, res }) => {
+  const notice = user ? null : endedNotice(req, res, 'site');
   const s = getSettings(EST);
   const offer = catalog.publicOffer();
   const { crm: _crm, defaultCommission: _d, ...pub } = s;
@@ -52,7 +63,7 @@ S('GET', 'catalog', ({ user }) => {
     pros: offer.pros.map((p) => ({ id: p.id, name: p.name, title: p.title, bio: p.bio, photo: p.photo, services: p.services })),
     products: catalog.publicProducts(), productCategories: getCategories(EST, 'product').filter((c) => c.active), me: site.publicMe(user),
     auth: { google: config.googleEnabled, demo: config.demoMode, demoUsers: site.demoUsers() },
-    timezone: config.timezone, bookingWindowDays: config.bookingWindowDays,
+    timezone: config.timezone, bookingWindowDays: config.bookingWindowDays, ...(notice ? { notice } : {}),
   };
 });
 S('GET', 'availability', ({ query, user }) => booking.availability(query, user));
@@ -71,7 +82,7 @@ S('DELETE', 'bookings/:id', ({ user, params }) => booking.cancelOwnBooking(user,
 S('POST', 'waitlist', ({ user, body }) => waitlist.publicJoin(user, body), true);
 
 /* ── Equipe ── */
-T('GET', 'auth/options', () => ({ google: config.googleEnabled, demo: config.demoMode, demoUsers: staff.demoUsers(), name: getSettings(EST).name, logo: getSettings(EST).logo, brandColor: getSettings(EST).brandColor }), 'none');
+T('GET', 'auth/options', ({ req, res }) => ({ notice: endedNotice(req, res, 'staff'), google: config.googleEnabled, demo: config.demoMode, demoUsers: staff.demoUsers(), name: getSettings(EST).name, logo: getSettings(EST).logo, brandColor: getSettings(EST).brandColor }), 'none');
 T('POST', 'auth/demo', ({ req, res, body }) => staff.demoLogin(req, res, body), 'none');
 T('POST', 'auth/logout', ({ req, res }) => staff.logout(req, res), 'none');
 // Sem sessão responde 200 { pending: 'login' }: é a pergunta "quem sou eu?", não um erro
@@ -87,8 +98,12 @@ T('POST', 'calendar/disconnect', async ({ ctx }) => { await disconnectCalendar(c
 T('GET', 'stream', ({ req, res }) => { stream(req, res, 'staff', () => { try { staff.staffContext(req); return true; } catch { return false; } }); });
 T('GET', 'catalog', ({ ctx }) => ({ ...catalog.staffCatalog(ctx), timezone: config.timezone, siteUrl: config.publicOrigin }));
 
-T('GET', 'dashboard', ({ ctx }) => ({ ...stats.dashboard(ctx), setup: setupStatus(ctx), calendarBroken: brokenCalendars(ctx), backup: backupNotice(ctx) }));
-T('GET', 'finance', ({ ctx, query }) => stats.finance(ctx, query));
+T('GET', 'dashboard', ({ ctx }) => ({ ...stats.dashboard(ctx), setup: setupStatus(ctx), calendarBroken: brokenCalendars(ctx), backup: backupNotice(ctx), restored: restoreNotice(ctx) }));
+T('GET', 'backup', ({ ctx }) => backupStatus(ctx));
+T('POST', 'backup', ({ ctx }) => createBackup(ctx));
+T('POST', 'restore/ack', ({ ctx }) => acknowledgeRestore(ctx));
+T('POST', 'alerts/restore', ({ ctx, body }) => alerts.resolveRestoreItem(ctx, body, { reconcile: reconcileSoon, upsert: sync.pushNow }));
+T('GET', 'finance', ({ ctx, query }) => stats.finance(ctx, query, restoreGap));
 T('GET', 'my/day', ({ ctx }) => stats.myDay(ctx));
 T('GET', 'my/history', ({ ctx, query }) => stats.myHistory(ctx, query));
 T('GET', 'my/commissions', ({ ctx, query }) => stats.myCommissions(ctx, query));
@@ -316,16 +331,11 @@ const server = createServer((req, res) => {
 server.on('clientError', (err, socket) => { if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); });
 process.on('unhandledRejection', (err) => log.error('process.unhandled_rejection', { message: err?.message || String(err) }));
 
-/** Para quem administra, em produção: o último backup falhou ou está velho. */
-function backupNotice(ctx) {
-  if (!config.production || !ctx.perms.has('settings.manage')) return null;
-  const last = lastBackup(config.dbFile);
-  return last?.ok && last.okAt > Date.now() - 48 * 3600_000 ? null : { failed: last?.ok === false, okAt: last?.okAt || null };
-}
-
 const safely = (name, fn) => () => Promise.resolve().then(fn).catch((err) => log.error(name, { message: err.message }));
 setInterval(safely('job.sweep', booking.sweep), 15_000).unref();
 setInterval(safely('job.google', sync.processQueue), 30_000).unref();
+setInterval(safely('job.reconcile', reconcilePending), 30_000).unref();
+reconcilePending().catch((err) => log.error('restore.reconcile', { message: err.message }));
 setInterval(safely('job.conflicts', alerts.sweepConflicts), config.conflictCheckMs).unref();
 setInterval(safely('job.images', () => { const s = getSettings(EST); media.sweepImages([s.logo, s.cover]); }), 3600_000).unref();
 booking.sweep();
@@ -345,7 +355,6 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
 const pidFile = `${config.dbFile}.pid`;
 server.listen(config.port, () => {
   log.info('server.start', { mode: config.demoMode ? 'demo' : config.production ? 'production' : 'development', node: process.version, schema: db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get().v });
-  try { writeFileSync(pidFile, String(process.pid)); } catch (err) { log.warn('server.pid_file', { message: err.message }); }
   console.log(`Agenda no ar\n  Agendamento: ${config.publicOrigin}/\n  Gestão:      ${config.adminOrigin}/admin/`);
   console.log(`  Modo: ${config.demoMode ? 'DEMONSTRAÇÃO (dados fictícios, login sem senha)' : config.production ? 'produção' : 'desenvolvimento'} · Google: ${config.googleEnabled ? 'configurado' : 'não configurado'} · banco: ${config.dbFile}`);
   if (config.googleEnabled) console.log(`  URIs de redirecionamento no Google Cloud: ${[...new Set([oauth.callbackUrl('site'), oauth.callbackUrl('staff')])].join('  e  ')}`);

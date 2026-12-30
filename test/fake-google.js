@@ -39,7 +39,7 @@ export async function startFakeGoogle() {
   };
   const issue = (map, prefix, value) => { const t = `${prefix}${randomBytes(18).toString('hex')}`; map.set(t, value); g.issued.push(t); return t; };
   const idToken = ({ user, q }) => {
-    const now = Math.floor(Date.now() / 1000), { signature, alg = 'RS256', ...claims } = g.fail.claims || {};
+    const now = Math.floor((Date.now() + (g.shift || 0)) / 1000), { signature, alg = 'RS256', ...claims } = g.fail.claims || {};
     const body = { iss: 'https://accounts.google.com', aud: CLIENT_ID, sub: user.sub, email: user.email, email_verified: user.verified, name: user.name, picture: 'https://lh3.googleusercontent.com/a/foto', iat: now, exp: now + 3600, nonce: q.get('nonce'), ...claims };
     const head = `${b64({ alg, kid: 'k1', typ: 'JWT' })}.${b64(body)}`;
     return `${head}.${sign('RSA-SHA256', Buffer.from(head), (signature === 'errada' ? impostor : key).privateKey).toString('base64url')}`;

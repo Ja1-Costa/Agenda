@@ -2,16 +2,17 @@
 // primeiro e o evento vai para esta fila, com novas tentativas espaçadas se o Google falhar.
 import { createHash } from 'node:crypto';
 import { config } from './config.js';
-import { db, EST, getPro, getSettings, uid } from './db.js';
+import { db, EST, getPro, getSettings, INSTANCE_ID, uid } from './db.js';
 import { broadcast } from './events.js';
 import { proUser } from './pro-user.js';
+import { needsReconcile, reconcileSoon } from './reconcile.js';
 import { checkConflict } from './alerts.js';
 import { deleteEvent, tracksCalendar, upsertEvent } from './google.js';
 import { log } from './log.js';
 
 const BACKOFF = [30_000, 2 * 60_000, 10 * 60_000, 3600_000, 6 * 3600_000]; // depois disso, desiste e registra
 const column = { pro: 'gcal_pro_event', client: 'gcal_client_event' };
-const eventId = (bookingId, target, userId) => `ag${createHash('sha256').update(`${bookingId}|${target}|${userId}`).digest('hex').slice(0, 40)}`;
+export const eventId = (bookingId, target, userId) => `ag${createHash('sha256').update(`${bookingId}|${target}|${userId}`).digest('hex').slice(0, 40)}`;
 
 function enqueue(bookingId, target, action, userId, event = null) {
   db.prepare('DELETE FROM sync_jobs WHERE booking_id = ? AND target = ? AND user_id = ?').run(bookingId, target, userId); // só a última intenção vale
@@ -21,6 +22,7 @@ function enqueue(bookingId, target, action, userId, event = null) {
 
 /** Chamar dentro da transação que cria ou remarca. `previous`: como o agendamento estava antes. */
 export function scheduleUpsert(b, previous = null) {
+  if (previous) db.prepare('DELETE FROM restore_items WHERE booking_id = ?').run(b.id); // remarcar aqui já é a decisão sobre a divergência
   const pro = proUser(b.pro_id);
   if (previous && previous.pro_id !== b.pro_id) {
     const old = proUser(previous.pro_id);
@@ -43,6 +45,8 @@ export function scheduleDelete(b) {
 
 /** Reconectou a agenda: acerta os próximos horários, inclusive o que foi remarcado ou cancelado enquanto estava desconectada. */
 export function requeueFor(userId) {
+  // Depois de restaurar, nada é enviado antes de comparar com o que já está no Google: poderia desfazer uma mudança ou recriar um cancelado
+  if (needsReconcile(userId)) { reconcileSoon(userId); return; }
   const now = Date.now();
   const pro = db.prepare('SELECT pro_id FROM staff WHERE user_id = ? AND active = 1').get(userId)?.pro_id;
   const rows = db.prepare("SELECT * FROM bookings WHERE establishment_id = ? AND status IN ('confirmed', 'cancelled') AND start > ? AND (pro_id = ? OR client_id = ?)").all(EST, now, pro || '', userId);
@@ -65,7 +69,7 @@ function eventBody(b, forClient) {
     start: { dateTime: new Date(b.start).toISOString(), timeZone: config.timezone },
     end: { dateTime: new Date(b.end).toISOString(), timeZone: config.timezone },
     reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 60 }] },
-    extendedProperties: { private: { app: 'agenda', bookingId: b.id } },
+    extendedProperties: { private: { app: 'agenda', instance: INSTANCE_ID, bookingId: b.id } },
   };
 }
 
@@ -121,3 +125,5 @@ export function retryNow(b) {
   if (!n && b.status === 'confirmed') scheduleUpsert(b);
   kick();
 }
+/** Envia ao Google o que está no sistema, por decisão de alguém. */
+export function pushNow(b) { scheduleUpsert(b); kick(); }

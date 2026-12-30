@@ -1,10 +1,12 @@
 // Financeiro: realizado e previsto lado a lado, nunca somados.
-import { addDays, addMonths, date, esc, money, percent, plural, todayKey } from '../../shared/core.js';
+import { addDays, addMonths, date, dayOf, esc, money, percent, plural, timeOf, todayKey } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, fail, loading, onSeg, seg } from '../../shared/ui.js';
 import { api } from '../session.js';
 import { pending } from './home.js';
 
+/** Um backup foi restaurado: entre a data dele e a restauração, o sistema pode não saber de tudo. */
+export const gapNotice = (g) => (g ? `<div class="notice warn">${icon('info')}<span class="grow">Valores a conferir: de ${date.full(dayOf(g.from))}, ${timeOf(g.from)}, até ${date.full(dayOf(g.to))}, ${timeOf(g.to)}, podem faltar registros por causa da restauração de um backup. O sistema não os refaz sozinho.</span></div>` : '');
 const F = { period: 'month', day: null };
 export async function render(el) {
   F.day ||= todayKey();
@@ -23,7 +25,7 @@ async function load() {
   const max = Math.max(1, ...d.days.map((x) => Math.max(x.realized + x.forecast, x.previous))), pct = (v) => `${(v / max) * 100}%`;
   const vs = d.previous ? `${d.realized >= d.previous ? '+' : '−'}${percent(Math.abs(d.realized / d.previous - 1))} sobre ${week ? 'a semana' : 'o mês'} anterior (${money(d.previous)})` : `Sem valores ${week ? 'na semana' : 'no mês'} anterior`;
   const step = d.days.length > 14 ? 5 : 1;
-  box.innerHTML = `<div class="page">
+  box.innerHTML = `<div class="page">${gapNotice(d.gap)}
     <div class="stats"><div class="stat amount"><span>Serviços realizados</span><b>${money(d.realized)}</b><span class="muted">${plural(d.realizedCount, 'atendimento')}. ${vs}</span></div>
       <div class="stat amount"><span>Previsto</span><b class="soft">${money(d.forecast)}</b><span class="muted">${plural(d.forecastCount, 'horário marcado', 'horários marcados')}, ainda não atendidos</span></div></div>
     ${d.openCount ? `<div class="notice warn">${icon('info')}<span class="grow">${plural(d.openCount, 'atendimento')} (${money(d.open)}) sem baixa. Não ${d.openCount === 1 ? 'entra' : 'entram'} no realizado nem no previsto. <button class="link" data-pending>Dar baixa</button></span></div>` : ''}

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { startFakeGoogle } from './fake-google.js';
-import { bookOnSite, enter, laterSlots, linkCalendar, realServer, signedIn } from './helpers.js';
+import { bookOnSite, enter, laterSlots, linkCalendar, OWNER_EMAIL, realServer } from './helpers.js';
 
 let google, r, server, owner;
 const ok = (x) => { assert.equal(x.status, 200, JSON.stringify(x.data)); return x.data; };
@@ -20,7 +20,7 @@ after(async () => { await server.stop(); await google.stop(); });
 test('backup com o servidor gravando → perda dos dados → restauração completa', async () => {
   const logo = ok(await owner.post('/api/staff/media', PNG, { headers: { 'Content-Type': 'image/png' } })).id;
   ok(await owner.put('/api/staff/settings', { name: 'Antes do Desastre', brandColor: '#884400', logo, cancelNoticeHours: 7 }));
-  const ana = await enter(server, google, 'ana@exemplo.com'), slots = await laterSlots(ana, r.rafa, r.curto, 3);
+  let ana = await enter(server, google, 'ana@exemplo.com'); const slots = await laterSlots(ana, r.rafa, r.curto, 3);
   await linkCalendar(google, ana, { email: 'ana@exemplo.com' });
   const bk = await bookOnSite(ana, r.rafa, r.curto, slots[0]);
   const file = join(server.dir, 'copia.db');
@@ -34,7 +34,7 @@ test('backup com o servidor gravando → perda dos dados → restauração compl
   // O desastre
   ok(await owner.put('/api/staff/settings', { name: 'Tudo Errado', logo: null }));
   server.db((d) => { d.exec('PRAGMA foreign_keys = OFF'); d.exec('DELETE FROM slot_units'); d.exec('DELETE FROM bookings'); d.exec('DELETE FROM media'); });
-  const live = await cli('restore', file, '--replace');
+  const live = await cli('restore', file, '--replace', '--admin', OWNER_EMAIL);
   assert.equal(live.code, 1);
   assert.match(live.text, /Pare o servidor/);
   assert.equal(ok(await owner.get('/api/catalog')).settings.name, 'Tudo Errado', 'recusou sem mexer em nada');
@@ -43,16 +43,17 @@ test('backup com o servidor gravando → perda dos dados → restauração compl
   const plain = await cli('restore', file);
   assert.equal(plain.code, 1, 'com o servidor parado, ainda exige pedido explícito para trocar o banco');
   assert.match(plain.text, /--replace/);
-  const back = await cli('restore', file, '--replace');
+  const back = await cli('restore', file, '--replace', '--admin', OWNER_EMAIL);
   assert.equal(back.code, 0, back.text);
   await server.start(server.port);
+  for (const [who, path] of [[ana, '/api/bookings'], [owner, '/api/staff/clients']]) assert.equal((await who.get(path)).status, 401, 'restaurar encerra todas as sessões');
+  ana = await enter(server, google, 'ana@exemplo.com'); owner = await enter(server, google, OWNER_EMAIL, 'staff');
   const cat = ok(await ana.get('/api/catalog'));
   assert.deepEqual([cat.settings.name, cat.settings.brandColor, cat.settings.logo, cat.settings.cancelNoticeHours], ['Antes do Desastre', '#884400', logo, 7], 'configurações');
   assert.deepEqual((await ana.get(`/media/${logo}`)).buffer, PNG, 'imagem idêntica, byte a byte');
   assert.deepEqual(ok(await ana.get('/api/bookings')).bookings.map((b) => [b.id, b.start, b.price]), [[bk.id, slots[0], 60]], 'agendamento');
   assert.equal(cat.me.calendar.status, 'linked');
   assert.equal((await ana.post('/api/holds', { proId: r.rafa, serviceId: r.curto, start: slots[0] })).status, 409, 'a trava do horário voltou junto');
-  assert.ok(await signedIn(owner));
   assert.ok(readdirSync(server.dir).some((f) => /antes-da-restauracao/.test(f)), 'o banco anterior foi guardado');
   const next = await bookOnSite(ana, r.rafa, r.curto, slots[2]); // continua funcionando, inclusive o que depende da chave de cifra
   assert.equal(next.status, 'confirmed');
@@ -63,7 +64,7 @@ test('backup danificado ou de outra coisa é recusado sem tocar no banco atual',
   const original = readFileSync(server.dbFile);
   const torn = join(server.dir, 'cortado.db'), other = join(server.dir, 'outro.db');
   writeFileSync(torn, readFileSync(join(server.dir, 'copia.db')).subarray(0, 40_000)); writeFileSync(other, 'isto não é um banco');
-  for (const f of [torn, other, join(server.dir, 'nao-existe.db')]) assert.equal((await cli('restore', f, '--replace')).code, 1, f);
+  for (const f of [torn, other, join(server.dir, 'nao-existe.db')]) assert.equal((await cli('restore', f, '--replace', '--admin', OWNER_EMAIL)).code, 1, f);
   assert.deepEqual(readFileSync(server.dbFile), original);
   await server.start(server.port);
 });
@@ -88,11 +89,11 @@ test('desfazer uma restauração: o banco guardado traz também o que só estava
   server.run.proc.kill('SIGKILL'); await server.run.exit;
   assert.ok(existsSync(`${server.dbFile}-wal`), 'queda com dados no -wal');
   writeFileSync(`${server.dbFile}.pid`, String(process.pid)); // o número do processo morto foi reaproveitado por outro programa
-  assert.equal((await cli('restore', join(server.dir, 'copia.db'), '--replace')).code, 0);
+  assert.equal((await cli('restore', join(server.dir, 'copia.db'), '--replace', '--admin', OWNER_EMAIL)).code, 0);
   const kept = readdirSync(server.dir).filter((f) => /antes-da-restauracao.*\d$/.test(f)).sort().at(-1);
-  assert.equal((await cli('restore', join(server.dir, kept), '--replace')).code, 0);
+  assert.equal((await cli('restore', join(server.dir, kept), '--replace', '--admin', OWNER_EMAIL)).code, 0);
   assert.ok(!readdirSync(server.dir).some((f) => /restaurando/.test(f)), 'não deixa sobras');
-  await server.start(server.port);
+  await server.start(server.port); owner = await enter(server, google, OWNER_EMAIL, 'staff');
   assert.equal(ok(await owner.get(`/api/staff/clients/${id}`)).name, 'Só no Diário');
 });
 
@@ -164,10 +165,11 @@ test('o banco sumiu e o diário antigo ficou: a restauração não mistura os do
   for (let i = 0; i < 40; i++) ok(await owner.post('/api/staff/clients', { name: `Depois da cópia ${i}` }));
   server.run.proc.kill('SIGKILL'); await server.run.exit;
   assert.ok(statSync(`${server.dbFile}-wal`).size > 0); rmSync(server.dbFile);
-  const x = await cli('restore', file); // não existe banco: dispensa --replace
+  const x = await cli('restore', file, '--admin', OWNER_EMAIL); // não existe banco: dispensa --replace; a empresa é reconhecida pelo arquivo ao lado
   assert.equal(x.code, 0, x.text);
   await server.start(server.port);
   const d = new DatabaseSync(server.dbFile, { readOnly: true }); assert.equal(d.prepare('PRAGMA integrity_check').get().integrity_check, 'ok'); d.close();
+  owner = await enter(server, google, OWNER_EMAIL, 'staff');
   assert.equal(ok(await owner.get('/api/staff/clients?q=depois')).total, 0);
 });
 
