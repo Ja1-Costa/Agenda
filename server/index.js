@@ -1,4 +1,5 @@
 // Servidor HTTP: um único backend para os dois aplicativos: Agendamento (cliente) e Gestão (administradores e colaboradores).
+import * as alerts from './alerts.js';
 import { config } from './config.js';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -97,6 +98,10 @@ T('POST', 'bookings', ({ ctx, body }) => booking.staffCreateBooking(ctx, body));
 T('GET', 'bookings/pending', ({ ctx }) => { requirePerm(ctx, 'agenda.all'); return { items: booking.pendingClose().map((b) => booking.toPublicBooking(b, true)) }; });
 T('POST', 'bookings/close-all', ({ ctx }) => booking.closeAllPending(ctx));
 T('PATCH', 'bookings/:id', ({ ctx, params, body }) => booking.staffSetStatus(ctx, params.id, body));
+T('GET', 'bookings/:id/sync', ({ ctx, params }) => booking.staffSync(ctx, params.id));
+T('POST', 'bookings/:id/sync', ({ ctx, params }) => booking.staffSync(ctx, params.id, { retry: true }));
+T('GET', 'alerts', ({ ctx }) => booking.staffAlerts(ctx));
+T('POST', 'alerts/ack', ({ ctx, body }) => alerts.acknowledge(ctx, body));
 T('POST', 'bookings/:id/reschedule', ({ ctx, params, body }) => booking.staffReschedule(ctx, params.id, body));
 T('POST', 'bookings/:id/cancel', ({ ctx, params, body }) => booking.staffCancel(ctx, params.id, body));
 T('POST', 'blocks', ({ ctx, body }) => booking.staffCreateBlock(ctx, body));
@@ -305,6 +310,7 @@ process.on('unhandledRejection', (err) => log.error('process.unhandled_rejection
 const safely = (name, fn) => () => Promise.resolve().then(fn).catch((err) => log.error(name, { message: err.message }));
 setInterval(safely('job.sweep', booking.sweep), 15_000).unref();
 setInterval(safely('job.google', sync.processQueue), 30_000).unref();
+setInterval(safely('job.conflicts', alerts.sweepConflicts), config.conflictCheckMs).unref();
 setInterval(safely('job.images', () => { const s = getSettings(EST); media.sweepImages([s.logo, s.cover]); }), 3600_000).unref();
 booking.sweep();
 sync.kick();

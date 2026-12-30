@@ -111,14 +111,14 @@ test('abrir o WhatsApp não marca como enviado; quem fez o contato é que regist
   assert.ok(row().contacted_at > 0);
   assert.deepEqual([(await card(c)).contacts[0].note, (await card(c)).contacts[0].by], ['Vai ver a agenda', RECEPTION]);
   assert.equal(await contacted(), before + 1, 'só agora entra no resultado');
-  assert.match(ok(await rec.post('/api/staff/crm/contacts', { clientId: c })).warning, /hoje/, 'avisa que a pessoa acabou de ser chamada');
+  assert.equal((await rec.post('/api/staff/crm/contacts', { clientId: c })).data.code, 'resting', 'a carência começa no registro do contato');
   for (const status of ['pending', 'whatsapp_opened', 'x', null]) assert.equal((await rec.patch(`/api/staff/crm/contacts/${prep.interactionId}`, { status })).status, 400);
   for (const message of ['', null, 'x'.repeat(1600)]) assert.equal((await rec.post(`/api/staff/crm/contacts/${prep.interactionId}/open`, { message })).status, 400);
 });
 
 test('"não quer mais mensagens" vale para sempre e em qualquer caminho', async () => {
   const c = await newClient(); visit(c, 45); visit(c, -5, { status: 'confirmed', hour: 12 });
-  const a = ok(await owner.post('/api/staff/crm/contacts', { clientId: c })), b = ok(await owner.post('/api/staff/crm/contacts', { clientId: c }));
+  const a = ok(await owner.post('/api/staff/crm/contacts', { clientId: c })), b = ok(await owner.post('/api/staff/crm/contacts', { clientId: c, reason: 'confirmation' }));
   ok(await owner.patch(`/api/staff/crm/contacts/${a.interactionId}`, { status: 'do_not_contact' }));
   assert.equal((await card(c)).doNotContact, true);
   assert.equal((await owner.post(`/api/staff/crm/contacts/${b.interactionId}/open`, { message: 'Olá de novo' })).status, 409, 'conversa preparada antes também para');
@@ -146,6 +146,7 @@ test('link rastreável: não identifica a pessoa e liga a reserva ao contato', a
   const seen = ok(await owner.get(`/api/staff/agenda?date=${dayKey(start)}&pro=rafael`)).bookings.find((b) => b.id === bk.id);
   assert.equal(seen.attributed, true);
   // Outra pessoa usando o mesmo link agenda normalmente, sem contar como retorno da Ana
+  server.db((d) => d.prepare('UPDATE crm_interactions SET contacted_at = contacted_at - 700000000 WHERE client_id = ?').run(ana.id)); // passou a carência
   const again = ok(await owner.post('/api/staff/crm/contacts', { clientId: ana.id })), ref = again.message.match(/\?r=([\w-]+)/)[1];
   const friend = await visitor(server, 'Amiga da Ana'), [s2] = await laterSlots(friend, 'rafael', 'padrao', 3);
   const h2 = ok(await friend.post('/api/holds', { proId: 'rafael', serviceId: 'padrao', start: s2, ref }));
@@ -230,7 +231,7 @@ test('número compartilhado: marcar como pessoas diferentes, juntar sem perder a
   ok(await owner.post(`/api/staff/clients/${mae}/distinct`, { otherId: caio }));
   assert.equal(await count(), 2, 'conferido, não pergunta de novo');
   ok(await rec.patch(`/api/staff/clients/${caio}`, { consent: 'denied', doNotContact: true }));
-  assert.match((await card(mae)).contact.warning || '', /não quer receber/);
+  assert.equal((await card(mae)).contact.code, 'blocked', 'o número é o mesmo: quem recebe a mensagem já recusou');
   ok(await owner.post(`/api/staff/clients/${mae}/merge`, { otherId: caio }));
   assert.deepEqual([(await card(mae)).consent, (await card(mae)).doNotContact], ['denied', true], 'a recusa prevalece');
   const [x, y] = [await visitor(server, 'Conta Um'), await visitor(server, 'Conta Dois')];

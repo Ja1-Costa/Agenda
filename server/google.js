@@ -3,7 +3,7 @@
 // O acesso à agenda (calendar.events) só é pedido quando a pessoa toca em "Conectar Google Agenda".
 import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
 import { config } from './config.js';
-import { db } from './db.js';
+import { db, tx } from './db.js';
 import { log } from './log.js';
 import { open, seal } from './vault.js';
 
@@ -84,6 +84,8 @@ export async function verifyIdToken(idToken, { nonce }) {
 }
 
 /* ───────────── Agenda ───────────── */
+/** Já conectou a agenda, mesmo que o acesso tenha caído: o que mudar fica na fila até a pessoa reconectar. */
+export const tracksCalendar = (user) => Boolean(config.googleEnabled && ['linked', 'error'].includes(user?.calendar_status));
 export const isLinked = (user) => Boolean(config.googleEnabled && user?.calendar_status === 'linked' && user.refresh_token);
 
 export function saveCalendarGrant(userId, tokens) {
@@ -101,6 +103,7 @@ export async function disconnectCalendar(user) {
   const t = open(user.refresh_token);
   db.prepare("UPDATE users SET refresh_token = NULL, access_token = NULL, token_expiry = NULL, calendar_linked = 0, calendar_status = 'none', calendar_error = NULL WHERE id = ?").run(user.id);
   db.prepare('DELETE FROM sync_jobs WHERE user_id = ?').run(user.id);
+  db.prepare('DELETE FROM external_busy WHERE user_id = ?').run(user.id);
   if (!t) return;
   try { await request(config.google.revoke, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: t }) }); } catch (err) { log.warn('google.revoke', { message: err.message }); }
 }
@@ -159,6 +162,15 @@ export async function deleteEvent(user, id) {
 /* Compromissos pessoais do colaborador bloqueiam horários. Cache curto para não estourar a cota.
    Leitura fresca ou com falha descarta o que estava guardado da pessoa: lista velha não passa por atual. */
 const busyCache = new Map();
+/** O que já se conhecia da agenda externa. Com o Google fora do ar, serve só para BLOQUEAR, nunca para liberar. Sobrevive a reinícios. */
+export const knownBusy = (user, from, to) => (user ? db.prepare('SELECT start, end FROM external_busy WHERE user_id = ? AND start < ? AND end > ?').all(user.id, to, from) : []);
+function remember(userId, from, to, list) {
+  tx(() => {
+    db.prepare('DELETE FROM external_busy WHERE user_id = ? AND ((start < ? AND end > ?) OR end < ?)').run(userId, to, from, Date.now() - 86400_000);
+    const add = db.prepare('INSERT INTO external_busy (user_id, start, end, seen_at) VALUES (?,?,?,?)');
+    for (const e of list) add.run(userId, e.start, e.end, Date.now());
+  });
+}
 const forget = (userId) => { for (const k of busyCache.keys()) if (k.startsWith(`${userId}:`)) busyCache.delete(k); };
 const BUSY_TIMEOUT = 5000;
 export async function busyIntervals(user, from, to, { fresh = false } = {}) {
@@ -187,6 +199,7 @@ export async function busyIntervals(user, from, to, { fresh = false } = {}) {
       end: Date.parse(ev.end.dateTime || `${ev.end.date}T00:00:00`),
     }));
   if (busyCache.size > 500) busyCache.clear();
+  remember(user.id, from, to, list);
   busyCache.set(key, { at: Date.now(), list });
   return list;
 }

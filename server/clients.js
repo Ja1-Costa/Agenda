@@ -2,6 +2,7 @@
 import { audit } from './audit.js';
 import { db, EST, getServices, getSettings, tx, uid } from './db.js';
 import { HttpError } from './http-error.js';
+import { contactHistory, contactState } from './contact-rules.js';
 import { requirePerm } from './permissions.js';
 import { formatPhone, normalizePhone } from './phone.js';
 import { analyze, CLASSES } from './recurrence.js';
@@ -112,36 +113,20 @@ export function clientIndex(now = Date.now()) {
   const services = new Map(getServices(EST, true).map((s) => [s.id, s]));
   const by = new Map(db.prepare('SELECT * FROM clients WHERE establishment_id = ?').all(EST).map((c) => [c.id, { client: c, list: [] }]));
   for (const b of db.prepare('SELECT id, customer_id, pro_id, service_id, start, end, price, status FROM bookings WHERE establishment_id = ? AND customer_id IS NOT NULL ORDER BY start').all(EST)) by.get(b.customer_id)?.list.push(b);
-  // O mesmo número em outro cadastro que recusou mensagens: não bloqueia (seria mexer na escolha de outra pessoa), mas avisa
-  const refused = new Map();
-  for (const { client: c } of by.values()) if (c.phone_e164 && (c.do_not_contact || c.consent === 'denied')) refused.set(c.phone_e164, c.id);
-  const lastContact = new Map(db.prepare("SELECT client_id, MAX(created_at) AS at FROM crm_interactions WHERE establishment_id = ? AND status NOT IN ('pending', 'whatsapp_opened') GROUP BY client_id").all(EST).map((r) => [r.client_id, r.at]));
+  const history = contactHistory();
   for (const row of by.values()) {
     const { list } = row, ahead = list.filter((b) => b.status === 'confirmed' && b.start > now); // o que já está marcado, por serviço
     row.a = analyze(list.filter((b) => b.status === 'completed').map((b) => ({ start: b.start, serviceId: b.service_id, proId: b.pro_id, price: b.price })), services, rules, now, new Set(ahead.map((b) => b.service_id)));
     row.next = ahead[0] || null;
     row.cancellations = list.filter((b) => b.status === 'cancelled').length;
     row.noShows = list.filter((b) => b.status === 'no_show').length;
-    row.lastContact = lastContact.get(row.client.id) || null;
-    row.refusedElsewhere = refused.has(row.client.phone_e164) && refused.get(row.client.phone_e164) !== row.client.id;
+    row.lastContact = history.last.get(row.client.phone_e164 || row.client.id) || null;
   }
-  return { rows: by, rules, services };
-}
-
-/** Por que (não) convidar este cliente a voltar agora. */
-export function contactState(row, rules, { marketing = true, now = Date.now() } = {}) {
-  const c = row.client;
-  if (!c.phone_e164) return { ok: false, code: 'no_phone', why: 'Sem WhatsApp cadastrado' };
-  if (c.do_not_contact || c.consent === 'denied') return { ok: false, code: 'blocked', why: 'Prefere não receber mensagens' };
-  if (marketing && rules.requireConsent && c.consent !== 'granted') return { ok: false, code: 'no_consent', why: 'Falta registrar a autorização de contato' };
-  const days = row.lastContact && Math.floor((now - row.lastContact) / 86400_000);
-  if (marketing && row.lastContact && days < rules.contactCooldownDays) return { ok: true, warning: days ? `Contato feito há ${days} dia${days > 1 ? 's' : ''}` : 'Contato feito hoje' };
-  if (row.refusedElsewhere) return { ok: true, warning: 'Outro cadastro com este número não quer receber mensagens' };
-  return { ok: true };
+  return { rows: by, rules, services, history };
 }
 
 /** `service`: mostra a situação deste serviço no lugar da que mais pede atenção (lista do CRM filtrada). */
-export function summarize(row, rules, money = true, service = null) {
+export function summarize(row, { rules, history, userId = null }, money = true, service = null) {
   const { client: c } = row, only = service && row.a.services.find((x) => x.serviceId === service);
   const a = only ? { ...row.a, ...only, daysSince: row.a.daysSince, visits: row.a.visits, lastVisit: row.a.lastVisit, services: row.a.services, service } : row.a, focus = a.services.find((x) => x.serviceId === a.service);
   return {
@@ -152,13 +137,13 @@ export function summarize(row, rules, money = true, service = null) {
     returns: a.services.map((x) => ({ serviceId: x.serviceId, cls: x.cls, booked: x.booked, visits: x.visits, lastVisit: x.lastVisit, daysSince: x.daysSince, interval: x.interval, intervalSource: x.intervalSource, nextExpected: x.nextExpected, daysLate: x.daysLate })),
     habitualService: a.habitualService, habitualPro: a.habitualPro, lastService: a.lastService, cancellations: row.cancellations, noShows: row.noShows,
     next: row.next && { id: row.next.id, start: row.next.start, proId: row.next.pro_id, serviceId: row.next.service_id },
-    lastContact: row.lastContact, contact: contactState(row, rules), ...(money ? { ticket: Math.round(a.ticket * 100) / 100, revenue: a.revenue } : {}),
+    lastContact: row.lastContact, contact: contactState(c, history, rules, { userId }), ...(money ? { ticket: Math.round(a.ticket * 100) / 100, revenue: a.revenue } : {}),
   };
 }
 
 export function listClients(ctx, q) {
   requirePerm(ctx, 'clients.view');
-  const { rows: index, rules } = clientIndex();
+  const index0 = clientIndex(), { rows: index } = index0, view = { ...index0, userId: ctx.user.id };
   const term = fold((q.get('q') || '').trim().slice(0, 80)), digits = term.replace(/\D/g, '');
   let rows = [...index.values()];
   const counts = Object.fromEntries(Object.keys(CLASSES).map((k) => [k, rows.filter((r) => r.a.cls === k).length]));
@@ -167,17 +152,17 @@ export function listClients(ctx, q) {
   if (q.get('sort') === 'name') rows.sort((a, b) => a.client.name.localeCompare(b.client.name, 'pt-BR'));
   else rows.sort((a, b) => (b.a.lastVisit || b.client.created_at) - (a.a.lastVisit || a.client.created_at));
   const limit = Math.min(Math.max(Number(q.get('limit')) || 30, 1), 200), offset = Math.max(0, Number(q.get('offset')) || 0);
-  return { total: rows.length, counts, classes: CLASSES, duplicates: ctx.perms.has('clients.merge') ? pairs().length : 0, clients: rows.slice(offset, offset + limit).map((r) => summarize(r, rules, ctx.perms.has('finance.view'))) };
+  return { total: rows.length, counts, classes: CLASSES, duplicates: ctx.perms.has('clients.merge') ? pairs().length : 0, clients: rows.slice(offset, offset + limit).map((r) => summarize(r, view, ctx.perms.has('finance.view'))) };
 }
 
 export function getClient(ctx, id) {
   requirePerm(ctx, 'clients.view');
-  const { rows, rules } = clientIndex();
+  const index = clientIndex(), { rows, rules } = index;
   const row = rows.get(id);
   if (!row) throw new HttpError(404, 'Cliente não encontrado');
   const money = ctx.perms.has('finance.view');
   return {
-    ...summarize(row, rules, money), notes: row.client.notes, createdAt: row.client.created_at, minVisits: rules.minVisitsForHabit, duplicates: pairs(id).map((p) => brief(p.a === id ? p.b : p.a)),
+    ...summarize(row, { ...index, userId: ctx.user.id }, money), notes: row.client.notes, createdAt: row.client.created_at, minVisits: rules.minVisitsForHabit, duplicates: pairs(id).map((p) => brief(p.a === id ? p.b : p.a)),
     history: db.prepare('SELECT * FROM bookings WHERE customer_id = ? AND establishment_id = ? ORDER BY start DESC LIMIT 100').all(id, EST)
       .map((b) => ({ id: b.id, start: b.start, status: b.status, serviceName: b.service_name, proId: b.pro_id, ...(money ? { price: b.price } : {}) })),
     contacts: db.prepare(`SELECT i.id, i.reason, i.status, i.result_note AS note, i.created_at AS createdAt, u.name AS by FROM crm_interactions i LEFT JOIN users u ON u.id = i.user_id

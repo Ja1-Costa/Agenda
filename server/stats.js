@@ -7,7 +7,7 @@ import { returnStats } from './crm.js';
 import { commissionOf, commissionResolver, db, EST, getPros } from './db.js';
 import { HttpError } from './http-error.js';
 import { requirePerm } from './permissions.js';
-import { syncProblems } from './sync.js';
+import { alerts } from './alerts.js';
 import { addDays, dayKey, parseDay, startOfDay, startOfWeek, toMin } from './time.js';
 
 const cents = (n) => Math.round(n * 100) / 100;
@@ -52,7 +52,7 @@ export function dashboard(ctx) {
   const out = {
     today: { total: day.length, done: s.done.length, ahead: s.ahead.length, open: s.open.length, noShow: s.noShow.length, cancelled: cancelled(today, tomorrow), occupancy: occupancy(today, tomorrow) },
     next: db.prepare("SELECT * FROM bookings WHERE establishment_id = ? AND status = 'confirmed' AND end > ? ORDER BY start LIMIT 6").all(EST, now).map((b) => toPublicBooking(b, true)),
-    pending: pendingClose().length, overdueClients: back.overdue, returnRate: back.rate, returnBase: back.base, syncProblems: syncProblems(), finance: null,
+    pending: pendingClose().length, overdueClients: back.overdue, returnRate: back.rate, returnBase: back.base, syncProblems: alerts(now).length, finance: null,
   };
   if (ctx.perms.has('finance.view')) {
     const from = new Date(today.getFullYear(), today.getMonth(), 1), to = new Date(today.getFullYear(), today.getMonth() + 1, 1);

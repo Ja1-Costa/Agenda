@@ -130,10 +130,13 @@ export const DEFAULT_CRM = {
   toleranceDays: 3,            // folga antes de considerar atraso
   dueSoonDays: 7,              // "retorno próximo" começa N dias antes da data esperada
   inactiveDays: 90,            // sem voltar há mais de N dias (e mais de 2× a frequência)
-  contactCooldownDays: 7,      // avisa se o cliente foi contatado há pouco
+  contactCooldownDays: 7,      // carência entre contatos comerciais: mínimo de 7 dias, sem exceção
   attributionWindowDays: 14,   // retorno conta para o contato até N dias depois
   requireConsent: true,        // convites de retorno só para quem autorizou
 };
+
+/** A carência protege a relação com o cliente. Pode ser ampliada, nunca reduzida. */
+export const MIN_COOLDOWN_DAYS = 7;
 
 export const DEFAULT_SETTINGS = {
   name: 'Meu estabelecimento',
@@ -156,6 +159,7 @@ export function getSettings(est) {
   const saved = row ? JSON.parse(row.value) : {};
   const crm = {};
   for (const k of Object.keys(DEFAULT_CRM)) crm[k] = saved.crm?.[k] ?? DEFAULT_CRM[k];
+  crm.contactCooldownDays = Math.max(MIN_COOLDOWN_DAYS, Number(crm.contactCooldownDays) || 0);
   const out = {};
   for (const k of Object.keys(DEFAULT_SETTINGS)) out[k] = saved[k] ?? DEFAULT_SETTINGS[k];
   return { ...out, crm };

@@ -116,34 +116,25 @@ test('compromisso externo criado durante a reserva impede a confirmação', asyn
   assert.equal(units(h.holdId), 0);
 });
 
-test('consulta ao Google falhou: horário não é oferecido como livre, nem reservado, nem confirmado às cegas', async () => {
+// Regra da V1.0: a agenda interna é a fonte principal. O cliente agenda, e a gestão é avisada para conferir (test/alerts.test.js).
+test('consulta ao Google falhou: o cliente agenda, a tela sabe que não foi conferido, e a equipe decide de forma explícita', async () => {
   const b = await person(), start = at(11, '10:00'), h = ok(await hold(b, r.leo, r.curto, start));
   google.fail = { calendar: 500 };
-  const c = await confirm(b, h.holdId);
-  assert.deepEqual([c.status, c.data.code], [503, 'external_unknown']);
-  assert.match(c.data.error, /agenda/i);
-  assert.equal(units(h.holdId), 2, 'a reserva continua valendo para tentar de novo');
-  await server.restart(); // sem lista guardada
-  const seen = ok(await b.get(`/api/availability?pro=${r.leo}&service=${r.curto}`));
-  assert.ok(seen.days.flatMap((d) => d.slots).every((s) => !['free'].includes(s.status)), 'nada é oferecido como livre');
-  assert.equal(seen.unverified, true);
-  assert.equal((await hold(b, r.leo, r.curto, at(11, '15:00'))).data.code, 'external_unknown');
-  const any = ok(await b.get(`/api/availability?pro=any&service=${r.curto}`));
-  assert.ok(any.days.flatMap((d) => d.slots).some((s) => s.status === 'free'), 'quem não depende do Google continua disponível');
+  assert.equal(ok(await confirm(b, h.holdId)).status, 'confirmed');
+  assert.equal(ok(await b.get(`/api/availability?pro=${r.leo}&service=${r.curto}`)).unverified, true);
+  assert.equal((await hold(b, r.leo, r.curto, at(11, '15:00'))).status, 200);
   const staff = { proId: r.leo, serviceId: r.curto, start: at(11, '16:00'), name: 'Por telefone', phone: phone() };
   assert.equal((await owner.post('/api/staff/bookings', staff)).data.code, 'external_unknown');
   assert.equal(ok(await owner.post('/api/staff/bookings', { ...staff, skipExternal: true })).status, 'confirmed', 'a equipe pode decidir, sabendo do risco');
-  google.reset();
 });
 
-test('insistir na confirmação com o Google fora do ar não prorroga a reserva', async () => {
-  const b = await person(), h = ok(await hold(b, r.leo, r.curto, at(12, '10:00'))), end = Date.now() + 20_000;
+test('confirmação com o Google lento não perde a reserva nem a prorroga', async () => {
+  const b = await person(), h = ok(await hold(b, r.leo, r.curto, at(12, '10:00'))), end = Date.now() + 1000;
   server.db((d) => { d.prepare('UPDATE holds SET expires_at = ?, deadline = ? WHERE id = ?').run(end, end, h.holdId); d.prepare('UPDATE slot_units SET expires_at = ? WHERE ref = ?').run(end, h.holdId); });
-  google.fail = { calendar: 500 };
-  for (let i = 0; i < 4; i++) for (const x of await Promise.all([confirm(b, h.holdId), confirm(b, h.holdId)])) assert.equal(x.data.code, 'external_unknown'); // aos pares, ao mesmo tempo
-  assert.deepEqual(server.db((d) => [d.prepare('SELECT expires_at AS e FROM holds WHERE id = ?').get(h.holdId).e, d.prepare('SELECT MAX(expires_at) AS e FROM slot_units WHERE ref = ?').get(h.holdId).e]), [end, end]);
-  google.reset();
-  assert.equal((await confirm(b, h.holdId)).status, 200, 'o Google voltou dentro do prazo: confirma');
+  google.fail = { delay: 1500 };
+  const all = await Promise.all([1, 2, 3].map(() => confirm(b, h.holdId)));
+  assert.deepEqual(all.map((x) => x.status), [200, 200, 200], 'o prazo venceu durante a consulta, e o cliente não paga por isso');
+  assert.equal(new Set(all.map((x) => x.data.id)).size, 1);
 });
 
 /* ═════ Achados da revisão independente ═════ */

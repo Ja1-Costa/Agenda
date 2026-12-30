@@ -101,6 +101,40 @@ export const MIGRATIONS = [
     created_by TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (a, b)
   ) WITHOUT ROWID;`,
   },
+  {
+    version: 5,
+    name: '1.0: alertas da agenda e controle dos contatos comerciais',
+    sql: `
+  ALTER TABLE sync_jobs ADD COLUMN last_at INTEGER;
+  -- Períodos ocupados vistos no Google na última consulta que funcionou. Se ele parar de responder, continuam bloqueando.
+  CREATE TABLE external_busy (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, start INTEGER NOT NULL, end INTEGER NOT NULL, seen_at INTEGER NOT NULL);
+  CREATE INDEX external_busy_user ON external_busy (user_id, start);
+  -- Compromisso externo encontrado em cima de um atendimento confirmado. Guarda só o período, nunca o título.
+  CREATE TABLE agenda_conflicts (
+    booking_id TEXT PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE, booking_start INTEGER NOT NULL,
+    start INTEGER NOT NULL, end INTEGER NOT NULL, detected_at INTEGER NOT NULL
+  );
+  -- Ciência da gestão. "signature" descreve a situação vista: se ela mudar, o alerta volta.
+  CREATE TABLE alert_acks (
+    booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('sync','conflict')),
+    signature TEXT NOT NULL, user_id TEXT, at INTEGER NOT NULL, PRIMARY KEY (booking_id, kind)
+  );
+  CREATE TABLE crm_interactions_v5 (
+    id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL REFERENCES establishments(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE, user_id TEXT,
+    reason TEXT NOT NULL, template_id TEXT, message TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending','whatsapp_opened','not_sent','contacted','awaiting','interested','booked','no_interest','do_not_contact')),
+    next_contact_at INTEGER, result_note TEXT NOT NULL DEFAULT '', booking_id TEXT, waitlist_offer_id TEXT,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, opened_at INTEGER, contacted_at INTEGER
+  );
+  INSERT INTO crm_interactions_v5 (id, establishment_id, client_id, user_id, reason, template_id, message, status, next_contact_at, result_note, booking_id, waitlist_offer_id, created_at, updated_at, opened_at, contacted_at)
+    SELECT id, establishment_id, client_id, user_id, reason, template_id, message, status, next_contact_at, result_note, booking_id, waitlist_offer_id, created_at, updated_at,
+      CASE WHEN status = 'pending' THEN NULL ELSE updated_at END, CASE WHEN status IN ('pending','whatsapp_opened') THEN contacted_at ELSE COALESCE(contacted_at, created_at) END FROM crm_interactions;
+  DROP TABLE crm_interactions;
+  ALTER TABLE crm_interactions_v5 RENAME TO crm_interactions;
+  CREATE INDEX crm_int_client ON crm_interactions (client_id, created_at);
+  CREATE INDEX crm_int_est ON crm_interactions (establishment_id, created_at);`,
+  },
 ];
 
 function V4_SQL() {

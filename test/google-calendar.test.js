@@ -213,20 +213,22 @@ test('compromisso pessoal do colaborador bloqueia o horário; "disponível" e ca
   assert.equal(ids.length, 4);
 });
 
-test('gravação lenta no Google não atrasa a confirmação; consulta sem resposta não vira horário livre', async () => {
+test('gravação lenta no Google não atrasa a confirmação; com o Google fora do ar, o que já se conhecia continua bloqueando', async () => {
   const b = await enter(server, google, 'olheiro@exemplo.com'), start = await slot(b, r.leo);
   const h = (await b.post('/api/holds', { proId: r.leo, serviceId: r.curto, start })).data;
   google.fail = { slowWrite: 3000 };
   const t = performance.now();
   assert.equal((await b.post('/api/bookings', { holdId: h.holdId, phone: phone() })).status, 200);
   assert.ok(performance.now() - t < 1500, 'a confirmação não espera o envio do evento');
+  const ext = +day(20) + 15 * 3600_000;
+  google.addEvent(LEO, { summary: 'Já conhecido', start: { dateTime: new Date(ext).toISOString() }, end: { dateTime: new Date(ext + 60 * MIN).toISOString() } });
+  await server.restart(); await laterSlots(b, r.leo, r.curto); // o Google responde e o compromisso passa a ser conhecido
   google.fail = { calendar: 500 };
-  server.db((d) => d.exec("UPDATE sync_jobs SET status = 'pending', next_at = 1"));
-  await server.restart(); // esvazia a lista guardada de compromissos
+  await server.restart(); // nada em memória
   assert.equal(await slotStatus(b, r.leo, r.curto, start), 'busy', 'a reserva local continua valendo');
-  assert.equal((await laterSlots(b, r.leo, r.curto)).length, 0, 'sem resposta, nada é oferecido como livre');
+  assert.equal(await slotStatus(b, r.leo, r.curto, ext), 'busy', 'o compromisso externo conhecido continua bloqueando, mesmo depois de reiniciar');
+  assert.ok((await laterSlots(b, r.leo, r.curto)).length > 0, 'a agenda interna continua atendendo');
   google.reset();
-  assert.ok((await laterSlots(b, r.leo, r.curto)).length > 0, 'voltou a responder: os horários voltam, sem lista velha no caminho');
   await retryNow();
   await settled();
 });

@@ -77,6 +77,8 @@ export const config = {
   acceptLostKey: env.ACCEPT_LOST_KEY === 'true',
 
   holdMinutes: int(env.HOLD_MINUTES, 5, 1, 30),
+  // De quanto em quanto tempo os atendimentos marcados são conferidos com os compromissos do Google
+  conflictCheckMs: int(env.CONFLICT_CHECK_SECONDS, 600, testing ? 1 : 60, 86400) * 1000,
   minNoticeMin: int(env.MIN_NOTICE_MIN, 30, 0, 10080),
   bookingWindowDays: int(env.BOOKING_WINDOW_DAYS, 30, 1, 120),
   logLevel: env.LOG_LEVEL || (testing ? 'error' : 'info'),

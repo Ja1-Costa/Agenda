@@ -4,14 +4,14 @@ import { createHash } from 'node:crypto';
 import { config } from './config.js';
 import { db, EST, getPro, getSettings, uid } from './db.js';
 import { broadcast } from './events.js';
-import { deleteEvent, isLinked, upsertEvent } from './google.js';
+import { proUser } from './pro-user.js';
+import { checkConflict } from './alerts.js';
+import { deleteEvent, tracksCalendar, upsertEvent } from './google.js';
 import { log } from './log.js';
 
 const BACKOFF = [30_000, 2 * 60_000, 10 * 60_000, 3600_000, 6 * 3600_000]; // depois disso, desiste e registra
 const column = { pro: 'gcal_pro_event', client: 'gcal_client_event' };
 const eventId = (bookingId, target, userId) => `ag${createHash('sha256').update(`${bookingId}|${target}|${userId}`).digest('hex').slice(0, 40)}`;
-
-export const proUser = (proId) => db.prepare('SELECT u.* FROM staff s JOIN users u ON u.id = s.user_id WHERE s.pro_id = ? AND s.active = 1').get(proId);
 
 function enqueue(bookingId, target, action, userId, event = null) {
   db.prepare('DELETE FROM sync_jobs WHERE booking_id = ? AND target = ? AND user_id = ?').run(bookingId, target, userId); // só a última intenção vale
@@ -25,20 +25,20 @@ export function scheduleUpsert(b, previous = null) {
   if (previous && previous.pro_id !== b.pro_id) {
     const old = proUser(previous.pro_id);
     // Também sem evento confirmado: a criação pode estar na fila ou em andamento (enqueue descarta a pendente)
-    if (old && (previous.gcal_pro_event || isLinked(old))) enqueue(b.id, 'pro', 'delete', old.id, previous.gcal_pro_event);
+    if (old && (previous.gcal_pro_event || tracksCalendar(old))) enqueue(b.id, 'pro', 'delete', old.id, previous.gcal_pro_event);
     db.prepare('UPDATE bookings SET gcal_pro_event = NULL WHERE id = ?').run(b.id);
   }
-  if (isLinked(pro)) enqueue(b.id, 'pro', 'upsert', pro.id);
+  if (tracksCalendar(pro)) enqueue(b.id, 'pro', 'upsert', pro.id);
   const client = b.client_id && b.client_id !== pro?.id && db.prepare('SELECT * FROM users WHERE id = ?').get(b.client_id);
-  if (isLinked(client)) enqueue(b.id, 'client', 'upsert', client.id);
+  if (tracksCalendar(client)) enqueue(b.id, 'client', 'upsert', client.id);
 }
 
 export function scheduleDelete(b) {
   const pro = proUser(b.pro_id);
   // Mesmo sem evento confirmado aqui, uma criação pode estar em andamento: o identificador é previsível.
-  if (isLinked(pro)) enqueue(b.id, 'pro', 'delete', pro.id, b.gcal_pro_event);
+  if (tracksCalendar(pro)) enqueue(b.id, 'pro', 'delete', pro.id, b.gcal_pro_event);
   const client = b.client_id && b.client_id !== pro?.id && db.prepare('SELECT * FROM users WHERE id = ?').get(b.client_id);
-  if (isLinked(client)) enqueue(b.id, 'client', 'delete', client.id, b.gcal_client_event);
+  if (tracksCalendar(client)) enqueue(b.id, 'client', 'delete', client.id, b.gcal_client_event);
 }
 
 /** Reconectou a agenda: acerta os próximos horários, inclusive o que foi remarcado ou cancelado enquanto estava desconectada. */
@@ -83,6 +83,7 @@ async function run(job) {
   const id = b[col] || eventId(b.id, job.target, user.id);
   await upsertEvent(user, id, eventBody(b, job.target === 'client'));
   db.prepare(`UPDATE bookings SET ${col} = ? WHERE id = ? AND pro_id = ?`).run(id, b.id, b.pro_id); // pode ter mudado de colaborador durante o envio
+  if (job.target === 'pro') await checkConflict(b.id).catch((err) => log.warn('google.conflict_check', { booking: b.id, message: err.message })); // a conferência periódica repete
 }
 
 let running = null;
@@ -91,18 +92,21 @@ export function processQueue() {
     await null; // com a fila vazia o bloco terminaria antes da atribuição e `running` ficaria preso para sempre
     try {
       for (let i = 0; i < 200; i++) {
-        const job = db.prepare("SELECT * FROM sync_jobs WHERE status = 'pending' AND next_at <= ? ORDER BY next_at LIMIT 1").get(Date.now());
+        const job = db.prepare("SELECT j.* FROM sync_jobs j JOIN users u ON u.id = j.user_id WHERE j.status = 'pending' AND j.next_at <= ? AND u.calendar_status = 'linked' ORDER BY j.next_at LIMIT 1").get(Date.now());
         if (!job) return;
         try {
           await run(job);
           db.prepare('DELETE FROM sync_jobs WHERE id = ?').run(job.id);
+          if (job.attempts) { log.info('google.sync_recovered', { booking: job.booking_id, target: job.target, attempts: job.attempts + 1 }); broadcast({ type: 'sync' }); }
         } catch (err) {
           const attempts = job.attempts + 1;
-          const giveUp = err.permanent || attempts > BACKOFF.length;
-          db.prepare('UPDATE sync_jobs SET attempts = ?, last_error = ?, status = ?, next_at = ? WHERE id = ?')
-            .run(attempts, String(err.message).slice(0, 300), giveUp ? 'failed' : 'pending', Date.now() + (BACKOFF[attempts - 1] || 0), job.id);
+          // Acesso revogado ou vencido: não é desistência. A operação espera a pessoa reconectar.
+          const waiting = db.prepare('SELECT calendar_status AS s FROM users WHERE id = ?').get(job.user_id)?.s === 'error';
+          const giveUp = !waiting && (err.permanent || attempts > BACKOFF.length);
+          db.prepare('UPDATE sync_jobs SET attempts = ?, last_error = ?, last_at = ?, status = ?, next_at = ? WHERE id = ?')
+            .run(attempts, String(err.message).slice(0, 300), Date.now(), giveUp ? 'failed' : 'pending', Date.now() + (BACKOFF[attempts - 1] ?? BACKOFF.at(-1)), job.id);
           log.warn('google.sync_failed', { booking: job.booking_id, action: job.action, target: job.target, attempts, giveUp, message: err.message });
-          if (giveUp) broadcast({ type: 'sync' });
+          if (giveUp || waiting || attempts === 1) broadcast({ type: 'sync' });
         }
       }
     } finally { running = null; }
@@ -110,4 +114,10 @@ export function processQueue() {
   return running;
 }
 export const kick = () => { setTimeout(() => processQueue().catch((err) => log.error('google.queue', { message: err.message })), 0); };
-export const syncProblems = () => db.prepare("SELECT COUNT(*) AS n FROM sync_jobs WHERE status = 'failed'").get().n;
+
+/** Pedido da equipe: tenta agora, do zero. Se nada estava na fila, recoloca o estado atual do atendimento. */
+export function retryNow(b) {
+  const n = db.prepare("UPDATE sync_jobs SET status = 'pending', attempts = 0, next_at = ? WHERE booking_id = ?").run(Date.now(), b.id).changes;
+  if (!n && b.status === 'confirmed') scheduleUpsert(b);
+  kick();
+}

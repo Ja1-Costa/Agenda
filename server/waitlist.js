@@ -2,7 +2,8 @@
 // Nada é reservado automaticamente: o contato é individual e a reserva passa pela mesma trava.
 import { audit } from './audit.js';
 import { findOrCreateClient } from './clients.js';
-import { db, EST, getPro, getService, tx, uid } from './db.js';
+import { contactHistory, contactState } from './contact-rules.js';
+import { db, EST, getPro, getService, getSettings, tx, uid } from './db.js';
 import { broadcast } from './events.js';
 import { HttpError } from './http-error.js';
 import { requirePerm } from './permissions.js';
@@ -41,14 +42,15 @@ export function onSlotFreed(booking) {
 
 export function listWaitlist(ctx) {
   requirePerm(ctx, 'crm.use');
-  const base = 'c.name AS clientName, c.phone_e164 IS NOT NULL AND c.do_not_contact = 0 AND c.consent <> \'denied\' AS contactable, s.name AS serviceName, p.name AS proName';
+  const base = 'c.name AS clientName, s.name AS serviceName, p.name AS proName';
   const entries = db.prepare(`SELECT w.id, w.client_id AS clientId, w.service_id AS serviceId, w.pro_id AS proId, w.date_from AS dateFrom, w.date_to AS dateTo, w.time_from AS timeFrom, w.time_to AS timeTo, ${base}
     FROM waitlist w JOIN clients c ON c.id = w.client_id JOIN services s ON s.id = w.service_id LEFT JOIN professionals p ON p.id = w.pro_id
     WHERE w.establishment_id = ? AND w.status = 'active' AND w.date_to >= ? ORDER BY w.created_at`).all(EST, dayKey(new Date()));
   const offers = db.prepare(`SELECT o.id, o.status, o.start, o.end, o.pro_id AS proId, o.service_id AS serviceId, w.client_id AS clientId, ${base}
     FROM waitlist_offers o JOIN waitlist w ON w.id = o.waitlist_id JOIN clients c ON c.id = w.client_id JOIN services s ON s.id = o.service_id JOIN professionals p ON p.id = o.pro_id
     WHERE o.establishment_id = ? AND o.status IN ('open','contacted') AND w.status = 'active' AND o.start > ? ORDER BY o.start`).all(EST, Date.now()).filter((o) => { const pro = getPro(EST, o.proId); return pro?.active && works(pro, o.start, o.end); });
-  const flag = (x) => ({ ...x, contactable: Boolean(x.contactable) });
+  const history = contactHistory(), rules = getSettings(EST).crm, client = db.prepare('SELECT * FROM clients WHERE id = ?');
+  const flag = (x) => ({ ...x, contact: contactState(client.get(x.clientId), history, rules, { userId: ctx.user.id }) }); // a mesma regra do CRM, sem atalho
   return { entries: entries.map(flag), offers: offers.map(flag) };
 }
 
