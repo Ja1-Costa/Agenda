@@ -164,6 +164,7 @@ function carryOver(db, current, sourceAt) {
       UPDATE staff SET (role, perms_add, perms_remove) = (SELECT a.role, a.perms_add, a.perms_remove FROM atual.staff a WHERE a.email = staff.email AND a.establishment_id = staff.establishment_id) WHERE active = 1 AND email IN (SELECT email FROM atual.staff);
       -- Quem entrou pela primeira vez depois do backup: a conta vem junto, com as duas etapas que ativou
       INSERT OR IGNORE INTO users (${columns}) SELECT ${columns} FROM atual.users WHERE id IN (SELECT user_id FROM atual.staff WHERE active = 1);
+      INSERT OR REPLACE INTO credentials SELECT * FROM atual.credentials WHERE user_id IN (SELECT id FROM users);
       UPDATE staff SET user_id = (SELECT a.user_id FROM atual.staff a WHERE a.email = staff.email AND a.user_id IN (SELECT id FROM users)) WHERE active = 1 AND user_id IS NULL;
       UPDATE users SET (refresh_token, access_token, token_expiry, calendar_linked, calendar_status, calendar_error) =
           (SELECT a.refresh_token, a.access_token, a.token_expiry, a.calendar_linked, a.calendar_status, a.calendar_error FROM atual.users a WHERE a.id = users.id)

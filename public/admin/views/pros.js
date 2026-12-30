@@ -1,9 +1,10 @@
 // Colaboradores: uma ficha única com dados, serviços, horários, ausências, comissão e acesso.
 import { addDays, date, dayOf, esc, plural, todayKey } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
-import { $, $$, avatar, bindPhotos, checkbox, empty, field, invalid, loading, onSubmit, parseNumber, photoField, toast, toggle } from '../../shared/ui.js';
+import { $, $$, avatar, bindPhotos, busy, checkbox, empty, field, invalid, loading, onSubmit, parseNumber, photoField, toast, toggle } from '../../shared/ui.js';
 import { api, can, loadCatalog, T } from '../session.js';
 import { bindHours, hoursEditor, pair, readHours } from './hours.js';
+import { invite } from './settings.js';
 
 const L = { q: '', off: false };
 let list = [];
@@ -38,13 +39,14 @@ function form(el, p) {
     ${section('Horário de trabalho', `${hoursEditor(p?.hours || T.cat.settings.hours || {})}<div class="field" data-field="breaks"><span class="label">Intervalos</span><div class="lines" id="breaks">${(p?.breaks || []).map(breakLine).join('')}</div><button type="button" class="link" id="add-break" style="justify-self:start">${icon('plus')} Adicionar intervalo</button></div>${field('slotStep', 'Mostrar horários a cada', { type: 'select', options: [[15, '15 minutos'], [30, '30 minutos'], [45, '45 minutos'], [60, '1 hora']], value: p?.slot_step || 30 })}`)}
     ${section('Dias de indisponibilidade', `<div class="field" data-field="timeOff"><div class="lines" id="off">${(p?.timeOff || []).map(offLine).join('')}</div><button type="button" class="link" id="add-off" style="justify-self:start">${icon('plus')} Adicionar folga ou férias</button></div>`, 'Folgas, férias, cursos. O site deixa de oferecer horários nesses dias.')}
     ${pct ? section('Comissão', `${field('commission', 'Comissão padrão', { value: p?.commission ?? '', suffix: '%', attrs: `inputmode="decimal" autocomplete="off" placeholder="${dflt}"`, hint: `Em branco, vale a da casa (${dflt}%).` })}<details ${Object.keys(p?.commissions || {}).length ? 'open' : ''}><summary class="link" style="cursor:pointer">Comissão diferente por serviço</summary><div data-field="commissions">${services.map((s) => `<label class="pct-row"><span>${esc(s.name)}</span><span class="with-prefix"><input class="input" data-pct="${esc(s.id)}" inputmode="decimal" autocomplete="off" value="${p?.commissions?.[s.id] ?? ''}" placeholder="padrão" aria-label="Comissão de ${esc(s.name)}" /><span>%</span></span></label>`).join('')}</div></details>`, 'Vale para os próximos atendimentos. O que já foi realizado não muda.') : ''}
-    ${section('Acesso à Gestão', `${field('email', 'E-mail Google', { type: 'email', value: p?.email, optional: true, attrs: 'autocomplete="off"', hint: 'Opcional. Com este e-mail a pessoa entra na Gestão e vê só a própria agenda e as próprias comissões.' })}${p?.email ? `<p class="small muted">${p.lastLoginAt ? `Último acesso em ${date.full(dayOf(p.lastLoginAt))}` : 'Ainda não entrou'}${p.calendar === 'linked' ? ' · Google Agenda conectada' : p.calendar === 'error' ? ' · Google Agenda precisa ser reconectada' : ''}</p>` : ''}`)}
+    ${section('Acesso à Gestão', `${field('email', T.cat.localLogin ? 'E-mail' : 'E-mail Google', { type: 'email', value: p?.email, optional: true, attrs: 'autocomplete="off"', hint: 'Opcional. Com este e-mail a pessoa entra na Gestão e vê só a própria agenda e as próprias comissões.' })}${p?.email ? `<p class="small muted">${p.lastLoginAt ? `Último acesso em ${date.full(dayOf(p.lastLoginAt))}` : 'Ainda não entrou'}${p.calendar === 'linked' ? ' · Google Agenda conectada' : p.calendar === 'error' ? ' · Google Agenda precisa ser reconectada' : ''}</p>${T.cat.localLogin && can('staff.manage') ? `<div><button type="button" class="btn" id="invite">${icon('key')} Link de acesso</button></div>` : ''}` : ''}`)}
     ${p ? section('Situação', toggle('active', 'Ativo', p.active, 'Inativo sai do site e perde o acesso. O histórico é mantido.')) : ''}
     <button class="btn primary" type="submit">Salvar colaborador</button></form></div>`;
   bindPhotos(el, 'photo', { max: 600 }); bindHours(el);
   $('#add-break', el).onclick = () => $('#breaks', el).insertAdjacentHTML('beforeend', breakLine());
   $('#add-off', el).onclick = () => $('#off', el).insertAdjacentHTML('beforeend', offLine());
   el.addEventListener('click', (e) => { if (e.target.closest('[data-rm]')) e.target.closest('[data-break], [data-off]').remove(); });
+  if ($('#invite', el)) $('#invite', el).onclick = (e) => busy(e.currentTarget, () => invite(`pros/${p.id}/invite`, p.name));
   onSubmit(el, async (f) => {
     const bad = {}, num = (v) => { const n = parseNumber(v); return n !== null && !(n >= 0 && n <= 100) ? undefined : n; };
     if (f.name.value.trim().length < 2) bad.name = 'Informe o nome';

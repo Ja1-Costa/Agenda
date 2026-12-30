@@ -166,6 +166,20 @@ export const MIGRATIONS = [
   );`,
     run: (db) => { db.prepare("INSERT OR IGNORE INTO instance (key, value) VALUES ('id', ?)").run(randomUUID()); },
   },
+  {
+    version: 7,
+    name: '1.2: entrada com senha',
+    sql: `
+  -- Senhas (só o hash). A mesma pessoa pode ter uma na equipe e outra como cliente, em contas separadas
+  CREATE TABLE credentials (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, area TEXT NOT NULL CHECK (area IN ('site','staff')),
+    login TEXT NOT NULL COLLATE NOCASE, hash TEXT NOT NULL, changed_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, area), UNIQUE (area, login)
+  );
+  -- Links de primeiro acesso da equipe: guarda só o hash, vale uma vez
+  CREATE TABLE first_access (code_hash TEXT PRIMARY KEY, staff_id TEXT NOT NULL REFERENCES staff(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+`,
+  },
 ];
 
 function V4_SQL() {

@@ -18,16 +18,18 @@ export function applyMigrations(db, { seal = () => { throw new Error('sem chave 
   db.exec('PRAGMA foreign_keys = OFF'); // necessário para reconstruir tabelas
   let firstAdmin = false, done = 0;
   for (const m of pending.filter((x) => x.version <= upTo)) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    const run = () => {
       if (!(m.version === 1 && v2Existing)) db.exec(m.sql);
       m.run?.(db, {
         uid: (p = '') => p + randomBytes(9).toString('base64url'), seal, defaultSlug: 'principal', legacyAdminEmails: ownerEmails,
         firstAdmin: () => (ownerEmails.length || firstAdmin ? false : (firstAdmin = true)),
       });
       db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)').run(m.version, m.name, Date.now());
-      db.exec('COMMIT');
-    } catch (err) { db.exec('ROLLBACK'); throw Object.assign(err, { version: m.version, done }); }
+    };
+    try {
+      if (db.transact) db.transact(run);
+      else { db.exec('BEGIN IMMEDIATE'); run(); db.exec('COMMIT'); }
+    } catch (err) { if (!db.transact) db.exec('ROLLBACK'); throw Object.assign(err, { version: m.version, done }); }
     done++; onDone(m);
   }
   return done;

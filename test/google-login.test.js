@@ -215,7 +215,7 @@ test('cadastro feito pela equipe: o e-mail verificado liga a conta; o telefone d
 
 test('com Google configurado e sem demonstração, o login fictício continua desligado', async () => {
   const b = server.browser();
-  assert.deepEqual((await b.get('/api/catalog')).data.auth, { google: true, demo: false, demoUsers: [] });
+  assert.deepEqual((await b.get('/api/catalog')).data.auth, { google: true, local: false, demo: false, demoUsers: [] });
   assert.equal((await b.post('/api/auth/demo', { name: 'X da Silva' })).status, 404);
   assert.equal((await b.post('/api/staff/auth/demo', { userId: 'x' })).status, 404);
   assert.ok(CALENDAR);

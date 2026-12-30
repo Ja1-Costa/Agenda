@@ -7,6 +7,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listAudit } from './audit.js';
+import * as local from './local-auth.js';
 import * as site from './auth.js';
 import * as booking from './booking.js';
 import * as catalog from './catalog.js';
@@ -62,7 +63,7 @@ S('GET', 'catalog', ({ user, req, res }) => {
     services: offer.services.map((x) => ({ id: x.id, categoryId: x.category_id, name: x.name, description: x.description, duration: x.duration, price: x.price })),
     pros: offer.pros.map((p) => ({ id: p.id, name: p.name, title: p.title, bio: p.bio, photo: p.photo, services: p.services })),
     products: catalog.publicProducts(), productCategories: getCategories(EST, 'product').filter((c) => c.active), me: site.publicMe(user),
-    auth: { google: config.googleEnabled, demo: config.demoMode, demoUsers: site.demoUsers() },
+    auth: { google: config.googleEnabled, local: config.localLogin, demo: config.demoMode, demoUsers: site.demoUsers() },
     timezone: config.timezone, bookingWindowDays: config.bookingWindowDays, ...(notice ? { notice } : {}),
   };
 });
@@ -70,6 +71,8 @@ S('GET', 'availability', ({ query, user }) => booking.availability(query, user))
 S('GET', 'ref', ({ query }) => crm.publicRef(query.get('r')));
 S('GET', 'stream', ({ req, res }) => { stream(req, res, 'site'); });
 S('POST', 'auth/demo', ({ req, res, body }) => site.demoLogin(req, res, body));
+S('POST', 'auth/login', ({ req, res, body }) => local.siteLogin(req, res, body));
+S('POST', 'auth/register', ({ req, res, body }) => local.siteRegister(req, res, body));
 S('POST', 'auth/logout', ({ req, res }) => site.logout(req, res));
 S('PUT', 'me/consent', ({ user, body }) => clients.setOwnConsent(user, body), true);
 S('POST', 'me/calendar/connect', ({ req, res, user, body }) => ({ url: oauth.begin(req, res, { purpose: 'calendar', area: 'site', user, next: body.next }) }), true);
@@ -82,8 +85,11 @@ S('DELETE', 'bookings/:id', ({ user, params }) => booking.cancelOwnBooking(user,
 S('POST', 'waitlist', ({ user, body }) => waitlist.publicJoin(user, body), true);
 
 /* ── Equipe ── */
-T('GET', 'auth/options', ({ req, res }) => ({ notice: endedNotice(req, res, 'staff'), google: config.googleEnabled, demo: config.demoMode, demoUsers: staff.demoUsers(), name: getSettings(EST).name, logo: getSettings(EST).logo, brandColor: getSettings(EST).brandColor }), 'none');
+T('GET', 'auth/options', ({ req, res }) => ({ notice: endedNotice(req, res, 'staff'), google: config.googleEnabled, local: config.localLogin, demo: config.demoMode, demoUsers: staff.demoUsers(), name: getSettings(EST).name, logo: getSettings(EST).logo, brandColor: getSettings(EST).brandColor }), 'none');
 T('POST', 'auth/demo', ({ req, res, body }) => staff.demoLogin(req, res, body), 'none');
+T('POST', 'auth/login', ({ req, res, body }) => local.staffLogin(req, res, body), 'none');
+T('POST', 'auth/first', ({ req, body }) => local.firstAccessInfo(req, body), 'none');
+T('POST', 'auth/password', ({ req, res, body }) => local.firstAccess(req, res, body), 'none');
 T('POST', 'auth/logout', ({ req, res }) => staff.logout(req, res), 'none');
 // Sem sessão responde 200 { pending: 'login' }: é a pergunta "quem sou eu?", não um erro
 T('GET', 'me', ({ req }) => { try { return staff.me(staff.staffContext(req, { allowPending: true })); } catch (err) { if (err.status === 401) return { pending: 'login' }; throw err; } }, 'none');
@@ -92,11 +98,12 @@ T('POST', 'mfa/setup', ({ ctx }) => staff.mfaSetup(ctx));
 T('POST', 'mfa/enable', ({ ctx, body }) => staff.mfaEnable(ctx, body));
 T('POST', 'mfa/disable', ({ ctx, body }) => staff.mfaDisable(ctx, body));
 T('GET', 'sessions', ({ ctx }) => ({ sessions: staff.listSessions(ctx) }));
+T('POST', 'password', ({ ctx, body }) => local.changePassword(ctx, body));
 T('POST', 'sessions/revoke-others', ({ ctx }) => staff.revokeOtherSessions(ctx));
 T('POST', 'calendar/connect', ({ req, res, ctx, body }) => ({ url: oauth.begin(req, res, { purpose: 'calendar', area: 'staff', user: ctx.user, next: body.next }) }));
 T('POST', 'calendar/disconnect', async ({ ctx }) => { await disconnectCalendar(ctx.user); return { ok: true }; });
 T('GET', 'stream', ({ req, res }) => { stream(req, res, 'staff', () => { try { staff.staffContext(req); return true; } catch { return false; } }); });
-T('GET', 'catalog', ({ ctx }) => ({ ...catalog.staffCatalog(ctx), timezone: config.timezone, siteUrl: config.publicOrigin }));
+T('GET', 'catalog', ({ ctx }) => ({ ...catalog.staffCatalog(ctx), timezone: config.timezone, siteUrl: config.publicOrigin, localLogin: config.localLogin }));
 
 T('GET', 'dashboard', ({ ctx }) => ({ ...stats.dashboard(ctx), setup: setupStatus(ctx), calendarBroken: brokenCalendars(ctx), backup: backupNotice(ctx), restored: restoreNotice(ctx) }));
 T('GET', 'backup', ({ ctx }) => backupStatus(ctx));
@@ -157,8 +164,10 @@ T('POST', 'pros', ({ ctx, body }) => catalog.savePro(ctx, null, body));
 T('PATCH', 'pros/:id', ({ ctx, params, body }) => catalog.savePro(ctx, params.id, body));
 T('GET', 'access', ({ ctx }) => ({ access: catalog.listAccess(ctx) }));
 T('POST', 'access', ({ ctx, body }) => catalog.saveAccess(ctx, null, body));
+T('POST', 'access/:id/invite', ({ ctx, params }) => local.createInvite(ctx, { staffId: params.id }));
+T('POST', 'pros/:id/invite', ({ ctx, params }) => local.createInvite(ctx, { proId: params.id }));
 T('PATCH', 'access/:id', ({ ctx, params, body }) => catalog.saveAccess(ctx, params.id, body));
-T('GET', 'integrations', ({ ctx }) => { requirePerm(ctx, 'settings.manage'); return { google: { enabled: config.googleEnabled, demo: config.demoMode, callbacks: [...new Set([oauth.callbackUrl('site'), oauth.callbackUrl('staff')])] } }; });
+T('GET', 'integrations', ({ ctx }) => { requirePerm(ctx, 'settings.manage'); return { google: { enabled: config.googleEnabled, local: config.localLogin, demo: config.demoMode, callbacks: [...new Set([oauth.callbackUrl('site'), oauth.callbackUrl('staff')])] } }; });
 T('PUT', 'settings', ({ ctx, body }) => catalog.updateSettings(ctx, body));
 T('POST', 'media', ({ ctx, raw }) => media.saveImage(ctx, raw));
 T('GET', 'audit', ({ ctx, query }) => { requirePerm(ctx, 'audit.view'); return { items: listAudit(EST, { before: Number(query.get('before')) || null, limit: 60 }) }; });

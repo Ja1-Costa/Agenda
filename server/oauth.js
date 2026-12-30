@@ -95,6 +95,8 @@ function upsertUser(p) {
     audit({ user: { id }, kind: 'site', ip: null }, 'user.created', id);
     return db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   }
+  // O Google provou de quem é o e-mail: uma senha criada antes por quem só o digitou deixa de valer
+  if (!u.google_sub) db.prepare("DELETE FROM credentials WHERE user_id = ? AND area = 'site'").run(u.id);
   const email = sameEmail && sameEmail.id !== u.id ? u.email : p.email;
   db.prepare('UPDATE users SET google_sub = ?, email = ?, name = ?, picture = ?, last_login_at = ? WHERE id = ?').run(p.sub, email, p.name, p.picture, now, u.id);
   return db.prepare('SELECT * FROM users WHERE id = ?').get(u.id);

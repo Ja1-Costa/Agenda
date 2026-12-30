@@ -31,12 +31,14 @@ export function staffContext(req, { allowPending = false } = {}) {
   return ctx;
 }
 
+/** Conta só da equipe não tem e-mail próprio: vale o do acesso. */
+const emailOf = (ctx) => (ctx.user.email.endsWith('@equipe.local') ? ctx.staff.email : ctx.user.email);
 export function me(ctx) {
   if (ctx.pending) return { pending: ctx.pending };
   const u = ctx.user;
   const pro = ctx.staff.pro_id && getPro(EST, ctx.staff.pro_id);
   return {
-    pending: null, id: u.id, name: pro?.name || u.name, email: u.email, photo: pro?.photo || null, picture: u.picture, demo: Boolean(u.demo),
+    pending: null, id: u.id, name: pro?.name || u.name, email: emailOf(ctx), photo: pro?.photo || null, picture: u.picture, demo: Boolean(u.demo),
     role: ctx.staff.role, roleLabel: ROLES[ctx.staff.role].label, proId: ctx.staff.pro_id,
     perms: [...ctx.perms], mfa: Boolean(u.totp_enabled), calendar: calendarOf(u),
   };
@@ -49,7 +51,7 @@ export function finishStaffLogin(req, res, user) {
   if (!staff.user_id) db.prepare('UPDATE staff SET user_id = ? WHERE id = ?').run(user.id, staff.id);
   createSession(req, res, { kind: 'staff', userId: user.id, establishmentId: EST, mfaOk: !user.totp_enabled });
   db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(Date.now(), user.id);
-  audit(ctx, 'login', user.email);
+  audit(ctx, 'login', emailOf({ user, staff }));
   return { ok: true };
 }
 
@@ -84,7 +86,7 @@ export function mfaSetup(ctx) {
   if (ctx.user.totp_enabled) throw new HttpError(400, 'A verificação em duas etapas já está ativa');
   const secret = newSecret();
   db.prepare('UPDATE users SET totp_secret = ?, totp_last_step = NULL WHERE id = ?').run(seal(secret), ctx.user.id);
-  return { secret, uri: otpauthUri(secret, ctx.user.email, 'Agenda') };
+  return { secret, uri: otpauthUri(secret, emailOf(ctx), 'Agenda') };
 }
 
 function checkCode(user, body) {

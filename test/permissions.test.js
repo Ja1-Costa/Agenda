@@ -18,7 +18,7 @@ after(() => server.stop());
 
 const ALL = 'owner manager reception pro', ADMIN = 'owner manager', FRONT = 'owner manager reception', OWNER_ONLY = 'owner';
 const RULES = {
-  'POST mfa/verify': ALL, 'POST mfa/setup': ALL, 'POST mfa/enable': ALL, 'POST mfa/disable': ALL, 'GET sessions': ALL, 'POST sessions/revoke-others': ALL,
+  'POST mfa/verify': ALL, 'POST mfa/setup': ALL, 'POST mfa/enable': ALL, 'POST mfa/disable': ALL, 'GET sessions': ALL, 'POST password': ALL, 'POST access/:id/invite': OWNER_ONLY, 'POST pros/:id/invite': OWNER_ONLY, 'POST sessions/revoke-others': ALL,
   'POST calendar/connect': ALL, 'POST calendar/disconnect': ALL, 'GET stream': ALL, 'GET catalog': ALL,
   'GET dashboard': FRONT, 'GET finance': ADMIN, 'GET finance/hours': ADMIN, 'GET my/day': ALL, 'GET my/history': ALL, 'GET my/commissions': ALL,
   'GET agenda': ALL, 'GET slots': ALL, 'POST bookings': FRONT, 'GET bookings/pending': FRONT, 'POST bookings/close-all': ALL, 'PATCH bookings/:id': ALL, 'GET bookings/:id/sync': ALL, 'POST bookings/:id/sync': ALL, 'GET backup': ADMIN, 'POST backup': ADMIN, 'POST restore/ack': ADMIN, 'POST alerts/restore': FRONT, 'GET alerts': FRONT, 'POST alerts/ack': FRONT, 'POST bookings/:id/reschedule': FRONT, 'POST bookings/:id/cancel': FRONT, 'POST blocks': ALL, 'DELETE blocks/:id': ALL,
@@ -28,7 +28,7 @@ const RULES = {
   'GET categories': ADMIN, 'POST categories': ADMIN, 'PATCH categories/:id': ADMIN, 'POST services': ADMIN, 'PATCH services/:id': ADMIN, 'GET products': ADMIN, 'POST products': ADMIN, 'PATCH products/:id': ADMIN, 'GET pros': ADMIN, 'POST pros': ADMIN, 'PATCH pros/:id': ADMIN,
   'GET access': OWNER_ONLY, 'POST access': OWNER_ONLY, 'PATCH access/:id': OWNER_ONLY, 'PUT settings': ADMIN, 'GET integrations': ADMIN, 'POST media': ADMIN, 'GET audit': ADMIN,
 };
-const PUBLIC = ['GET me', 'GET auth/options', 'POST auth/demo', 'POST auth/logout'];
+const PUBLIC = ['GET me', 'GET auth/options', 'POST auth/demo', 'POST auth/logout', 'POST auth/login', 'POST auth/first', 'POST auth/password'];
 
 test('a tabela cobre exatamente as rotas da equipe que existem no servidor', () => {
   const source = readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');

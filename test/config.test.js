@@ -15,7 +15,7 @@ test('sem DEMO_MODE o modo demonstração fica totalmente desligado, mesmo sem G
     const server = await startServer(env);
     try {
       const b = server.browser(), cat = (await b.get('/api/catalog')).data;
-      assert.deepEqual(cat.auth, { google: false, demo: false, demoUsers: [] });
+      assert.deepEqual(cat.auth, { google: false, local: false, demo: false, demoUsers: [] });
       assert.equal(cat.services.length, 0, 'banco real nasce vazio');
       assert.equal((await b.post('/api/auth/demo', { name: 'Intruso' })).status, 404);
       const opts = (await b.get('/api/staff/auth/options')).data;

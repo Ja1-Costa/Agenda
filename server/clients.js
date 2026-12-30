@@ -34,7 +34,8 @@ export function findOrCreateClient({ userId = null, name, phone: e164 = null, em
   let c = null;
   if (userId) {
     c = db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id = ?').get(EST, userId)
-      || (email && db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id IS NULL AND lower(email) = ? ORDER BY created_at LIMIT 1').get(EST, email.toLowerCase()));
+      // Só e-mail conferido pelo Google liga a conta a um cadastro da equipe; o digitado em uma conta com senha não prova nada
+      || (email && db.prepare('SELECT google_sub FROM users WHERE id = ?').get(userId)?.google_sub && db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id IS NULL AND lower(email) = ? ORDER BY created_at LIMIT 1').get(EST, email.toLowerCase()));
   } else if (!createNew) {
     const same = withPhone(e164), ours = same.filter((x) => !x.user_id), near = ours.filter((x) => sameName(x.name, name));
     c = near.length === 1 ? near[0] : ours.find((x) => fold(x.name) === fold(name));

@@ -33,6 +33,7 @@ Para **apresentar com dados fictícios**, sem Google e sem senha, rode `npm run 
 | [Operação](docs/OPERACAO.md) | Backup, restauração, chaves, atualização, logs, plano de recuperação |
 | [Regras do CRM](docs/CRM.md) | Retorno, carência, contatos |
 | [Financeiro por horário](docs/FINANCEIRO-HORARIOS.md) | Fórmulas do faturamento e da ocupação por faixa |
+| [Cloudflare](cloudflare/README.md) | Rodar no Workers, com login por senha |
 | [Design System](docs/DESIGN.md) | Marca, cores, tipos e regras de uso |
 | [Relatório do redesign](docs/RELATORIO-REDESIGN.md) | O que mudou, decisões, testes e limites |
 | [Arquitetura](docs/ARQUITETURA.md) | Partes do sistema e decisões |

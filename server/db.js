@@ -23,6 +23,7 @@ export const sha256 = (s) => createHash('sha256').update(String(s)).digest('hex'
 
 /** Transação com lock de escrita imediato: serializa escritores concorrentes. */
 export function tx(fn) {
+  if (db.transact) return db.transact(fn); // Cloudflare: lá a transação é uma chamada, não um comando (cloudflare/shims/sqlite.js)
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = fn();

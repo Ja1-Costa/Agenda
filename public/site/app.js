@@ -1,7 +1,7 @@
 // Aplicativo de AGENDAMENTO (cliente): navegação, login e avisos em tempo real. Não contém nada da Gestão.
 import { api, debounce, esc, first, setTimezone, subscribe } from '../shared/core.js';
 import { googleLogo, icon } from '../shared/icons.js';
-import { $, avatar, busy, closeSheet, fail, failed, guardBfcache, onSubmit, registerSW, route, sheet, sheetOpen, takeGoogleResult, themeToggle, toast } from '../shared/ui.js';
+import { $, avatar, busy, closeSheet, fail, failed, field, guardBfcache, onSeg, onSubmit, registerSW, route, seg, sheet, sheetOpen, takeGoogleResult, themeToggle, toast } from '../shared/ui.js';
 import { applyBrand } from '../shared/brand.js';
 import { lockup } from '../shared/logo.js';
 import { hooks, loadCatalog, S, store } from './state.js';
@@ -38,20 +38,30 @@ function render() {
 hooks.render = render;
 
 /* ── Login ── */
-hooks.login = ({ title = 'Entrar', text = 'Use sua conta Google para marcar e acompanhar seus horários.', next = location.hash } = {}) => {
-  const { google, demo, demoUsers } = S.cat.auth;
+hooks.login = ({ title = 'Entrar', text = S.cat.auth.local ? 'Para marcar e acompanhar seus horários.' : 'Use sua conta Google para marcar e acompanhar seus horários.', next = location.hash } = {}) => {
+  const { google, local, demo, demoUsers } = S.cat.auth;
   const s = sheet({
     title, sub: esc(text),
     body: `${google ? `<a class="btn block" href="/auth/google?area=site&next=${encodeURIComponent(next)}">${googleLogo} Continuar com Google</a><p class="small muted">Usamos só seu nome e e-mail. Conectar a agenda é opcional e fica no seu perfil.</p>` : ''}
       ${demo ? `<div class="notice plain">${icon('info')}<span>Demonstração: entre sem senha, com dados fictícios.</span></div>
         <div class="card">${demoUsers.map((u) => `<button type="button" class="row" data-demo="${esc(u.id)}">${avatar(u, 'sm')}<span class="grow"><span class="title">${esc(u.name)}</span></span>${icon('right')}</button>`).join('')}</div>
         <form class="form" novalidate><div class="field" data-field="name"><label for="dn">Ou use outro nome</label><div class="cluster" style="flex-wrap:nowrap"><input class="input" id="dn" name="name" autocomplete="off" placeholder="Seu nome" /><button class="btn" type="submit">Entrar</button></div></div></form>` : ''}
-      ${!google && !demo ? `<div class="notice warn">${icon('info')}<span>O login ainda não foi configurado neste endereço. Para marcar, fale com o estabelecimento.</span></div>` : ''}`,
+      ${local ? '<div id="local" class="stack"></div>' : ''}
+      ${!google && !demo && !local ? `<div class="notice warn">${icon('info')}<span>O login ainda não foi configurado neste endereço. Para marcar, fale com o estabelecimento.</span></div>` : ''}`,
   });
   const enter = async (body) => { await api('/api/auth/demo', { method: 'POST', body }); s.close(true); await fresh(); };
   s.el.addEventListener('click', (e) => { const b = e.target.closest('[data-demo]'); if (b) busy(b, () => enter({ userId: b.dataset.demo }).catch(fail)); });
   if (demo) onSubmit(s.el, (f) => enter({ name: f.name.value }));
+  if (local) account(s, $('#local', s.el), 'new');
 };
+/** Conta com e-mail e senha: criar (padrão, quase sempre é a primeira vez) ou entrar. */
+function account(s, box, mode) {
+  const create = mode === 'new', pw = (hint) => field('password', create ? 'Crie uma senha' : 'Senha', { type: 'password', hint, attrs: `autocomplete="${create ? 'new-password' : 'current-password'}" maxlength="128"` });
+  const typed = $('[name=email]', box)?.value || '';
+  box.innerHTML = `${seg('conta', [['new', 'Criar conta'], ['in', 'Já tenho conta']], mode, 'fill')}<form class="form" novalidate>${create ? field('name', 'Nome', { attrs: 'autocomplete="name" maxlength="80"' }) : ''}${field('email', 'E-mail', { type: 'email', value: typed, attrs: 'autocomplete="email" autocapitalize="off" maxlength="160"' })}${pw(create ? 'Pelo menos 8 caracteres.' : '')}<button class="btn primary" type="submit">${create ? 'Criar conta' : 'Entrar'}</button></form>${create ? '' : '<p class="small muted">Esqueceu a senha? Fale com o estabelecimento.</p>'}`;
+  onSeg(box, 'conta', (m) => account(s, box, m));
+  onSubmit(box, async (f) => { await api(`/api/auth/${create ? 'register' : 'login'}`, { method: 'POST', body: { ...(create ? { name: f.name.value } : {}), email: f.email.value, password: f.password.value } }); s.close(true); await fresh(); });
+}
 /** Conta nova na tela: recarrega dados e descarta tudo o que era da conta anterior. */
 async function fresh() {
   booking.reset(); mine.reset();

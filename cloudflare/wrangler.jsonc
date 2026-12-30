@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "barber-shop",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "./dist/public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/auth/*", "/media/*", "/healthz"] },
+  "durable_objects": { "bindings": [{ "name": "SERVIDOR", "class_name": "Estabelecimento" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Estabelecimento"] }],
+  "observability": { "enabled": true },
+  // Segredos, fora do repositório: TOKEN_ENCRYPTION_KEY e FIRST_ACCESS_CODE
+  "vars": {
+    "NODE_ENV": "production",
+    "LOCAL_LOGIN": "true",
+    "PUBLIC_URL": "https://barber-shop.jaovitorccosta.workers.dev",
+    "ESTABLISHMENT_NAME": "Barber Shop",
+    "OWNER_EMAILS": "Ja1",
+    "TRUST_PROXY": "cloudflare",
+    "TIMEZONE": "America/Sao_Paulo",
+    "DB_FILE": "/dados/teuritmo.db",
+    "NT_IGNORE_DOTENV": "1"
+  }
+}

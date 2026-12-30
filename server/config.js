@@ -33,12 +33,14 @@ if (Boolean(googleClientId) !== Boolean(googleClientSecret)) problems.push('Pree
 
 // O modo demonstração é sempre EXPLÍCITO: nunca liga sozinho, nem por falta de credenciais.
 const demoMode = env.DEMO_MODE === 'true';
+// Entrada com senha, para quem não usa o Google. Também só liga de propósito.
+const localLogin = env.LOCAL_LOGIN === 'true' && !demoMode;
 if (!['', 'true', 'false', 'cloudflare'].includes(env.TRUST_PROXY || '')) problems.push('TRUST_PROXY aceita true, false ou cloudflare.');
 if (production) {
   if (demoMode) problems.push('DEMO_MODE=true é proibido com NODE_ENV=production.');
   if (publicUrl.protocol !== 'https:') problems.push('Em produção PUBLIC_URL precisa ser https://.');
   if (adminUrl.protocol !== 'https:') problems.push('Em produção ADMIN_URL precisa ser https://.');
-  if (!googleEnabled) problems.push('Em produção configure GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET (é a única forma de login).');
+  if (!googleEnabled && !localLogin) problems.push('Em produção configure GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET, ou LOCAL_LOGIN=true para entrar com senha.');
   if ((env.TOKEN_ENCRYPTION_KEY || '').length < 32) problems.push('Em produção defina TOKEN_ENCRYPTION_KEY com 32+ caracteres aleatórios (openssl rand -hex 32).');
 }
 if (problems.length) throw new Error(`Configuração inválida:\n  - ${problems.join('\n  - ')}`);
@@ -55,7 +57,8 @@ const google = {
 if (testing && env.GOOGLE_FAKE_URL) for (const k of Object.keys(google)) google[k] = `${env.GOOGLE_FAKE_URL}/${k}`;
 
 export const config = {
-  port, production, testing, demoMode,
+  port, production, testing, demoMode, localLogin,
+  firstAccessCode: (env.FIRST_ACCESS_CODE || '').trim(),
   publicOrigin: publicUrl.origin,
   adminOrigin: adminUrl.origin,
   publicHost: publicUrl.host.toLowerCase(),

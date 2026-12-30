@@ -1,0 +1,44 @@
+/* ═══════ DESIGN SYSTEM TEURITMO · tokens ═══════
+   Única fonte de cores, tipos, espaços e raios dos dois aplicativos. Os componentes (ui.css) só usam os nomes semânticos daqui.
+   O estabelecimento muda apenas --brand*, e só no aplicativo de Agendamento (/brand.css). A Gestão usa sempre o rubi TeuRitmo. */
+@font-face { font-family: Sora; src: url(sora.woff2) format('woff2'); font-weight: 100 800; font-display: swap; }
+@font-face { font-family: Inter; src: url(inter.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
+
+/* Marca: paleta oficial, igual nos dois temas */
+:root { --logo-1: #b91c3c; --logo-2: #e33c58; --noir: #141012; --noir-ink: #ffffff; --noir-ink-2: #cfc6ca; }
+
+:root, [data-theme=light] {
+  color-scheme: light;
+  --brand: #b91c3c; --brand-ink: #ffffff; --brand-strong: #b91c3c; --brand-soft: #f8e8ec; --brand-line: #e7b0bb; --brand-edge: #b91c3c; --brand-hover: #a21a36; --brand-2: #e33c58;
+  --bg: #f8f7f7; --canvas: #ffffff; --surface: #ffffff; --surface-2: #f2eff0; --line: #e7e2e4; --line-strong: #cdc5c9; --field: #92888d;   /* fundos, bordas e contorno de campo (3:1) */
+  --ink: #141012; --ink-2: #4f474b; --ink-3: #6a6065; --placeholder: #746a6f;                                                    /* texto primário, secundário e de apoio */
+  /* Situações. O rubi é marca e ação, nunca erro: erro e exclusão são laranja queimado, atenção é amarelo, sucesso é verde */
+  --ok: #17693f; --ok-bg: #e8f4ed; --ok-line: #b9dcc7; --warn: #745500; --warn-bg: #faf2d9; --warn-line: #e6d59c;
+  --bad: #a83a06; --bad-bg: #fdeee4; --bad-line: #f0c4a6; --info: #4f474b; --info-bg: #f2eff0; --wa: #128c4b;
+  --bad-solid: #a83a06; --on-solid: #ffffff; --toast: #141012; --track: #857b80; --late: #e8862e; --seg-on: #ffffff;
+  --overlay: rgba(20, 16, 18, .5); --raised: 0 1px 2px rgba(20, 16, 18, .12); --shadow: 0 8px 24px rgba(20, 16, 18, .12);
+  --plate: transparent;                                                                                                          /* base sob logotipos com transparência */
+}
+[data-theme=dark] {
+  color-scheme: dark;
+  --brand: #b91c3c; --brand-ink: #ffffff; --brand-strong: #e77189; --brand-soft: #3f1c26; --brand-line: #6d1c2e; --brand-edge: #d12044; --brand-hover: #a21a36; --brand-2: #e33c58;
+  --bg: #141012; --canvas: #141012; --surface: #211c20; --surface-2: #2d272b; --line: #352e33; --line-strong: #4e444a; --field: #81767c;
+  --ink: #ffffff; --ink-2: #cfc6ca; --ink-3: #a89da3; --placeholder: #a0959b;
+  --ok: #74d3a0; --ok-bg: #17301f; --ok-line: #2b5a3f; --warn: #ecc75a; --warn-bg: #332a10; --warn-line: #5f4f1d;
+  --bad: #ff9d6c; --bad-bg: #3d2112; --bad-line: #74422a; --info: #cfc6ca; --info-bg: #2d272b; --wa: #4fd08b;
+  --bad-solid: #a5400f; --on-solid: #ffffff; --toast: #3b3339; --track: #7d7278; --late: #ff9d6c; --seg-on: #453c42;
+  --overlay: rgba(0, 0, 0, .66); --raised: 0 1px 2px rgba(0, 0, 0, .4); --shadow: 0 8px 28px rgba(0, 0, 0, .45);
+  --plate: #ffffff;
+}
+:root {
+  --font: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; --display: Sora, Inter, system-ui, sans-serif;
+  /* Proporção áurea: tipos crescem por √φ (1,272), raios seguem 5 · 8 · 13 · 21 e colunas dividem φ para 1. Espaços ficam na malha de 4 px */
+  --phi: 1.618fr; --t-xs: 12px; --t-sm: 14px; --t-md: 16px; --t-lg: 17px; --t-xl: 20px; --t-2xl: 26px; --t-3xl: 42px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --r-xs: 5px; --r-sm: 8px; --r-md: 13px; --r-lg: 21px; --r-full: 999px;
+  --control: 40px; --ring: 0 0 0 3px var(--brand-line); --quick: .14s ease-out;
+  --nav-h: 0px; --gutter: 32px; --page: 1608px; --side: 248px; --bar-h: 64px;
+  --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+}
+@media (max-width: 1023px), (pointer: coarse) { :root { --control: 48px; } }
+@media (max-width: 767px) { :root { --gutter: 16px; --nav-h: 60px; --bar-h: 0px; --t-2xl: 22px; --t-3xl: 33px; } }

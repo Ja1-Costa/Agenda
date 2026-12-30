@@ -3,7 +3,7 @@
 import { api as call, debounce, esc, first, setTimezone, subscribe } from '../shared/core.js';
 import { googleLogo, icon } from '../shared/icons.js';
 import { arcs, lockup } from '../shared/logo.js';
-import { $, avatar, busy, closeSheet, fail, failed, field, guardBfcache, onSubmit, registerSW, route, sheetOpen, takeGoogleResult, themeToggle, toast } from '../shared/ui.js';
+import { $, avatar, busy, closeSheet, fail, failed, field, guardBfcache, invalid, onSubmit, registerSW, route, sheetOpen, takeGoogleResult, themeToggle, toast } from '../shared/ui.js';
 
 export const T = { me: null, cat: null, badges: {} };
 let nav = 0; // muda a cada troca de tela
@@ -27,14 +27,35 @@ export async function logout() { try { await api('auth/logout', { method: 'POST'
 /** Telas antes de entrar: a marca TeuRitmo de um lado, a ação do outro. */
 const bare = (inner) => { document.body.innerHTML = `<div class="gate"><header class="noir">${lockup()}<p class="motto">Teu negócio.<br />Teu <span>ritmo.</span></p>${arcs()}<p class="firm">Ritmo Soluções Software</p></header><main class="bare">${themeToggle('corner')}<div class="stack">${inner}</div></main></div>`; };
 
-async function login() {
-  const o = await call('/api/staff/auth/options');
+const password = (name, label, extra = {}) => field(name, label, { type: 'password', attrs: `autocomplete="${name === 'password' ? 'current-password' : 'new-password'}" maxlength="128"`, ...extra });
+/** Primeiro acesso: o link traz o código, e a própria pessoa cria a senha. */
+async function firstAccess(code, o) {
+  history.replaceState(null, '', location.pathname); // o código não fica no endereço nem no histórico
+  let who;
+  try { who = await call('/api/staff/auth/first', { method: 'POST', body: { code } }); } catch (err) { await login(true); toast(err.message, 'bad'); return; }
+  document.title = `Gestão · ${o.name}`;
+  bare(`<div class="who">${avatar({ name: o.name, photo: o.logo }, 'sq')}<div class="grow"><h1>${esc(o.name)}</h1><p class="small soft">Primeiro acesso</p></div></div>
+    <p>Olá, <strong>${esc(who.name)}</strong>. Crie a sua senha para entrar na Gestão. Só você vai saber qual é.</p>
+    <form class="form" novalidate>${field('login', 'Seu usuário', { value: who.login, attrs: 'readonly autocomplete="username"' })}${password('new', 'Crie uma senha', { hint: 'Pelo menos 8 caracteres.' })}${password('again', 'Repita a senha')}<button class="btn primary" type="submit">Criar senha e entrar</button></form>`);
+  onSubmit($('form'), async (f) => {
+    if (f.new.value.length < 8) throw invalid({ new: 'Use pelo menos 8 caracteres' });
+    if (f.new.value !== f.again.value) throw invalid({ again: 'As senhas não são iguais' });
+    try { await call('/api/staff/auth/password', { method: 'POST', body: { code, password: f.new.value } }); } catch (err) { if (err.fields?.password) throw invalid({ new: err.fields.password }); throw err; }
+    location.reload();
+  });
+}
+
+async function login(plain = false) {
+  const o = await call('/api/staff/auth/options'), code = new URLSearchParams(location.search).get('acesso');
+  if (code && o.local && !plain) { await firstAccess(code, o); return; }
   document.title = `Gestão · ${o.name}`;
   bare(`<div class="who">${avatar({ name: o.name, photo: o.logo }, 'sq')}<div class="grow"><h1>${esc(o.name)}</h1><p class="small soft">Gestão</p></div></div>
     ${o.notice ? `<div class="notice plain" role="status">${icon('info')}<span>${esc(o.notice)}</span></div>` : ''}
+    ${o.local ? `<form class="form" novalidate>${field('login', 'Usuário ou e-mail', { attrs: 'autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="160"' })}${password('password', 'Senha')}<button class="btn primary" type="submit">Entrar</button></form><p class="small muted">Primeira vez aqui ou esqueceu a senha? Use o link de acesso enviado por quem administra.</p>` : ''}
     ${o.google ? `<a class="btn block" href="/auth/google?area=staff&next=${encodeURIComponent(location.hash)}">${googleLogo} Entrar com Google</a><p class="small muted">Use o e-mail que o administrador liberou.</p>` : ''}
     ${o.demo ? `<div><p class="small muted" style="margin-bottom:8px">Demonstração, sem senha. Entrar como:</p><ul class="plain">${o.demoUsers.map((u) => `<li><button class="row" data-id="${esc(u.id)}">${avatar(u)}<span class="grow"><span class="title">${esc(u.name)}</span><span class="small muted">${esc(u.roleLabel)}</span></span>${icon('right')}</button></li>`).join('')}</ul></div>` : ''}
-    ${!o.google && !o.demo ? `<div class="notice warn">${icon('info')}<span>O login com Google ainda não foi configurado neste servidor. O passo a passo está em docs/GOOGLE.md.</span></div>` : ''}`);
+    ${!o.google && !o.demo && !o.local ? `<div class="notice warn">${icon('info')}<span>O login com Google ainda não foi configurado neste servidor. O passo a passo está em docs/GOOGLE.md.</span></div>` : ''}`);
+  if (o.local) onSubmit($('form'), async (f) => { if (!f.login.value.trim()) throw invalid({ login: 'Informe o usuário' }); if (!f.password.value) throw invalid({ password: 'Informe a senha' }); await call('/api/staff/auth/login', { method: 'POST', body: { login: f.login.value.trim(), password: f.password.value } }); location.reload(); });
   document.body.onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) busy(b, async () => { try { await call('/api/staff/auth/demo', { method: 'POST', body: { userId: b.dataset.id } }); location.reload(); } catch (err) { fail(err); } }); };
 }
 function mfa() {
