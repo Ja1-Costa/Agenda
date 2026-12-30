@@ -1,6 +1,7 @@
 // Configuração da instância (variáveis de ambiente ou .env na raiz).
 // Uma instância = um estabelecimento, com o próprio banco e o próprio par de endereços.
 import './env.js';
+import { splitKeys } from './keys.js';
 
 const env = process.env;
 const list = (v) => (v || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -32,6 +33,7 @@ if (Boolean(googleClientId) !== Boolean(googleClientSecret)) problems.push('Pree
 
 // O modo demonstração é sempre EXPLÍCITO: nunca liga sozinho, nem por falta de credenciais.
 const demoMode = env.DEMO_MODE === 'true';
+if (!['', 'true', 'false', 'cloudflare'].includes(env.TRUST_PROXY || '')) problems.push('TRUST_PROXY aceita true, false ou cloudflare.');
 if (production) {
   if (demoMode) problems.push('DEMO_MODE=true é proibido com NODE_ENV=production.');
   if (publicUrl.protocol !== 'https:') problems.push('Em produção PUBLIC_URL precisa ser https://.');
@@ -59,7 +61,8 @@ export const config = {
   publicHost: publicUrl.host.toLowerCase(),
   adminHost: adminUrl.host.toLowerCase(),
   https: publicUrl.protocol === 'https:' && adminUrl.protocol === 'https:',
-  trustProxy: env.TRUST_PROXY === 'true',
+  trustProxy: env.TRUST_PROXY === 'true' || env.TRUST_PROXY === 'cloudflare',
+  cloudflare: env.TRUST_PROXY === 'cloudflare',
   timezone: env.TIMEZONE || 'America/Sao_Paulo',
 
   // Dados fictícios e reais ficam em arquivos diferentes.
@@ -69,7 +72,9 @@ export const config = {
   ownerEmails: list(env.OWNER_EMAILS || env.ADMIN_EMAILS),
 
   googleClientId, googleClientSecret, googleEnabled, google,
-  tokenKey: env.TOKEN_ENCRYPTION_KEY || '',
+  tokenKey: (env.TOKEN_ENCRYPTION_KEY || '').trim(),
+  oldTokenKeys: splitKeys(env.TOKEN_ENCRYPTION_KEYS_OLD),
+  acceptLostKey: env.ACCEPT_LOST_KEY === 'true',
 
   holdMinutes: int(env.HOLD_MINUTES, 5, 1, 30),
   minNoticeMin: int(env.MIN_NOTICE_MIN, 30, 0, 10080),

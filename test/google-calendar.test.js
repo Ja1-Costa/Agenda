@@ -236,7 +236,7 @@ test('tokens nunca ficam em texto puro: nem no banco, nem nos arquivos ao lado, 
   const scan = () => { for (const f of readdirSync(server.dir)) { const text = readFileSync(join(server.dir, f), 'latin1'); for (const t of google.issued) assert.ok(!text.includes(t), `token em ${f}`); } };
   scan();
   const rows = server.db((d) => d.prepare('SELECT refresh_token, access_token FROM users WHERE refresh_token IS NOT NULL').all());
-  assert.ok(rows.length >= 2 && rows.every((x) => x.refresh_token.startsWith('enc1:') && (!x.access_token || x.access_token.startsWith('enc1:'))));
+  assert.ok(rows.length >= 2 && rows.every((x) => x.refresh_token.startsWith('enc2:') && (!x.access_token || x.access_token.startsWith('enc2:'))));
   for (const path of ['/api/staff/me', '/api/staff/pros', '/api/staff/access', '/api/staff/audit']) { const text = JSON.stringify((await owner.get(path)).data); assert.ok(!/enc1:|1\/\/|ya29/.test(text), path); }
   assert.ok(existsSync(`${server.dbFile}.key`), 'em desenvolvimento a chave fica fora do banco');
   await server.halt();

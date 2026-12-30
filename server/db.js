@@ -7,7 +7,7 @@ import { config } from './config.js';
 import { DEFAULT_TEMPLATES } from './defaults.js';
 import { log } from './log.js';
 import { MIGRATIONS } from './migrations.js';
-import { seal } from './vault.js';
+import { checkVault, seal } from './vault.js';
 
 mkdirSync(dirname(config.dbFile), { recursive: true });
 const isNewFile = !existsSync(config.dbFile);
@@ -64,6 +64,7 @@ function migrate() {
   if (broken.length) log.warn('db.foreign_keys', { broken: broken.slice(0, 5) });
 }
 migrate();
+checkVault(db, tx);
 db.exec('PRAGMA foreign_keys = ON');
 
 /* ───────────── Dados fictícios × reais ───────────── */

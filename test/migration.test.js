@@ -107,8 +107,8 @@ async function common({ server, google, next }) {
 /** Os tokens antigos, em texto puro, viram cifrados e não sobram pedaços no arquivo do banco. */
 async function sealed({ server, file }) {
   const u = one(server, "SELECT refresh_token, access_token, calendar_status FROM users WHERE id = 'u2'");
-  assert.ok(u.refresh_token.startsWith('enc1:'));
-  assert.ok(u.access_token === null || u.access_token.startsWith('enc1:'));
+  assert.ok(u.refresh_token.startsWith('enc2:'));
+  assert.ok(u.access_token === null || u.access_token.startsWith('enc2:'));
   assert.equal(u.calendar_status, 'linked', 'a agenda conectada na versão anterior continua funcionando');
   await server.halt();
   for (const f of readdirSync(dirname(file)).filter((x) => !x.endsWith('.bak'))) assert.ok(!/refresh-em-texto-puro|acesso-em-texto-puro/.test(readFileSync(join(dirname(file), f), 'latin1')), `token antigo ainda legível em ${f}`);
@@ -133,7 +133,7 @@ test('banco da v3 → versão atual: vínculos, convites, sessões, reservas, CR
   for (const e of ['vencido@x.com', 'revogado@x.com']) assert.equal(staff(e), undefined, e);
   assert.equal(cat.settings.headline, 'Título antigo');
   assert.ok(!cat.categories.some((c) => c.name === 'Tatuagem') && !cat.services.some((s) => s.id === 'tat'), 'categoria desligada continua desligada');
-  assert.ok(one(server, "SELECT totp_secret AS s FROM users WHERE id = 'u4'").s.startsWith('enc1:'));
+  assert.ok(one(server, "SELECT totp_secret AS s FROM users WHERE id = 'u4'").s.startsWith('enc2:'));
   assert.equal(one(server, "SELECT 1 AS x FROM sessions WHERE token_hash = 'x'"), undefined, 'todos entram de novo');
   assert.deepEqual(one(server, "SELECT consent, notes FROM clients WHERE user_id = 'u3'"), { consent: 'granted', notes: 'Gosta de café' });
   assert.equal(one(server, "SELECT COUNT(*) AS n FROM slot_units WHERE ref = 'h1'").n, 0, 'reserva temporária antiga não fica presa');

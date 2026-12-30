@@ -1,13 +1,18 @@
-// Cofre: cifra (AES-256-GCM) os segredos guardados no banco — tokens do Google e chaves do MFA.
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+// Cofre: cifra os segredos guardados no banco — tokens do Google e chaves da verificação em duas etapas.
+// Formato: enc2:<kid>:<dados>. O enc1 (sem identificação de chave) ainda é lido e é convertido ao iniciar.
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { config } from './config.js';
+import { decrypt, encrypt, makeKey } from './keys.js';
+import { log } from './log.js';
 
-const PREFIX = 'enc1:';
+const PURPOSE = 'agenda-vault';
+export const SEALED_COLUMNS = ['refresh_token', 'access_token', 'totp_secret']; // tabela users
 let cached = null;
 
-function key() {
+/** A primeira é a atual (cifra tudo o que é novo); as demais só abrem o que foi cifrado antes da troca. */
+function keys() {
   if (cached) return cached;
   let secret = config.tokenKey;
   if (!secret) {
@@ -20,27 +25,45 @@ function key() {
       writeFileSync(file, `${secret}\n`, { mode: 0o600 });
     }
   }
-  cached = createHash('sha256').update(`agenda-vault|${secret}`).digest();
+  cached = [secret, ...config.oldTokenKeys].map((s) => makeKey(s, PURPOSE));
   return cached;
 }
 
-export const isSealed = (s) => typeof s === 'string' && s.startsWith(PREFIX);
+export const isSealed = (s) => typeof s === 'string' && /^enc[12]:/.test(s);
 
 export function seal(plain) {
   if (plain === null || plain === undefined || plain === '') return null;
-  const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', key(), iv);
-  const body = Buffer.concat([c.update(String(plain), 'utf8'), c.final()]);
-  return PREFIX + Buffer.concat([iv, c.getAuthTag(), body]).toString('base64url');
+  const [k] = keys(), tag = `enc2:${k.kid}:`;
+  return tag + encrypt(k, Buffer.from(String(plain)), tag).toString('base64url');
 }
 
-/** Devolve null se o segredo não puder ser aberto (chave trocada ou dado adulterado). */
+/** Devolve null se o segredo não puder ser aberto (chave perdida ou dado adulterado). */
 export function open(sealed) {
   if (!isSealed(sealed)) return null;
-  try {
-    const raw = Buffer.from(sealed.slice(PREFIX.length), 'base64url');
-    const d = createDecipheriv('aes-256-gcm', key(), raw.subarray(0, 12));
-    d.setAuthTag(raw.subarray(12, 28));
-    return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
-  } catch { return null; }
+  const [, version, rest] = /^enc([12]):(.*)$/s.exec(sealed), kid = version === '2' ? rest.slice(0, 8) : null;
+  const tag = kid ? `enc2:${kid}:` : '', raw = Buffer.from(kid ? rest.slice(9) : rest, 'base64url');
+  for (const k of keys()) {
+    if (kid && k.kid !== kid) continue;
+    try { return decrypt(k, raw, tag).toString('utf8'); } catch { /* outra chave, ou adulterado */ }
+  }
+  return null;
+}
+
+/** Ao iniciar: passa para a chave atual o que estava em formato ou chave antigos, e recusa seguir em silêncio com a chave errada. */
+export function checkVault(db, tx) {
+  const current = `enc2:${keys()[0].kid}:`;
+  let moved = 0, lost = 0;
+  tx(() => {
+    for (const col of SEALED_COLUMNS) for (const { id, value } of db.prepare(`SELECT id, ${col} AS value FROM users WHERE ${col} IS NOT NULL`).all()) {
+      const plain = open(value);
+      if (plain === null) lost++;
+      else if (!value.startsWith(current)) { db.prepare(`UPDATE users SET ${col} = ? WHERE id = ?`).run(seal(plain), id); moved++; }
+    }
+  });
+  if (moved) log.info('vault.rotated', { values: moved, kid: keys()[0].kid });
+  if (!lost) return;
+  log[config.production ? 'error' : 'warn']('vault.unreadable', { values: lost });
+  if (config.production && !config.acceptLostKey) {
+    throw new Error(`${lost} segredo(s) do banco não abrem com a TOKEN_ENCRYPTION_KEY atual. Confira se a chave é a deste banco ou, depois de uma troca, inclua a anterior em TOKEN_ENCRYPTION_KEYS_OLD. Se ela foi mesmo perdida, inicie uma vez com ACCEPT_LOST_KEY=true: cada pessoa terá de reconectar o Google Agenda e refazer a verificação em duas etapas.`);
+  }
 }
