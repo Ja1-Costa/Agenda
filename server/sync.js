@@ -45,12 +45,14 @@ export function scheduleDelete(b) {
 
 /** Reconectou a agenda: acerta os próximos horários, inclusive o que foi remarcado ou cancelado enquanto estava desconectada. */
 export function requeueFor(userId) {
-  // Depois de restaurar, nada é enviado antes de comparar com o que já está no Google: poderia desfazer uma mudança ou recriar um cancelado
-  if (needsReconcile(userId)) { reconcileSoon(userId); return; }
   const now = Date.now();
   const pro = db.prepare('SELECT pro_id FROM staff WHERE user_id = ? AND active = 1').get(userId)?.pro_id;
   const rows = db.prepare("SELECT * FROM bookings WHERE establishment_id = ? AND status IN ('confirmed', 'cancelled') AND start > ? AND (pro_id = ? OR client_id = ?)").all(EST, now, pro || '', userId);
-  for (const b of rows) {
+  // O que veio de um backup nunca é enviado por reconectar: na agenda do colaborador, é comparado de novo; na do cliente, não há
+  // como saber se foi cancelado depois do backup. Enviar poderia desfazer uma mudança ou recriar um cancelado.
+  const restoredAt = Number(db.prepare("SELECT value FROM instance WHERE key = 'restored_at'").get()?.value) || 0;
+  if (needsReconcile(userId) || rows.some((b) => b.pro_id === pro && b.created_at < restoredAt)) reconcileSoon(userId);
+  for (const b of rows.filter((x) => x.created_at >= restoredAt)) {
     const target = b.pro_id === pro ? 'pro' : 'client', event = b[column[target]];
     if (b.status === 'confirmed') enqueue(b.id, target, 'upsert', userId);
     else if (event) enqueue(b.id, target, 'delete', userId, event);
@@ -86,6 +88,7 @@ async function run(job) {
   if (job.target === 'pro' && proUser(b.pro_id)?.id !== user.id) return; // mudou de colaborador: não é mais desta agenda
   const id = b[col] || eventId(b.id, job.target, user.id);
   await upsertEvent(user, id, eventBody(b, job.target === 'client'));
+  if (job.target === 'pro') db.prepare('DELETE FROM restore_items WHERE booking_id = ? AND user_id = ?').run(b.id, user.id);
   db.prepare(`UPDATE bookings SET ${col} = ? WHERE id = ? AND pro_id = ?`).run(id, b.id, b.pro_id); // pode ter mudado de colaborador durante o envio
   if (job.target === 'pro') await checkConflict(b.id).catch((err) => log.warn('google.conflict_check', { booking: b.id, message: err.message })); // a conferência periódica repete
 }

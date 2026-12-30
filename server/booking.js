@@ -96,7 +96,7 @@ async function externalBusy(pro, from, to, opts) {
 
 /** Situação de cada horário: free | busy | held (outra pessoa finalizando) | mine. */
 async function slotMap(pro, svc, from, to, viewerId, moving = null) {
-  const { list: external, unknown } = await externalBusy(pro, +from, +to);
+  const { list: seen, unknown } = await externalBusy(pro, +from, +to), external = seen.filter((e) => !moving || e.booking !== moving.id);
   const units = new Map(db.prepare('SELECT unit, kind, owner, ref, expires_at FROM slot_units WHERE pro_id = ? AND unit >= ? AND unit < ?')
     .all(pro.id, Math.floor(+from / UNIT_MS), Math.ceil(+to / UNIT_MS)).filter((u) => u.ref !== moving?.id && (u.kind !== 'hold' || u.expires_at > Date.now())).map((u) => [u.unit, u]));
   const minStart = Date.now() + config.minNoticeMin * MIN;
@@ -157,10 +157,11 @@ export function anyBookable({ services, pros }) {
 }
 
 /** Consulta o Google na hora, sem usar resposta guardada. Compromisso encontrado impede; falta de resposta só quando `strict` (equipe). */
-async function assertNoExternal(pro, start, end, { strict = '' } = {}) {
+async function assertNoExternal(pro, start, end, { strict = '', moving = null } = {}) {
   const day = startOfDay(new Date(start));
   const { list, unknown } = await externalBusy(pro, +day, +addDays(day, 1), { fresh: true });
-  if (list.some((e) => overlaps(start, end, e.start, e.end))) throw new HttpError(409, 'O profissional tem outro compromisso neste horário. Escolha outro, por favor.', { code: 'slot_taken' });
+  // O evento do próprio atendimento não impede remarcá-lo, nem para o horário em que o Google já o mostra
+  if (list.some((e) => (!moving || e.booking !== moving) && overlaps(start, end, e.start, e.end))) throw new HttpError(409, 'O profissional tem outro compromisso neste horário. Escolha outro, por favor.', { code: 'slot_taken' });
   if (unknown && strict) throw new HttpError(409, strict, { code: 'external_unknown' });
 }
 
@@ -196,7 +197,7 @@ export async function createHold(user, body) {
     const slot = (candidateSlots(p, svc, day, { minStart }) || []).find((s) => s.start === f.start);
     if (!slot) continue;
     try {
-      await assertNoExternal(p, slot.start, slot.end);
+      await assertNoExternal(p, slot.start, slot.end, { moving: old?.id });
       return insertHold(user, p, svc, slot, { old, ref: f.ref });
     } catch (err) {
       if (!(err instanceof HttpError) || !['slot_taken', 'unavailable'].includes(err.code)) throw err;
@@ -262,7 +263,7 @@ export async function confirmHold(user, body) {
     const stretch = pending.deadline < Date.now() + 60_000;
     if (stretch) setExpiry(Math.min(Date.now(), pending.deadline) + 60_000);
     const pro = getPro(EST, pending.pro_id);
-    try { if (pro) await assertNoExternal(pro, pending.start, pending.end); } catch (err) {
+    try { if (pro) await assertNoExternal(pro, pending.start, pending.end, { moving: pending.reschedule_of }); } catch (err) {
       if (err.code === 'slot_taken') release(pending); else if (stretch) setExpiry(pending.deadline);
       throw err;
     }
@@ -437,7 +438,8 @@ function staffSlot(pro, svc, start) {
 }
 
 /** A equipe pode seguir sem a resposta do Google, mas só decidindo isso de forma explícita. O que já passou não depende dele. */
-const staffExternal = (pro, slot, skip) => (slot.end < Date.now() ? null : assertNoExternal(pro, slot.start, slot.end, {
+const staffExternal = (pro, slot, skip, moving = null) => (slot.end < Date.now() ? null : assertNoExternal(pro, slot.start, slot.end, {
+  moving,
   strict: skip === true ? '' : `O Google não respondeu, e não dá para saber se ${pro.name.split(' ')[0]} tem outro compromisso neste horário.`,
 }));
 
@@ -489,7 +491,7 @@ export async function staffReschedule(ctx, id, body) {
   const { pro, svc } = loadPair(f.proId || b.pro_id, b.service_id, { moving: b });
   checkPro(ctx, pro.id);
   const slot = staffSlot(pro, svc, f.start);
-  await staffExternal(pro, slot, f.skipExternal);
+  await staffExternal(pro, slot, f.skipExternal, b.id);
   try {
     tx(() => {
       const now = db.prepare('SELECT status, start, pro_id FROM bookings WHERE id = ?').get(b.id);
@@ -619,7 +621,7 @@ export async function staffSlots(ctx, q) {
   const slots = candidateSlots(pro, svc, day, { minStart: Date.now() - 7 * 86400_000 });
   const taken = new Set(db.prepare("SELECT unit FROM slot_units WHERE pro_id = ? AND unit >= ? AND unit < ? AND ref <> ? AND (kind <> 'hold' OR expires_at > ?)")
     .all(pro.id, Math.floor(+day / UNIT_MS), Math.ceil(+addDays(day, 1) / UNIT_MS), q.get('ignore') || '', Date.now()).map((u) => u.unit));
-  const { list: ext, unknown } = await externalBusy(pro, +day, +addDays(day, 1));
+  const { list, unknown } = await externalBusy(pro, +day, +addDays(day, 1)), ext = list.filter((e) => !moving || e.booking !== moving.id);
   return {
     date: dayKey(day), closed: !slots, unverified: unknown,
     slots: (slots || []).map((s) => ({ time: s.time, start: s.start, free: !unitsOf(s.start, s.end).some((u) => taken.has(u)) && !ext.some((e) => overlaps(s.start, s.end, e.start, e.end)) })),

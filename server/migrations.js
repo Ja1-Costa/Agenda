@@ -148,6 +148,10 @@ export const MIGRATIONS = [
     sql: `
   -- Último contato comercial de cada número, trazido do banco substituído em uma restauração: a carência não volta no tempo
   CREATE TABLE contact_carry (phone_e164 TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
+  -- De qual atendimento é o evento visto no Google: um atendimento não entra em conflito com ele mesmo
+  ALTER TABLE external_busy ADD COLUMN booking_id TEXT;
+  -- Sessões encerradas por uma restauração (só o hash), para explicar a quem voltar por que precisa entrar de novo
+  CREATE TABLE restored_sessions (token_hash TEXT PRIMARY KEY) WITHOUT ROWID;
   -- Conferência com o Google Agenda depois de restaurar: uma linha por agenda, até a consulta dar certo
   CREATE TABLE reconcile_state (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, pro_id TEXT NOT NULL REFERENCES professionals(id) ON DELETE CASCADE,

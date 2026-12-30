@@ -1,6 +1,6 @@
 {
   "name": "agenda",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "private": true,
   "description": "Plataforma de agendamento e gestão para estabelecimentos prestadores de serviços",
   "type": "module",

@@ -73,6 +73,7 @@ export async function startFakeGoogle() {
     if (!grant.scope.split(' ').includes(CALENDAR)) return [403, { error: { code: 403, status: 'PERMISSION_DENIED', errors: [{ reason: 'insufficientPermissions' }] } }];
     if (!g.calendars.has(grant.user.sub)) g.calendars.set(grant.user.sub, new Map());
     const cal = g.calendars.get(grant.user.sub), id = decodeURIComponent(path.split('/')[5] || '');
+    if (req.method === 'GET' && id) return cal.has(id) ? [200, { id, ...cal.get(id) }] : [404, { error: { errors: [{ reason: 'notFound' }] } }];
     if (req.method === 'GET') return [200, { items: [...cal.values()] }];
     if (req.method === 'POST') {
       if (!/^[a-v0-9]{5,1024}$/.test(body.id)) return [400, { error: { errors: [{ reason: 'invalid' }] } }];

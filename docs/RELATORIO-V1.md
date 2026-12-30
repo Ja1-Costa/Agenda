@@ -1,5 +1,7 @@
 # Relatório da V1.0 (1.0.0-rc.1)
 
+> Este é o relatório da primeira candidata. O da segunda, com a estabilização da restauração, está em [RELATORIO-V1-RC2.md](RELATORIO-V1-RC2.md).
+
 Base: `versao-comercial` (8e8b02d). Branch: `estabilizacao-v1`.
 
 ## Resumo

@@ -41,6 +41,6 @@ Autorização, recusa e carência são conferidas ao preparar **e de novo** ao a
 
 ## Preferência da pessoa
 
-Quem recusou não recebe convite nem lembrete, mesmo depois da carência. A recusa fica com o número: um cadastro refeito já nasce com ela. Só sai quando alguém registra, em *Editar cliente*, que a pessoa passou a aceitar; a mudança fica na auditoria. Com *Convidar só quem autorizou* ligado (padrão), falta de autorização também impede o convite.
+Quem recusou não recebe convite nem lembrete, mesmo depois da carência. A recusa fica com o número: um cadastro refeito já nasce com ela. Só sai quando alguém registra, em *Editar cliente*, que a pessoa passou a aceitar; a mudança fica na auditoria. Restaurar um backup não a desfaz. Com *Convidar só quem autorizou* ligado (padrão), falta de autorização também impede o convite.
 
 O botão *WhatsApp* dentro de um atendimento confirmado abre uma conversa em branco para tratar daquele horário (atraso, imprevisto). Não é convite, não passa pela carência e some quando o atendimento termina ou é cancelado.

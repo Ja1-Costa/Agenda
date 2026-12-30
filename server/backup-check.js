@@ -27,20 +27,24 @@ function shape(db) {
 /* Cada regra: [o que a pessoa entende, consulta que lista as violações]. Só entra o que impediria o uso ou quebraria uma garantia. */
 const int = (t, ...cols) => cols.map((c) => `SELECT '${t}' FROM ${t} WHERE typeof(${c}) <> 'integer'`).join(' UNION ALL ');
 const blank = (t, c) => `SELECT 1 FROM ${t} WHERE ${c} IS NULL OR trim(${c}) = ''`;
+const inside = (t) => `u.pro_id = ${t}.pro_id AND u.unit * ${UNIT} < ${t}.end AND (u.unit + 1) * ${UNIT} > ${t}.start`;
+const missing = (t, kind) => `(SELECT COUNT(*) FROM slot_units u WHERE u.ref = ${t}.id AND u.kind = '${kind}' AND ${inside(t)}) <> (${t}.end + ${UNIT - 1}) / ${UNIT} - ${t}.start / ${UNIT}`;
 const RULES = [
   ['datas ausentes ou inválidas', [int('bookings', 'start', 'end', 'created_at'), int('blocks', 'start', 'end'), int('clients', 'created_at')].join(' UNION ALL ')],
   ['atendimentos que terminam antes de começar', 'SELECT 1 FROM bookings WHERE end <= start UNION ALL SELECT 1 FROM blocks WHERE end <= start'],
-  ['valores financeiros inválidos', "SELECT 1 FROM bookings WHERE typeof(price) NOT IN ('integer','real') OR price < 0 OR commission_value < 0 OR commission_pct < 0 OR commission_pct > 100 UNION ALL SELECT 1 FROM services WHERE price < 0"],
+  ['valores financeiros inválidos', "SELECT 1 FROM bookings WHERE typeof(price) NOT IN ('integer','real') OR price < 0 OR commission_value < 0 OR commission_pct < 0 OR commission_pct > 100 OR typeof(commission_value) NOT IN ('integer','real','null') OR typeof(commission_pct) NOT IN ('integer','real','null') UNION ALL SELECT 1 FROM services WHERE price < 0"],
   ['nomes obrigatórios em branco', [blank('clients', 'name'), blank('services', 'name'), blank('professionals', 'name'), blank('bookings', 'client_name'), blank('bookings', 'service_name'), blank('establishments', 'name')].join(' UNION ALL ')],
   ['atendimentos ligados a cadastros que não existem', `SELECT 1 FROM bookings b WHERE NOT EXISTS (SELECT 1 FROM professionals p WHERE p.id = b.pro_id AND p.establishment_id = b.establishment_id)
     OR NOT EXISTS (SELECT 1 FROM services s WHERE s.id = b.service_id AND s.establishment_id = b.establishment_id) OR (b.customer_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.id = b.customer_id AND c.establishment_id = b.establishment_id))`],
   ['registros de um estabelecimento que não está no arquivo', ['bookings', 'clients', 'professionals', 'services', 'staff', 'settings', 'crm_interactions', 'blocks', 'media'].map((t) => `SELECT 1 FROM ${t} x WHERE NOT EXISTS (SELECT 1 FROM establishments e WHERE e.id = x.establishment_id)`).join(' UNION ALL ')],
   ['contatos do CRM sem cliente', 'SELECT 1 FROM crm_interactions i WHERE NOT EXISTS (SELECT 1 FROM clients c WHERE c.id = i.client_id)'],
   ['atendimentos sobrepostos do mesmo profissional', "SELECT 1 FROM (SELECT start, MAX(end) OVER (PARTITION BY pro_id ORDER BY start, end ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS before FROM bookings WHERE status = 'confirmed') WHERE before > start"],
-  ['atendimentos confirmados sem o horário reservado', `SELECT 1 FROM bookings b WHERE b.status = 'confirmed' AND (SELECT COUNT(*) FROM slot_units u WHERE u.ref = b.id AND u.kind = 'booking' AND u.pro_id = b.pro_id AND u.unit * ${UNIT} < b.end AND (u.unit + 1) * ${UNIT} > b.start)
-    <> (b.end + ${UNIT - 1}) / ${UNIT} - b.start / ${UNIT}`],
-  ['horários reservados sem motivo', "SELECT 1 FROM slot_units u WHERE (u.kind = 'booking' AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.id = u.ref AND b.status <> 'cancelled')) OR (u.kind = 'block' AND NOT EXISTS (SELECT 1 FROM blocks k WHERE k.id = u.ref))"],
-  ['cadastros com informações ilegíveis', "SELECT 1 FROM settings WHERE NOT json_valid(value) UNION ALL SELECT 1 FROM professionals WHERE NOT json_valid(hours) OR NOT json_valid(breaks) UNION ALL SELECT 1 FROM waitlist WHERE NOT json_valid(weekdays) UNION ALL SELECT 1 FROM staff WHERE NOT json_valid(perms_add) OR NOT json_valid(perms_remove)"],
+  ['atendimentos confirmados sem o horário reservado', `SELECT 1 FROM bookings b WHERE b.status = 'confirmed' AND ${missing('b', 'booking')}`],
+  ['bloqueios sem o horário reservado', `SELECT 1 FROM blocks b WHERE ${missing('b', 'block')}`],
+  ['horários reservados sem motivo', `SELECT 1 FROM slot_units u WHERE (u.kind = 'booking' AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.id = u.ref AND b.status <> 'cancelled' AND ${inside('b')}))
+    OR (u.kind = 'block' AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.id = u.ref AND ${inside('b')})) OR (u.kind = 'hold' AND NOT EXISTS (SELECT 1 FROM holds h WHERE h.id = u.ref))`],
+  ['lista de espera de um serviço que não existe', 'SELECT 1 FROM waitlist w WHERE NOT EXISTS (SELECT 1 FROM services s WHERE s.id = w.service_id)'],
+  ['cadastros com informações ilegíveis', "SELECT 1 FROM settings WHERE NOT json_valid(value) UNION ALL SELECT 1 FROM settings WHERE key = 'app' AND json_valid(value) AND json_type(value) <> 'object' UNION ALL SELECT 1 FROM professionals WHERE NOT json_valid(hours) OR NOT json_valid(breaks) OR CASE WHEN json_valid(hours) THEN json_type(hours) <> 'object' END OR CASE WHEN json_valid(breaks) THEN json_type(breaks) <> 'array' END UNION ALL SELECT 1 FROM waitlist WHERE NOT json_valid(weekdays) UNION ALL SELECT 1 FROM staff WHERE NOT json_valid(perms_add) OR NOT json_valid(perms_remove)"],
   ['segredos sem proteção', "SELECT 1 FROM users WHERE refresh_token NOT LIKE 'enc_:%' OR access_token NOT LIKE 'enc_:%' OR totp_secret NOT LIKE 'enc_:%'"],
 ];
 
@@ -76,6 +80,7 @@ export function inspect(file, { full = true } = {}) {
     if (full && version === SCHEMA_VERSION) {
       for (const [what, sql] of RULES) { const n = db.prepare(`SELECT COUNT(*) AS n FROM (${sql})`).get().n; if (n) throw new Problem(`Dados inconsistentes: ${what} (${n})`); }
       for (const o of owners) if (!db.prepare("SELECT 1 FROM settings WHERE establishment_id = ? AND key = 'app' AND json_extract(value, '$.name') <> ''").get(o.id)) throw new Problem('Faltam as configurações da empresa');
+      if (!db.prepare("SELECT 1 FROM staff WHERE role = 'owner' AND active = 1").get()) throw new Problem('Não há proprietário ativo: ninguém poderia autorizar a restauração nem entrar para administrar');
       if (!db.prepare("SELECT 1 FROM instance WHERE key = 'id' AND value <> ''").get()) throw new Problem('O arquivo não diz a qual empresa pertence');
     }
     const kv = (k) => (now.has('instance') ? db.prepare('SELECT value FROM instance WHERE key = ?').get(k)?.value : null) || null;

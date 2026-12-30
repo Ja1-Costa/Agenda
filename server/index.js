@@ -3,7 +3,6 @@ import * as alerts from './alerts.js';
 import { config } from './config.js';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { rmSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -328,6 +327,7 @@ const server = createServer((req, res) => {
   }).catch((err) => { log.error('http.unhandled', { message: err.message }); res.destroy(); }));
   res.on('finish', () => log.debug('http', { method: req.method, path: req.url.split('?')[0], status: res.statusCode, ms: Date.now() - started }));
 });
+server.on('error', (err) => { log.error('server.listen_failed', { code: err.code, port: config.port }); process.exit(1); });
 server.on('clientError', (err, socket) => { if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); });
 process.on('unhandledRejection', (err) => log.error('process.unhandled_rejection', { message: err?.message || String(err) }));
 
@@ -344,15 +344,13 @@ sync.kick();
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     log.info('server.stop', { signal });
-    const close = () => { try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); rmSync(pidFile, { force: true }); } catch { /* já fechado */ } process.exit(0); };
+    const close = () => { try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } catch { /* já fechado */ } process.exit(0); };
     server.close(close);
     server.closeAllConnections?.();
     setTimeout(close, 3000).unref();
   });
 }
 
-// Quem restaura um backup precisa saber se este banco está em uso
-const pidFile = `${config.dbFile}.pid`;
 server.listen(config.port, () => {
   log.info('server.start', { mode: config.demoMode ? 'demo' : config.production ? 'production' : 'development', node: process.version, schema: db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get().v });
   console.log(`Agenda no ar\n  Agendamento: ${config.publicOrigin}/\n  Gestão:      ${config.adminOrigin}/admin/`);

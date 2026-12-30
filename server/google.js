@@ -160,13 +160,23 @@ export async function deleteEvent(user, id) {
   }
 }
 
-/** Evento criado por ESTA instância: o horário já está no banco. O de outro estabelecimento onde a pessoa trabalha é compromisso externo. */
-const ours = (ev) => {
-  const p = ev.extendedProperties?.private;
-  if (!p?.bookingId || !db.prepare('SELECT 1 FROM bookings WHERE id = ?').get(p.bookingId)) return false;
-  // Restauração: o evento está em outro horário e ninguém decidiu qual vale. Até lá, o horário do Google também fica ocupado.
-  return !db.prepare("SELECT 1 FROM restore_items WHERE booking_id = ? AND kind = 'changed' AND event_id = ?").get(p.bookingId, ev.id || '');
+const when = (ev) => ({ start: Date.parse(ev.start.dateTime || `${ev.start.date}T00:00:00`), end: Date.parse(ev.end.dateTime || `${ev.end.date}T00:00:00`) });
+/**
+ * O evento é o espelho exato de um atendimento daqui? Só então o banco já cuida do horário. Se está em outro horário, em outra
+ * agenda ou é de um atendimento cancelado, ele ocupa como qualquer compromisso. Com uma operação na fila, a diferença é passageira.
+ */
+const mirrors = (ev, userId) => {
+  const id = ev.extendedProperties?.private?.bookingId, b = id && db.prepare("SELECT b.start, b.end, b.status, s.user_id AS owner FROM bookings b LEFT JOIN staff s ON s.pro_id = b.pro_id AND s.active = 1 WHERE b.id = ?").get(id);
+  if (!b) return false;
+  if (db.prepare('SELECT 1 FROM sync_jobs WHERE booking_id = ? AND user_id = ?').get(id, userId)) return true;
+  const t = when(ev);
+  return b.status !== 'cancelled' && b.owner === userId && b.start === t.start && b.end === t.end;
 };
+const parseApp = (ev) => { const p = ev.extendedProperties?.private; return { id: ev.id, bookingId: p?.bookingId || null, instance: p?.instance || null, summary: p?.instance === INSTANCE_ID ? String(ev.summary || '').slice(0, 200) : null, ...when(ev) }; };
+/** Um evento pelo identificador: { gone: true } se foi apagado lá, null se nunca existiu. */
+export async function appEvent(user, id) {
+  try { const ev = await calendar(user, 'GET', `${EVENTS}/${encodeURIComponent(id)}`); return ev?.status === 'cancelled' ? { gone: true } : parseApp(ev); } catch (err) { if (err.status === 404) return null; if (err.status === 410) return { gone: true }; throw err; }
+}
 
 /** Eventos criados por este sistema na agenda da pessoa, de `from` em diante. Só leitura. */
 export async function appEvents(user, from) {
@@ -177,7 +187,7 @@ export async function appEvents(user, from) {
     for (const ev of data?.items || []) {
       const p = ev.extendedProperties?.private;
       if (ev.status === 'cancelled' || p?.app !== 'agenda' || !p.bookingId || !ev.start || !ev.end) continue;
-      out.push({ id: ev.id, bookingId: p.bookingId, instance: p.instance || null, summary: p.instance === INSTANCE_ID ? String(ev.summary || '').slice(0, 200) : null, start: Date.parse(ev.start.dateTime || `${ev.start.date}T00:00:00`), end: Date.parse(ev.end.dateTime || `${ev.end.date}T00:00:00`) });
+      out.push(parseApp(ev));
     }
     pageToken = data?.nextPageToken;
   } while (pageToken);
@@ -188,12 +198,12 @@ export async function appEvents(user, from) {
    Leitura fresca ou com falha descarta o que estava guardado da pessoa: lista velha não passa por atual. */
 const busyCache = new Map();
 /** O que já se conhecia da agenda externa. Com o Google fora do ar, serve só para BLOQUEAR, nunca para liberar. Sobrevive a reinícios. */
-export const knownBusy = (user, from, to) => (user ? db.prepare('SELECT start, end FROM external_busy WHERE user_id = ? AND start < ? AND end > ?').all(user.id, to, from) : []);
+export const knownBusy = (user, from, to) => (user ? db.prepare('SELECT start, end, booking_id AS booking FROM external_busy WHERE user_id = ? AND start < ? AND end > ?').all(user.id, to, from) : []);
 function remember(userId, from, to, list) {
   tx(() => {
     db.prepare('DELETE FROM external_busy WHERE user_id = ? AND ((start < ? AND end > ?) OR end < ?)').run(userId, to, from, Date.now() - 86400_000);
-    const add = db.prepare('INSERT INTO external_busy (user_id, start, end, seen_at) VALUES (?,?,?,?)');
-    for (const e of list) add.run(userId, e.start, e.end, Date.now());
+    const add = db.prepare('INSERT INTO external_busy (user_id, start, end, seen_at, booking_id) VALUES (?,?,?,?,?)');
+    for (const e of list) add.run(userId, e.start, e.end, Date.now(), e.booking || null);
   });
 }
 const forget = (userId) => { for (const k of busyCache.keys()) if (k.startsWith(`${userId}:`)) busyCache.delete(k); };
@@ -219,11 +229,8 @@ export async function busyIntervals(user, from, to, { fresh = false } = {}) {
   const list = items
     .filter((ev) => ev.status !== 'cancelled' && ev.transparency !== 'transparent' && ev.start && ev.end)
     .filter((ev) => !ev.attendees?.some((a) => a.self && a.responseStatus === 'declined')) // convite recusado não ocupa ninguém
-    .filter((ev) => !ours(ev))
-    .map((ev) => ({
-      start: Date.parse(ev.start.dateTime || `${ev.start.date}T00:00:00`),
-      end: Date.parse(ev.end.dateTime || `${ev.end.date}T00:00:00`),
-    }));
+    .filter((ev) => !mirrors(ev, user.id))
+    .map((ev) => ({ ...when(ev), booking: ev.extendedProperties?.private?.bookingId || null }));
   if (busyCache.size > 500) busyCache.clear();
   remember(user.id, from, to, list);
   busyCache.set(key, { at: Date.now(), list });

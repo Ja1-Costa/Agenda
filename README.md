@@ -11,7 +11,7 @@ Categorias, serviços, produtos, preços, colaboradores, nome, logotipo, cor e t
 
 ## Começar
 
-Requer Node 22.13 ou mais novo. Não há dependências para instalar. **Versão 1.0.0-rc.1, candidata à homologação**, na branch `estabilizacao-v1`:
+Requer Node 22.13 ou mais novo. Não há dependências para instalar. **Versão 1.0.0-rc.2, candidata à homologação**, na branch `estabilizacao-v1`:
 
 ```bash
 git clone --branch estabilizacao-v1 https://github.com/Ja1-Costa/Agenda.git
@@ -32,7 +32,7 @@ Para **apresentar com dados fictícios**, sem Google e sem senha, rode `npm run 
 | [Regras do CRM](docs/CRM.md) | Retorno, carência, contatos |
 | [Arquitetura](docs/ARQUITETURA.md) | Partes do sistema e decisões |
 | [Homologação](docs/HOMOLOGACAO.md) | Checklist antes do piloto |
-| [Relatório da V1.0](docs/RELATORIO-V1.md) | O que mudou, testes e parecer |
+| [Relatório da V1.0](docs/RELATORIO-V1-RC2.md) | Causas, correções, testes e parecer ([rc.1](docs/RELATORIO-V1.md)) |
 | [Apresentação](docs/DEMONSTRACAO.md) | Roteiro com dados fictícios |
 
 ## Agendamento
@@ -73,6 +73,7 @@ Claro, escuro ou automático, em **Perfil** (Agendamento, mesmo sem login) e em 
 npm run backup                                 # com o servidor ligado
 npm run backup:verify -- caminho/copia.db      # confere sem alterar nada
 npm run restore -- caminho/copia.db --to novo.db   # restaura à parte
+npm run restore -- caminho/copia.db --replace --admin dono@exemplo.com   # troca o banco, com o servidor parado
 ```
 
 ## Estrutura

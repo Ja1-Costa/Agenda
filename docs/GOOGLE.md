@@ -61,7 +61,22 @@ A agenda interna é a fonte principal. Uma falha nunca cancela, remarca nem impe
 - Atendimentos marcados são comparados com o Google a cada 10 minutos (`CONFLICT_CHECK_SECONDS`).
 - O sistema guarda só o início e o fim dos compromissos pessoais, nunca o título, e nunca os altera.
 
-**Limite da garantia.** Entre agendamentos do sistema, dois clientes nunca ficam com o mesmo horário: o banco impede. Com o Google não há essa garantia, porque são dois sistemas sem transação em comum. O que escapar no segundo da confirmação, ou durante uma falha, vira alerta de conflito.
+### Depois de restaurar um backup
+
+Antes de enviar qualquer coisa, o sistema consulta a agenda de cada colaborador e compara pelos identificadores dos eventos:
+
+| O que encontra | O que faz |
+|---|---|
+| Evento no mesmo horário | Religa ao atendimento, sem criar outro |
+| Evento em outro horário | Alerta. Os dois horários ficam bloqueados até alguém decidir |
+| Atendimento cujo evento foi apagado | Alerta: pode ter sido cancelado depois do backup. Não recria |
+| Atendimento que nunca chegou ao Google | Segue o envio normal |
+| Evento sem atendimento igual, inclusive na agenda de outro colaborador | Alerta: pode ter sido marcado ou mudado depois do backup. Não apaga, e o horário continua bloqueado |
+| Agenda fora do ar ou desconectada | Alerta, e tenta de novo |
+
+*Enviar ao Google* e *Já conferi* são decisões de quem administra a agenda. Remarcar no sistema para o horário que o Google mostra também resolve. Reconectar a agenda compara de novo, sem enviar. As agendas dos clientes não são alteradas: um atendimento recuperado não é enviado a elas.
+
+**Limite da garantia.** Entre agendamentos do sistema, dois clientes nunca ficam com o mesmo horário: o banco impede. Com o Google não há essa garantia, porque são dois sistemas sem transação em comum. O que escapar no segundo da confirmação, ou durante uma falha, vira alerta de conflito, e quem administra remarca se for o caso.
 
 ## Conferência com uma conta real
 

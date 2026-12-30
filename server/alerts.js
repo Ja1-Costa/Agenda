@@ -43,7 +43,7 @@ const TEXT = {
   removal: ['Atenção: horário antigo ainda no Google Agenda', 'O atendimento foi cancelado ou mudou de profissional aqui, mas ainda aparece em um Google Agenda. Vamos tentar removê-lo novamente.'],
   changed: ['Atenção: horário diferente no Google Agenda', 'Depois da restauração, este atendimento está em um horário aqui e em outro no Google Agenda. Nada foi alterado. Confira com o cliente qual é o certo: remarque aqui ou envie o horário do sistema ao Google.'],
   missing: ['Atenção: atendimento que não está no Google Agenda', 'Este atendimento foi recuperado do backup, mas não existe mais no Google Agenda. Ele pode ter sido cancelado depois da data do backup. Nada foi recriado. Confirme com o cliente antes de manter ou cancelar.'],
-  unmatched: ['Atenção: horário no Google que não está no sistema', 'Pode ser um atendimento marcado depois da data do backup. Nada foi criado nem apagado, e o horário continua bloqueado. Para agendar de novo aqui, apague antes o evento no Google Agenda da pessoa.'],
+  unmatched: ['Atenção: horário no Google que não está no sistema', 'Pode ser um atendimento marcado ou mudado depois da data do backup. Nada foi criado nem apagado, e o horário continua bloqueado. Para agendar de novo aqui, apague antes o evento no Google Agenda da pessoa.'],
   unchecked: ['Atenção: Google Agenda ainda não conferido', 'Depois da restauração, não foi possível comparar os atendimentos com o Google Agenda. Vamos tentar de novo. Enquanto isso, confira os próximos horários diretamente com o profissional.'],
   conflict: ['Atenção: possível conflito de horário', 'Foi identificado outro compromisso no Google Agenda durante o período deste atendimento. Confira sua disponibilidade e decida se deseja manter, remarcar ou cancelar o agendamento.'],
 };
@@ -97,6 +97,7 @@ export function resolveRestoreItem(ctx, body, send) {
     if (!s) throw new HttpError(404, 'Conferência não encontrada');
     if (f.action === 'ack') db.prepare('UPDATE reconcile_state SET acked_at = ? WHERE user_id = ?').run(now, s.user_id); else send.reconcile(s.user_id);
   } else {
+    if (f.action === 'retry') throw new HttpError(400, 'Escolha entre conferir e enviar ao Google');
     const x = db.prepare('SELECT * FROM restore_items WHERE id = ?').get(f.itemId), b = x?.booking_id && db.prepare("SELECT * FROM bookings WHERE id = ? AND status = 'confirmed'").get(x.booking_id);
     if (!x) throw new HttpError(404, 'Este aviso já foi resolvido');
     if (f.action === 'ack') db.prepare('UPDATE restore_items SET acked_at = ?, acked_by = ? WHERE id = ?').run(now, ctx.user.id, x.id);
@@ -114,7 +115,7 @@ function clearConflict(id) {
   if (db.prepare('DELETE FROM agenda_conflicts WHERE booking_id = ?').run(id).changes) broadcast({ type: 'sync' });
 }
 function saveConflict(b, busy) {
-  const hits = busy.filter((e) => e.start < b.end && b.start < e.end).sort((x, y) => x.start - y.start || x.end - y.end), old = conflictOf(b);
+  const hits = busy.filter((e) => e.booking !== b.id && e.start < b.end && b.start < e.end).sort((x, y) => x.start - y.start || x.end - y.end), old = conflictOf(b);
   if (!hits.length) return clearConflict(b.id);
   const periods = [...new Set(hits.map((e) => `${e.start}-${e.end}`))].join(','); // todos, e não só o primeiro: um a mais também é novidade
   if (old?.periods === periods) return undefined;

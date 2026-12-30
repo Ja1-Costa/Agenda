@@ -103,7 +103,8 @@ test('estruturalmente válido, mas incoerente: cada defeito é encontrado, na co
   const good = await save();
   const one = "(SELECT id FROM bookings WHERE status = 'confirmed' ORDER BY start LIMIT 1)", two = "(SELECT id FROM bookings WHERE status = 'confirmed' ORDER BY start DESC LIMIT 1)";
   const defects = {
-    'horário sem reserva': 'DELETE FROM slot_units', 'horário reservado sem atendimento': "UPDATE bookings SET status = 'cancelled'", 'dois atendimentos no mesmo horário': `UPDATE bookings SET start = (SELECT start FROM bookings WHERE id = ${one}), end = (SELECT end FROM bookings WHERE id = ${one}) WHERE id = ${two}`,
+    'horário sem reserva': 'DELETE FROM slot_units', 'bloqueio sem horário': "INSERT INTO blocks (id, establishment_id, pro_id, start, end, created_at) SELECT 'blk', establishment_id, id, 1800000000000, 1800003600000, 1 FROM professionals LIMIT 1", 'bloco a mais': `INSERT INTO slot_units (pro_id, unit, kind, ref) SELECT pro_id, unit + 900, 'booking', ref FROM slot_units LIMIT 1`, 'ninguém para administrar': "UPDATE staff SET active = 0", 'expediente de outro tipo': "UPDATE professionals SET hours = '5'", 'comissão em texto': "UPDATE bookings SET commission_value = 'x'",
+    'horário reservado sem atendimento': "UPDATE bookings SET status = 'cancelled'", 'dois atendimentos no mesmo horário': `UPDATE bookings SET start = (SELECT start FROM bookings WHERE id = ${one}), end = (SELECT end FROM bookings WHERE id = ${one}) WHERE id = ${two}`,
     'fim antes do início': `UPDATE bookings SET end = start - 1 WHERE id = ${one}`, 'preço negativo': 'UPDATE bookings SET price = -5', 'preço em texto': "UPDATE bookings SET price = 'abc'", 'data em texto': `UPDATE bookings SET start = 'ontem' WHERE id = ${one}`, 'cliente sem nome': "UPDATE clients SET name = ' '",
     'atendimento sem profissional': `UPDATE bookings SET pro_id = 'nao-existe' WHERE id = ${one}`, 'atendimento sem cliente': `UPDATE bookings SET customer_id = 'nao-existe' WHERE id = ${one}`, 'dado de outra empresa': "UPDATE clients SET establishment_id = 'outra'",
     'expediente ilegível': "UPDATE professionals SET hours = 'xx'", 'configuração ilegível': "UPDATE settings SET value = '{' WHERE key = 'app'", 'sem configuração': "DELETE FROM settings WHERE key = 'app'", 'sem dono': "UPDATE establishments SET status = 'suspended'", 'sem identificação': "DELETE FROM instance WHERE key = 'id'",
@@ -259,4 +260,99 @@ test('depois de reconectar a agenda, a conferência acontece antes de qualquer e
   const leo = await enter(server, google, LEO, 'staff'); await linkCalendar(google, leo, { email: LEO, area: 'staff' });
   await until(async () => ok(await owner.get('/api/staff/alerts')).items.some((x) => x.variant === 'changed' && x.bookingId === bk.id), { what: 'divergência encontrada' });
   assert.notEqual(ev().start.dateTime, was, 'a mudança feita no Google não foi desfeita');
+});
+
+/* ═════ Achados da revisão adversarial ═════ */
+test('um segundo servidor no mesmo banco não sobe, não atrapalha o primeiro e não abre caminho para restaurar com ele no ar', async () => {
+  const file = await save(), second = await tryStart({ DB_FILE: server.dbFile });
+  assert.equal(second.started, false); assert.match(second.output, /já está em uso por outro servidor/);
+  const same = await tryStart({ DB_FILE: join(server.dir, 'porta.db'), PORT: String(server.port) }); assert.equal(same.started, false, 'porta ocupada');
+  const x = await cli(['restore', file, ...KEEP]); assert.equal(x.code, 1); assert.match(x.text, /servidor está usando/);
+  rmSync(`${server.dbFile}.pid`, { force: true }); // mesmo sem o registro do processo, a trava vale
+  assert.equal((await cli(['restore', file, ...KEEP])).code, 1);
+  assert.equal((await owner.get('/api/staff/clients')).status, 200);
+  server.log = '';
+});
+
+test('banco atual de versão anterior: recusa, carência e acesso retirado também são mantidos', async () => {
+  ok(await owner.post('/api/staff/access', { email: 'antigo@exemplo.com', role: 'manager' }));
+  const a = await client(), b = await client(), file = await save();
+  ok(await owner.patch(`/api/staff/clients/${a}`, { consent: 'denied', doNotContact: true })); ok(await owner.post('/api/staff/crm/contacts/register', { clientId: b }));
+  server.db((d) => d.exec("UPDATE staff SET active = 0 WHERE email = 'antigo@exemplo.com'"));
+  await server.halt();
+  // Volta o banco atual à estrutura da versão 5
+  const d = new DatabaseSync(server.dbFile); d.exec("PRAGMA foreign_keys = OFF; DROP TABLE contact_carry; DROP TABLE reconcile_state; DROP TABLE restore_items; DROP TABLE restored_sessions; ALTER TABLE external_busy DROP COLUMN booking_id; DELETE FROM instance WHERE key = 'id'; DELETE FROM schema_migrations WHERE version = 6"); d.close();
+  const x = await cli(['restore', file, ...KEEP]); assert.equal(x.code, 0, x.text); assert.match(x.text, /Mantidos do banco anterior/); assert.match(x.text, /Continuam sem acesso.*antigo@exemplo.com/);
+  await server.start(server.port); await login();
+  const go = async (id) => (await owner.post('/api/staff/crm/contacts', { clientId: id })).data.code;
+  assert.deepEqual([await go(a), await go(b)], ['blocked', 'resting']);
+  await assert.rejects(enter(server, google, 'antigo@exemplo.com', 'staff'), /falhou/);
+});
+
+test('backup feito por uma versão anterior, sem identificação da instância, é reconhecido pela empresa', async () => {
+  const file = await save(), d = new DatabaseSync(file); d.exec("PRAGMA foreign_keys = OFF; DROP TABLE contact_carry; DROP TABLE reconcile_state; DROP TABLE restore_items; DROP TABLE restored_sessions; ALTER TABLE external_busy DROP COLUMN booking_id; DELETE FROM instance WHERE key = 'id'; DELETE FROM schema_migrations WHERE version = 6"); d.close();
+  const id = server.db((q) => q.prepare("SELECT value FROM instance WHERE key = 'id'").get().value);
+  const x = await restore(file); assert.equal(x.code, 0, x.text);
+  assert.equal(server.db((q) => q.prepare("SELECT value FROM instance WHERE key = 'id'").get().value), id, 'a identificação da instância não muda');
+  await login();
+});
+
+test('quem ativou as duas etapas depois do backup continua precisando delas; desfazer uma restauração não corta quem entrou depois', async () => {
+  ok(await owner.post('/api/staff/access', { email: 'novo@exemplo.com', role: 'manager' }));
+  const file = await save();
+  await enter(server, google, 'novo@exemplo.com', 'staff'); // primeira entrada só depois do backup
+  ok(await owner.post('/api/staff/mfa/setup')); server.db((d) => d.exec(`UPDATE users SET totp_enabled = 1, totp_secret = (SELECT totp_secret FROM users WHERE email = '${OWNER_EMAIL}') WHERE email = 'novo@exemplo.com'`));
+  ok(await owner.post('/api/staff/access', { email: 'contratada@exemplo.com', role: 'receptionist' }));
+  const first = await restore(file); assert.equal(first.code, 0, first.text); await login();
+  const again = server.browser(); const { googleLogin } = await import('./helpers.js'); await googleLogin(google, again, { email: 'novo@exemplo.com', area: 'staff' });
+  assert.equal(ok(await again.get('/api/staff/me')).pending, 'mfa');
+  const kept = join(server.dir, readdirSync(server.dir).filter((f) => /antes-da-restauracao-[\dTZ-]+$/.test(f)).sort().at(-1));
+  const undo = await restore(kept); assert.equal(undo.code, 0, undo.text); assert.ok(!/contratada@/.test(undo.text)); await login();
+  await enter(server, google, 'contratada@exemplo.com', 'staff');
+});
+
+test('o aviso de sessão encerrada é só para quem a restauração desconectou, não para quem venceu por tempo', async () => {
+  const a = await enter(server, google, 'cortada@exemplo.com'), jar = [...a.jar], file = await save();
+  assert.equal((await restore(file)).code, 0); await login();
+  a.jar.clear(); for (const [k, v] of jar) a.jar.set(k, v); assert.match(ok(await a.get('/api/catalog')).notice, /Entre novamente/);
+  const c = await enter(server, google, 'vencida@exemplo.com'); server.db((d) => d.exec("UPDATE sessions SET expires_at = 1 WHERE kind = 'site'"));
+  assert.equal(ok(await c.get('/api/catalog')).notice, undefined);
+});
+
+test('equipe ilegível no banco atual não impede a restauração, e banco trocado à mão gera o mesmo aviso de conferência', async () => {
+  const file = await save(); await server.halt();
+  const d = new DatabaseSync(server.dbFile), page = d.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'staff'").get().rootpage, size = d.prepare('PRAGMA page_size').get().page_size; d.exec('PRAGMA wal_checkpoint(TRUNCATE)'); d.close();
+  const { openSync, writeSync, closeSync } = await import('node:fs'), fd = openSync(server.dbFile, 'r+'); writeSync(fd, Buffer.alloc(size, 7), 0, size, (page - 1) * size); closeSync(fd);
+  const x = await cli(['restore', file, ...KEEP]); assert.equal(x.code, 0, x.text); await server.start(server.port); await login();
+  await server.halt(); const older = join(server.dir, 'mais-antigo.db'); copyFileSync(server.dbFile, older); await server.start(server.port); await login(); await enter(server, google, 'mexeu@exemplo.com');
+  await server.halt(); copyFileSync(older, server.dbFile); await server.start(server.port); await login();
+  assert.match(ok(await owner.get('/api/staff/dashboard')).restored.text, /conferir/);
+});
+
+test('Google depois de restaurar: movido de pessoa ou de dia, remarcar para o horário do Google, reconectar e agendar no meio', async () => {
+  const LEOB = await enter(server, google, LEO, 'staff'); await linkCalendar(google, LEOB, { email: LEO, area: 'staff' }); const rafa = await enter(server, google, 'rafa@exemplo.com', 'staff'); await linkCalendar(google, rafa, { email: 'rafa@exemplo.com', area: 'staff' });
+  const b = await enter(server, google, 'viaja@exemplo.com'), mk = async (d, k = 0) => bookOnSite(b, r.leo, r.curto, (await laterSlots(b, r.leo, r.curto, d))[k]);
+  const all = () => ['leo', 'rafa'].flatMap((w) => [...(google.calendars.get(`sub-${w}@exemplo.com`)?.values() || [])]), ev = (id) => all().find((e) => e.extendedProperties?.private.bookingId === id && e.status !== 'cancelled');
+  const items = async () => ok(await owner.get('/api/staff/alerts')).items, take = (pro, start) => b.post('/api/holds', { proId: pro, serviceId: r.curto, start });
+  const [person, day, gone] = [await mk(16), await mk(17), await mk(18)]; await until(() => [person, day, gone].every((x) => ev(x.id)), { what: 'eventos' });
+  const file = await save(), late = (await laterSlots(b, r.leo, r.curto, 19))[4];
+  ok(await owner.post(`/api/staff/bookings/${person.id}/reschedule`, { proId: r.rafa, start: person.start })); ok(await owner.post(`/api/staff/bookings/${day.id}/reschedule`, { start: late })); ok(await b.del(`/api/bookings/${gone.id}`));
+  await until(() => !ev(gone.id) && Date.parse(ev(day.id).start.dateTime) === late && google.calendars.get('sub-rafa@exemplo.com') && [...google.calendars.get('sub-rafa@exemplo.com').values()].some((e) => e.extendedProperties?.private.bookingId === person.id && e.status !== 'cancelled') && server.db((d) => d.prepare('SELECT COUNT(*) AS n FROM sync_jobs').get().n) === 0, { what: 'mudanças no Google' });
+  assert.equal((await restore(file)).code, 0); await login(); b.jar.clear(); const { googleLogin } = await import('./helpers.js'); await googleLogin(google, b, { email: 'viaja@exemplo.com' });
+  const found = await until(async () => { const l = (await items()).filter((x) => x.kind === 'restore'), k = l.map((x) => x.variant); return k.includes('changed') && k.includes('missing') && k.includes('unmatched') && l; }, { what: 'divergências' });
+  assert.ok(found.some((x) => x.variant === 'unmatched' && x.proId === r.rafa), 'o atendimento que mudou de pessoa aparece na agenda de quem o tem');
+  assert.equal((await take(r.rafa, person.start)).data.code, 'slot_taken', 'e o horário continua protegido');
+  assert.equal((await take(r.leo, late)).data.code, 'slot_taken');
+  const writes = () => google.requests.filter((q) => q.path.startsWith('/calendar') && q.method !== 'GET').length, w0 = writes();
+  assert.equal((await owner.post('/api/staff/alerts/restore', { itemId: found[0].itemId, action: 'retry' })).status, 400);
+  const leo2 = await enter(server, google, LEO, 'staff'); await linkCalendar(google, leo2, { email: LEO, area: 'staff' }); await linkCalendar(google, b, { email: 'viaja@exemplo.com' });
+  await new Promise((f) => { setTimeout(f, 600); });
+  assert.equal(writes(), w0, 'reconectar não envia nada antes da decisão, nem na agenda do cliente'); assert.ok(!ev(gone.id));
+  // A decisão sugerida funciona: remarcar aqui para o horário que o Google mostra
+  ok(await owner.post(`/api/staff/bookings/${day.id}/reschedule`, { start: late }));
+  await until(async () => !(await items()).some((x) => x.bookingId === day.id), { what: 'resolvido, sem conflito consigo mesmo' });
+  // Agendado depois da restauração, com o Google fora do ar: segue o caminho normal, sem alarme falso
+  google.fail = { calendar: 503 }; server.db((d) => d.exec("UPDATE reconcile_state SET status = 'pending', next_at = 0"));
+  const fresh = await mk(22); google.reset(); await server.restart(); server.db((d) => d.exec('UPDATE sync_jobs SET next_at = 1')); await login(); ok(await owner.post(`/api/staff/bookings/${fresh.id}/sync`));
+  await until(() => ev(fresh.id), { what: 'evento novo' }); assert.ok(!(await items()).some((x) => x.bookingId === fresh.id && x.kind === 'restore'));
 });

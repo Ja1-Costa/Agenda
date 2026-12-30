@@ -13,6 +13,7 @@ Faça em um ambiente igual ao de produção, com banco próprio e vazio ([hosped
 - [ ] Backup diário agendado, cifrado e copiado para outra máquina; o Início não mostra aviso de backup
 - [ ] As duas chaves guardadas em um cofre de senhas, fora do servidor
 - [ ] Uma restauração isolada feita **com a cópia de produção** (`--to`)
+- [ ] Uma troca completa em homologação (`--replace --admin`): todos entram de novo, os avisos aparecem e as diferenças com o Google são listadas (*automatizado* com Google simulado)
 - [ ] O servidor volta sozinho depois de reiniciar a máquina
 
 ## Configuração, a partir do banco vazio (*automatizado*)

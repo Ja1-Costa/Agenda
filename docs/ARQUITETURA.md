@@ -17,7 +17,8 @@ Navegador da equipe  ──► admin-empresa.dominio  ┘        │
 | Google Agenda | `google.js`, `sync.js`, `alerts.js` | Chamadas, fila persistente, situação por atendimento, conflitos e alertas |
 | CRM | `clients.js`, `recurrence.js`, `contact-rules.js`, `crm.js` | Cadastro, retorno por serviço, carência, contatos |
 | Gestão | `catalog.js`, `stats.js`, `setup.js`, `media.js`, `audit.js` | Cadastros, indicadores, configuração inicial, imagens, auditoria |
-| Dados | `db.js`, `migrations.js`, `vault.js`, `keys.js`, `backup.js` | Banco, migrações, cifra, backup |
+| Dados | `db.js`, `migrate.js`, `migrations.js`, `vault.js`, `keys.js` | Banco, migrações, cifra |
+| Recuperação | `backup.js`, `backup-check.js`, `restore-guard.js`, `restored.js`, `reconcile.js`, `manual-backup.js` | Backup, conferência, troca segura, sessões, avisos, comparação com o Google |
 
 ## Decisões
 
@@ -50,3 +51,15 @@ Navegador da equipe  ──► admin-empresa.dominio  ┘        │
 
 - **Decisão:** tokens do Google e chaves de duas etapas são cifrados com AES-256-GCM e guardam a identificação da chave. Trocar a chave é informar a nova e a anterior: a conversão acontece ao iniciar.
 - **Impacto:** com a chave errada, a produção não inicia, em vez de perder os vínculos em silêncio. Tokens de sessão continuam guardados só como hash.
+
+### Um banco restaurado não traz de volta quem já saiu
+
+- **Problema:** sair apagava a sessão só no banco. Um backup anterior a trazia de volta, e o cookie antigo voltava a funcionar.
+- **Decisão:** cada entrada, saída ou revogação aumenta um contador, no banco e em um arquivo ao lado que não faz parte do backup. Ao iniciar, um banco atrás do arquivo perde todas as sessões. Além disso, o backup não leva sessões e a restauração as apaga.
+- **Impacto:** vale para qualquer caminho, inclusive copiar o arquivo à mão. Na primeira subida desta versão, todos entram de novo uma vez.
+
+### Restaurar é trabalho de servidor, não um botão
+
+- **Problema:** um botão no painel criaria, na internet, o comando mais perigoso do sistema.
+- **Decisão:** só pela linha de comando, com o usuário do servidor, um proprietário identificado e a empresa conferida. O painel mostra a situação e gera backups.
+- **Impacto:** o proprietário precisa de quem cuida do servidor para restaurar.
