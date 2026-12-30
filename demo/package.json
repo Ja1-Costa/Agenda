@@ -1,0 +1,20 @@
+{
+  "name": "teuritmo-demo",
+  "private": true,
+  "type": "module",
+  "description": "Demonstração do TeuRitmo no navegador, hospedada no Cloudflare Workers. Dados fictícios; não faz parte do produto.",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "build": "node build.mjs .. dist",
+    "dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "devDependencies": {
+    "@noble/ciphers": "1.2.1",
+    "@noble/hashes": "1.7.1",
+    "buffer": "6.0.3",
+    "esbuild": "0.25.0",
+    "sql.js": "1.13.0",
+    "wrangler": "4.177.0"
+  }
+}
