@@ -32,9 +32,9 @@ const more = {
 };
 
 const routes = {
-  inicio: { get view() { return can('dashboard.view') ? home : mine.today; }, label: 'Início', icon: 'home', bottom: true },
+  inicio: { get view() { return can('dashboard.view') ? home : mine.today; }, label: 'Início', icon: 'home', bottom: true, badge: 'alerts' },
   agenda: { view: agenda, label: 'Agenda', icon: 'calendar', bottom: true },
-  crm: { view: crm, label: 'CRM', icon: 'whatsapp', bottom: true, badge: true, show: has('crm.use') },
+  crm: { view: crm, label: 'CRM', icon: 'whatsapp', bottom: true, badge: 'crm', show: has('crm.use') },
   financeiro: { view: finance, label: 'Financeiro', icon: 'chart', show: has('finance.view') },
   comissoes: { get view() { return can('finance.view') ? commissions : mine.commissions; }, label: 'Comissões', icon: 'percent', show: () => can('finance.view') || own(), bottom: own },
   historico: { view: mine.history, label: 'Histórico', icon: 'list', show: own },
@@ -51,10 +51,11 @@ const routes = {
   conta: { view: account, label: 'Minha conta', icon: 'user', parent: 'mais' },
 };
 
-/** Contador do CRM: horários liberados com alguém na lista de espera. */
-const badge = async () => { if (!can('crm.use')) return; try { T.badge = (await api('waitlist', { app: true })).offers.filter((o) => o.status === 'open').length; T.chrome?.(); } catch { /* sem rede: tenta no próximo aviso */ } };
+/** Contadores do menu: horários liberados com alguém na lista de espera e alertas da agenda. Sem rede, tenta no próximo aviso. */
+const COUNT = { crm: ['crm.use', async () => (await api('waitlist', { app: true })).offers.filter((o) => o.status === 'open').length], alerts: ['agenda.all', async () => (await api('alerts', { app: true })).items.length] };
+const count = async (k) => { if (!can(COUNT[k][0])) return; try { const n = await COUNT[k][1](); if (n !== T.badges[k]) { T.badges[k] = n; T.chrome?.(); } } catch { /* próximo aviso */ } };
 await start({
-  routes, onEvent: (ev) => { if (['waitlist', 'bookings'].includes(ev.type)) badge(); },
+  routes, onEvent: (ev) => { if (['waitlist', 'bookings'].includes(ev.type)) count('crm'); if (['sync', 'bookings'].includes(ev.type)) count('alerts'); },
   menu: [
     ['', ['inicio']],
     ['Gestão', ['agenda', 'crm', 'financeiro', 'comissoes', 'historico']],
@@ -62,4 +63,4 @@ await start({
     ['Configurações', ['identidade', 'horarios', 'permissoes', 'integracoes'], { fold: true, icon: 'settings' }],
   ],
 });
-if (T.me) badge();
+if (T.me) Object.keys(COUNT).forEach(count);

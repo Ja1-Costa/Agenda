@@ -78,3 +78,20 @@ test('agenda Google que desconectou aparece para a gestão', async () => {
   server.db((d) => d.prepare("UPDATE users SET calendar_status = 'error' WHERE id = (SELECT user_id FROM staff WHERE pro_id = ?)").run(r.leo));
   assert.deepEqual(ok(await owner.get('/api/staff/dashboard')).calendarBroken, ['Leo']);
 });
+
+test('CRM: várias oportunidades do mesmo cliente viram uma linha só, contam uma vez e dividem a mesma carência', async () => {
+  const c = ok(await owner.post('/api/staff/clients', { name: 'Duas Oportunidades', phone: phone(), consent: 'granted' })).id;
+  server.db((d) => { for (const [s, ago] of [[r.curto, 50], [r.longo, 60]]) d.prepare(`INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, customer_id, client_name, start, end, price, status, channel, created_at) VALUES (?, 'est', ?, ?, 'X', ?, 'Duas', ?, ?, 40, 'completed', 'painel', 1)`).run(`op_${++n}`, r.leo, s, c, Date.now() - ago * DAY, Date.now() - ago * DAY + 60_000); });
+  const list = async (q = '') => ok(await owner.get(`/api/staff/crm/returns?cls=overdue&limit=200${q}`)), all = await list();
+  const mine = all.items.filter((x) => x.id === c);
+  assert.equal(mine.length, 1);
+  assert.equal(all.counts.overdue, new Set(all.items.map((x) => x.id)).size, 'o indicador conta pessoas, não serviços');
+  assert.deepEqual(mine[0].returns.filter((x) => x.cls === 'overdue').map((x) => x.serviceId).sort(), [r.curto, r.longo].sort());
+  assert.ok(!Object.keys(mine[0]).some((k) => /potential|potencial|forecast/i.test(k)), 'nenhuma receita suposta');
+  const p = ok(await owner.post('/api/staff/crm/contacts', { clientId: c, serviceId: r.curto }));
+  ok(await owner.patch(`/api/staff/crm/contacts/${p.interactionId}`, { status: 'contacted' }));
+  for (const s of [r.curto, r.longo]) {
+    assert.equal((await owner.post('/api/staff/crm/contacts', { clientId: c, serviceId: s })).data.code, 'resting');
+    assert.equal((await list(`&service=${s}`)).items.find((x) => x.id === c).contact.code, 'resting');
+  }
+});

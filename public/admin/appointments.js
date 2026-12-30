@@ -31,18 +31,32 @@ export function detail(b, { onChange, extra = {} }) {
   const s = sheet({
     title: b.clientName, sub: `${esc(b.serviceName)} · ${statusTag(b)}`,
     body: `<dl class="kv">${kv('Quando', `${date.near(day)}, ${timeOf(b.start)} às ${timeOf(b.end)}`)}${kv('Duração', duration((b.end - b.start) / 60000))}${kv('Profissional', esc(p?.name))}${kv('Valor', priceLabel(b.price))}${kv('WhatsApp', esc(b.clientPhone))}${kv('Marcado por', { site: 'Cliente, pelo aplicativo', telefone: 'Telefone', presencial: 'No local', painel: 'Equipe' }[b.channel])}</dl>
-      ${b.notes ? `<div class="notice plain">${icon('note')}<span>${esc(b.notes)}</span></div>` : ''}
-      <div class="actions">${mainActions(b)}${b.clientPhone ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(greet(b))}">${icon('whatsapp')} WhatsApp</a>` : ''}
+      ${b.notes ? `<div class="notice plain">${icon('note')}<span>${esc(b.notes)}</span></div>` : ''}<div id="sync" hidden></div>
+      <div class="actions">${mainActions(b)}${b.clientPhone && b.status === 'confirmed' ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(greet(b))}">${icon('whatsapp')} WhatsApp</a>` : ''}
       ${extra.remind && b.status === 'confirmed' && b.start > Date.now() && b.customerId ? `<button class="btn" data-x="remind">${icon('bell')} Lembrar horário</button>` : ''}
       ${extra.reschedule && b.status === 'confirmed' ? `<button class="btn" data-x="reschedule">${icon('move')} Remarcar</button>` : ''}
       ${b.status === 'completed' || b.status === 'no_show' ? '<button class="btn" data-do="confirmed">Desfazer baixa</button>' : ''}</div>
       <div class="between">${extra.client && b.customerId ? `<a class="link" href="#/clientes/${esc(b.customerId)}">Ver cliente</a>` : '<span></span>'}${extra.cancel && b.status === 'confirmed' ? '<button class="btn quiet" style="color:var(--bad)" data-x="cancel">Cancelar atendimento</button>' : ''}</div>`,
   });
+  syncRow(b, $('#sync', s.el), onChange);
   s.el.addEventListener('click', (e) => {
     const d = e.target.closest('[data-do]'), x = e.target.closest('[data-x]');
     if (d) busy(d, async () => { try { await setStatus(b, d.dataset.do); s.close(true); toast({ completed: 'Atendimento concluído.', no_show: 'Falta registrada.', confirmed: 'Baixa desfeita.' }[d.dataset.do]); onChange(); } catch (err) { fail(err); } });
     if (x) extra[x.dataset.x](b, s);
   });
+}
+
+/** Google Agenda do profissional e do cliente, quando conectaram. Problema mostra a próxima tentativa e um "tentar agora". */
+async function syncRow(b, box, onChange) {
+  let st;
+  try { st = await api(`bookings/${b.id}/sync`); } catch { return; } // informação complementar: sem ela o detalhe continua útil
+  if (!box.isConnected) return;
+  const line = (who, x) => x && `<p class="small ${['synced', 'pending'].includes(x.state) ? 'muted' : ''}">${who}: ${esc(x.label)}${x.nextAt ? `, por volta de ${timeOf(x.nextAt)}` : ''}</p>`;
+  const lines = [line('Agenda do profissional', st.pro), line('Agenda do cliente', st.client)].filter(Boolean), stuck = [st.pro, st.client].some((x) => ['retrying', 'failed'].includes(x?.state));
+  if (!lines.length) return;
+  box.hidden = false;
+  box.innerHTML = `<div class="notice ${stuck || [st.pro, st.client].some((x) => ['conflict', 'reconnect'].includes(x?.state)) ? 'warn' : 'plain'}">${icon('sync')}<div class="grow">${lines.join('')}</div>${stuck ? '<button class="btn" data-again>Tentar agora</button>' : ''}</div>`;
+  $('[data-again]', box)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { try { await api(`bookings/${b.id}/sync`, { method: 'POST' }); toast('Nova tentativa em andamento.'); setTimeout(() => syncRow(b, box, onChange), 1500); } catch (err) { fail(err); } }));
 }
 
 export async function cancel(b, onChange) {

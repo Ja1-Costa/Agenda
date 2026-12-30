@@ -5,7 +5,7 @@ import { applyBrand } from '../shared/brand.js';
 import { googleLogo, icon } from '../shared/icons.js';
 import { $, avatar, busy, closeSheet, fail, failed, field, guardBfcache, onSubmit, registerSW, route, sheetOpen, takeGoogleResult, toast } from '../shared/ui.js';
 
-export const T = { me: null, cat: null, badge: 0 };
+export const T = { me: null, cat: null, badges: {} };
 let nav = 0; // muda a cada troca de tela
 const NEVER = new Promise(() => {});
 /** Leituras pertencem à tela que as pediu: se a pessoa já mudou de tela, a resposta (ou o erro) é descartada.
@@ -74,7 +74,7 @@ export async function start({ routes, menu, onEvent }) {
     document.title = `${routes[active].label} · ${s.name}`;
     // Entrar numa tela abre a seção dela; depois vale o que a pessoa escolher
     if (cur !== last) { last = cur; const g = T.menu().find(([, l, o]) => o.fold && l.some(([n]) => n === cur)); if (g) { opened.clear(); opened.add(g[0]); } }
-    const badge = (r, cls) => (r.badge && T.badge ? `<span class="${cls}">${T.badge}</span>` : '');
+    const badge = (r, cls) => (T.badges[r.badge] ? `<span class="${cls}" aria-label="${T.badges[r.badge]} pendentes">${T.badges[r.badge]}</span>` : '');
     const a = ([n, r]) => `<a href="#/${n}" ${n === cur ? 'aria-current="page"' : ''} title="${r.label}">${icon(r.icon)}<span>${r.label}</span>${badge(r, 'count')}</a>`;
     $('#side').innerHTML = `<div class="brand">${avatar({ name: s.name, photo: s.logo }, 'sq')}<span>${esc(s.name)}</span></div>
       ${T.menu().map(([title, list, o]) => { const open = !o.fold || opened.has(title); return `<nav ${title ? `aria-label="${title}"` : 'aria-label="Principal"'} class="${o.fold ? 'fold' : ''}">${o.fold ? `<button data-fold="${title}" aria-expanded="${open}">${icon(o.icon)}<span>${title}</span>${icon('down')}</button>` : title ? `<p>${title}</p>` : ''}${open ? `<div>${list.map(a).join('')}</div>` : ''}</nav>`; }).join('')}

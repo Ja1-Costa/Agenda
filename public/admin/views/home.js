@@ -1,9 +1,9 @@
 // Início: o dia de hoje, os próximos horários, o realizado do mês e quem está para voltar.
-import { date, debounce, esc, money, percent, plural, todayKey } from '../../shared/core.js';
+import { date, dayOf, debounce, esc, money, percent, plural, timeOf, todayKey } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, avatar, busy, empty, fail, loading, sheet, toast } from '../../shared/ui.js';
 import { row, setStatus } from '../appointments.js';
-import { api, can, T } from '../session.js';
+import { api, can, proOf, T } from '../session.js';
 import { openAppt } from './agenda.js';
 import { newBooking } from './booking-form.js';
 import { bindClients, clientRow } from './crm.js';
@@ -17,25 +17,46 @@ export async function render(el) {
 export const refresh = () => load().catch(() => {});
 
 async function load() {
-  const [d, r] = await Promise.all([api('dashboard'), can('crm.use') ? api('crm/returns?cls=overdue&limit=4') : null]), box = $('#body');
+  const [d, r, a] = await Promise.all([api('dashboard'), can('crm.use') ? api('crm/returns?cls=overdue&limit=4') : null, can('agenda.all') ? api('alerts') : { items: [] }]), box = $('#body');
   if (!box) return;
   const f = d.finance, late = r?.items || [], t = d.today;
   const today = [t.ahead && `${t.ahead} por atender`, t.open && `${t.open} sem baixa`, t.noShow && plural(t.noShow, 'falta')].filter(Boolean).join(' · ') || (t.total ? 'todos atendidos' : 'sem horários');
-  box.innerHTML = `<div class="page">${firstSteps(d.setup)}
+  box.innerHTML = `<div class="page">${attention(a.items)}${firstSteps(d.setup)}
     <div class="stats four">
       <a class="stat" href="#/agenda"><span>Hoje</span><b>${t.total}</b><span class="muted">${today}</span></a>
       ${f ? `<a class="stat" href="#/financeiro"><span>Realizado no mês</span><b>${money(f.realized)}</b><span class="muted">${plural(f.realizedCount, 'atendimento')}</span></a>
       <a class="stat" href="#/financeiro"><span>Previsto no mês</span><b class="soft">${money(f.forecast)}</b><span class="muted">${plural(f.forecastCount, 'horário marcado', 'horários marcados')}</span></a>` : `<div class="stat"><span>Ocupação hoje</span><b>${percent(d.today.occupancy)}</b><span class="muted">do tempo disponível</span></div>`}
       <a class="stat" href="#/crm"><span>Para chamar de volta</span><b>${d.overdueClients}</b><span class="muted">${d.overdueClients === 1 ? 'retorno atrasado' : 'retornos atrasados'}</span></a></div>
     ${d.pending ? `<button class="notice warn" data-pending>${icon('check-circle')}<span class="grow">${plural(d.pending, 'atendimento')} sem baixa. ${d.pending === 1 ? 'Confirme se foi realizado' : 'Confirme quais foram realizados'} para entrar no realizado.</span>${icon('right')}</button>` : ''}
-    ${d.syncProblems ? `<div class="notice">${icon('info')}<span>${plural(d.syncProblems, 'horário')} ainda não ${d.syncProblems === 1 ? 'chegou' : 'chegaram'} ao Google Agenda. A agenda aqui está certa.</span></div>` : ''}
+    ${d.backup ? `<div class="notice warn">${icon('info')}<span>${d.backup.failed ? 'O último backup falhou.' : d.backup.okAt ? `Não há backup desde ${date.full(dayOf(d.backup.okAt))}.` : 'Ainda não há backup deste sistema.'} Avise quem cuida do servidor.</span></div>` : ''}
     ${d.calendarBroken?.length ? `<div class="notice warn">${icon('info')}<span>O Google Agenda de ${esc(d.calendarBroken.join(', '))} desconectou: os compromissos pessoais deixaram de bloquear horários. A própria pessoa reconecta em Minha conta.</span></div>` : ''}
     <div class="two">
       <section><div class="sec-head"><h2>Próximos horários</h2><a class="link" href="#/agenda">Ver agenda</a></div><div class="card">${d.next.length ? `<ul>${d.next.map((b) => `<li>${row(b, { showPro: true, showDay: true })}</li>`).join('')}</ul>` : empty('calendar', 'Nenhum horário marcado.')}</div></section>
       ${r ? `<section><div class="sec-head"><h2>Hora de voltar</h2><a class="link" href="#/crm">Ver CRM</a></div><div class="card">${late.length ? `<ul class="people-list compact">${late.map(clientRow).join('')}</ul>` : empty('check-circle', 'Ninguém com retorno atrasado.')}</div></section>` : ''}
     </div></div>`;
   box.onclick = (e) => { const a = e.target.closest('[data-appt]'); if (a) openAppt(d.next.find((b) => b.id === a.dataset.appt), refresh); if (e.target.closest('[data-pending]')) pending(refresh); };
-  bindClients(box, refresh);
+  if (r) bindClients(box.firstElementChild, refresh, late);
+  bindAttention(box.firstElementChild, a.items);
+}
+
+/** Alertas da agenda. Ficam até se resolverem ou alguém dar ciência; nada é cancelado ou remarcado sozinho. */
+let showAll = false;
+function attention(items) {
+  if (!items.length) return '';
+  const shown = showAll ? items : items.slice(0, 3);
+  return `<section aria-label="Alertas da agenda"><h2>Precisa da sua atenção</h2><ul class="stack tight alerts">${shown.map((x, i) => { const b = x.booking; return `<li class="notice ${x.kind === 'conflict' ? 'bad' : 'warn'}" data-alert="${i}">${icon(x.kind === 'conflict' ? 'calendar' : 'sync')}<div class="grow stack tight"><div><p class="strong">${esc(x.title)}</p><p class="small"><span class="strong">${esc(b.clientName)}</span>, ${date.near(dayOf(b.start)).toLowerCase()} às ${timeOf(b.start)}, ${esc(b.serviceName)}${proOf(b.proId) ? ` com ${esc(proOf(b.proId).name)}` : ''}${x.kind === 'conflict' ? `. O outro compromisso vai das ${timeOf(x.start)} às ${timeOf(x.end)}` : ''}.</p></div>
+      <p class="small">${esc(x.text)}</p><div class="cluster"><button class="btn" data-see>Ver atendimento</button>${x.kind === 'conflict' ? '<button class="btn" data-ack>Manter assim</button>' : `${x.variant === 'reconnect' ? '' : '<button class="btn" data-retry-sync>Tentar agora</button>'}<button class="btn" data-ack>Estou ciente</button>`}</div></div></li>`; }).join('')}</ul>${items.length > 3 ? `<button class="link" data-all-alerts>${showAll ? 'Mostrar menos' : `Mostrar todos (${items.length})`}</button>` : ''}</section>`;
+}
+function bindAttention(box, items) {
+  box.addEventListener('click', (e) => {
+    const hit = (s) => e.target.closest(`[data-${s}]`), x = items[hit('alert')?.dataset.alert];
+    if (hit('all-alerts')) { showAll = !showAll; refresh(); }
+    if (!x) return;
+    const run = (btn, path, body, msg) => busy(btn, async () => { try { await api(path, { method: 'POST', body }); toast(msg); await load(); } catch (err) { fail(err); } });
+    if (hit('see')) openAppt(x.booking, refresh);
+    if (hit('ack')) run(hit('ack'), 'alerts/ack', { bookingId: x.bookingId, kind: x.kind }, x.kind === 'conflict' ? 'Atendimento mantido.' : 'Ciência registrada.');
+    if (hit('retry-sync')) run(hit('retry-sync'), `bookings/${x.bookingId}/sync`, {}, 'Nova tentativa em andamento.');
+  });
 }
 
 /** Configuração inicial. O servidor confere pelas mesmas regras do aplicativo do cliente; some quando não falta nada. */

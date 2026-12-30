@@ -103,3 +103,26 @@ test('serviço desativado não gera convite para voltar', () => {
   const v = (id, d) => ({ start: D(d), serviceId: id, proId: 'p', price: 10 }), a = analyze([v('velho', '2026-09-01'), v('novo', '2026-10-28')], new Map([['velho', { expected_days: 30, active: false }], ['novo', { expected_days: 30, active: true }]]), rules, D('2026-11-01'));
   assert.deepEqual([a.cls, a.service, a.services.length], ['recurring', 'novo', 1]);
 });
+
+/* ═════ V1.0: barba a cada 7 dias, corte a cada 30 ═════ */
+const BC = new Map([['barba', { expected_days: 10 }], ['corte', { expected_days: 40 }], ['tatuagem', { expected_days: null }]]);
+const every = (id, first, step, n) => Array.from({ length: n }, (_, i) => ({ start: D(first) + i * step * 86400_000, serviceId: id, proId: 'p', price: 50 }));
+
+test('barba a cada 7 dias e corte a cada 30, inclusive no mesmo dia: cada um com a sua frequência, sem média', () => {
+  const list = [...every('barba', '2026-08-01', 7, 13), ...every('corte', '2026-08-01', 30, 4)]; // 1º de agosto: os dois no mesmo dia
+  const a = analyze(list, BC, rules, D('2026-11-05')), by = Object.fromEntries(a.services.map((s) => [s.serviceId, s]));
+  assert.deepEqual([by.barba.interval, by.corte.interval], [7, 30]);
+  assert.deepEqual([by.barba.cls, by.corte.cls], ['overdue', 'recurring'], 'um atrasado e outro em dia, ao mesmo tempo');
+  assert.equal(a.service, 'barba');
+});
+
+test('serviço esporádico não vira oportunidade nem atrapalha os outros; atípico, falta de histórico e recuperação', () => {
+  const now = D('2026-11-05'), a = analyze([...every('barba', '2026-10-01', 7, 5), ...every('tatuagem', '2026-01-10', 90, 3)], BC, rules, now);
+  assert.deepEqual(a.services.map((s) => s.serviceId), ['barba']);
+  const odd = analyze([...every('barba', '2026-08-01', 7, 5), ...every('barba', '2026-10-05', 7, 4)], BC, rules, D('2026-10-27')); // férias de 37 dias no meio
+  assert.equal(odd.services[0].interval, 7);
+  const one = analyze(every('corte', '2026-10-20', 30, 1), BC, rules, now).services[0];
+  assert.deepEqual([one.interval, one.intervalSource], [40, 'servico']);
+  const back = analyze([...every('corte', '2026-05-01', 30, 3), { start: D('2026-11-01'), serviceId: 'corte', proId: 'p', price: 50 }], BC, rules, now);
+  assert.deepEqual([back.cls, back.daysLate], ['recurring', 0], 'voltou: sai da lista de recuperação');
+});

@@ -134,7 +134,7 @@ function times(el) {
   const scroll = $('.days', el)?.scrollLeft;
   el.innerHTML = `<div class="stack">
     ${B.move ? `<div class="notice plain">${icon('info')}<span>Horário atual: ${date.near(dayOf(B.move.start))}, ${timeOf(B.move.start)}. Ele continua seu até você confirmar a troca, e o valor e a duração combinados não mudam.</span></div>` : ''}
-    ${unverified ? `<div class="notice warn">${icon('info')}<span class="grow">Não conseguimos conferir a agenda de ${B.proId === 'any' ? 'alguns profissionais' : 'quem atende'} agora, por isso alguns horários não aparecem. <button class="link" data-again>Tentar de novo</button></span></div>` : ''}
+    ${unverified ? `<div class="notice plain">${icon('info')}<span class="grow">Você pode agendar normalmente. A agenda externa de quem atende não respondeu agora; se houver algum conflito, o estabelecimento fala com você.</span></div>` : ''}
     <div class="days" role="group" aria-label="Dias">${days.map((d) => { const n = d.slots.filter(isFree).length; return `<button class="day" data-day="${d.date}" aria-pressed="${d.date === B.day}" ${d.closed ? 'disabled' : ''} aria-label="${date.long(d.date)}, ${d.closed ? 'fechado' : n ? `${n} horários` : 'sem horários'}"><small>${date.wd(d.date)}</small><b>${date.num(d.date)}</b><small>${d.closed ? 'Fechado' : n ? date.mon(d.date) : d.slots.length ? 'Lotado' : 'Sem vaga'}</small></button>`; }).join('')}</div>
     ${B.day ? `<h2>${date.long(B.day)}</h2>` : ''}
     ${groups.map(([l, list]) => `<div class="stack tight"><h3 class="small muted">${l}</h3><div class="times">${list.map((s) => `<button class="time" data-start="${s.start}" aria-pressed="${s.start === B.start}">${s.time}</button>`).join('')}</div></div>`).join('')
@@ -146,7 +146,6 @@ function times(el) {
     if (d) { B.day = d.dataset.day; B.start = null; save(); times(el); summary(); }
     if (t) { B.start = Number(t.dataset.start); save(); $$('.time', el).forEach((x) => x.setAttribute('aria-pressed', x === t)); summary(); }
     if (e.target.closest('[data-wait]')) wait();
-    if (e.target.closest('[data-again]')) { B.avail = null; draw(); }
   };
 }
 export const onSlots = debounce(async (proId) => {
@@ -181,7 +180,7 @@ async function take() {
     fail(err);
     if (err.code === 'price_changed') { s.price = err.data.price; summary(); }
     if (err.code === 'unavailable') await loadCatalog().catch(() => {}); // o cadastro mudou: mostra o atual
-    if (['slot_taken', 'unavailable', 'external_unknown'].includes(err.code)) { if (err.code !== 'external_unknown') B.start = null; B.avail = null; save(); draw(); }
+    if (['slot_taken', 'unavailable'].includes(err.code)) { B.start = null; B.avail = null; save(); draw(); }
   }
 }
 

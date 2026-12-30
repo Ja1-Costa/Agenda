@@ -2,7 +2,7 @@
 import { date, dayOf, debounce, esc, money, plural, timeOf } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, $$, ask, avatar, busy, empty, fail, loading, toast } from '../../shared/ui.js';
-import { contact, registerContact } from '../contact.js';
+import { bindContactNotes, contact, registerContact } from '../contact.js';
 import { STATUS } from '../appointments.js';
 import { api, can, proOf, svcOf } from '../session.js';
 import { newBooking } from './booking-form.js';
@@ -61,20 +61,22 @@ async function page(el, id) {
   const kv = (l, v) => `<div><dt>${l}</dt><dd>${v}</dd></div>`, why = { granted: ['ok', 'Aceita mensagens'], unknown: ['warn', 'Autorização não registrada'], denied: ['bad', 'Não quer mensagens'] }[c.doNotContact ? 'denied' : c.consent];
   el.innerHTML = `<div class="page" data-client><a class="link" href="#/clientes" style="justify-self:start">${icon('left')} Clientes</a>
     <div class="card pad stack"><div style="display:flex;gap:16px;align-items:center">${avatar(c, 'lg')}<div class="grow"><h1>${esc(c.name)}</h1><p class="soft">${esc(c.phone || 'Sem WhatsApp')}</p><div class="cluster" style="margin-top:6px"><span class="tag ${CLS[c.cls]}">${esc(c.clsLabel)}</span><span class="tag ${why[0]}">${why[1]}</span></div></div></div>
-      <div class="actions"><button class="btn wa wide" data-contact ${c.contact.ok ? '' : 'disabled'}>${icon('whatsapp')} Entrar em contato</button><button class="btn primary" data-book>${icon('calendar')} Agendar</button><button class="btn" data-edit>${icon('edit')} Editar</button></div>
-      ${c.contact.ok ? '' : `<p class="small muted">${icon('info')} ${esc(c.contact.why)}.${c.contact.code === 'no_consent' ? ' Pergunte ao cliente e registre em Editar.' : ''}</p>`}</div>
+      <div class="actions">${c.contact.code === 'unresolved' ? `<button class="btn wide" data-result="${esc(c.contact.interactionId)}">Registrar resultado do contato</button>` : `<button class="btn wa wide" data-contact ${c.contact.ok ? '' : 'disabled'}>${icon('whatsapp')} Convidar para voltar</button>`}${c.next && c.phoneE164 && !c.doNotContact ? `<button class="btn wide" data-remind>${icon('bell')} Lembrar do horário marcado</button>` : ''}<button class="btn primary" data-book>${icon('calendar')} Agendar</button><button class="btn" data-edit>${icon('edit')} Editar</button></div>
+      ${c.contact.ok ? '' : `<div class="notice plain">${icon('info')}<span class="grow"><span class="strong">${esc(c.contact.title)}</span><br />${esc(c.contact.why)}${c.contact.until ? `<br />Último contato: ${date.full(dayOf(c.contact.lastContact))}. ${c.contact.daysLeft === 1 ? 'Falta 1 dia' : `Faltam ${c.contact.daysLeft} dias`}.` : ''}</span></div>`}</div>
     ${c.duplicates.length ? `<div class="notice warn">${icon('users')}<span class="grow">Pode haver outro cadastro desta pessoa: ${c.duplicates.map((d) => `<a href="#/clientes/${esc(d.id)}">${esc(d.name)}</a>`).join(', ')}, com o mesmo contato. ${can('clients.merge') ? '<a href="#/clientes/repetidos">Conferir</a>' : 'Um gerente pode conferir e juntar.'}</span></div>` : ''}
     <div class="two"><section class="card pad stack"><h2>Retorno</h2><p class="strong">${returnText(c)}</p>
         ${c.returns.length ? `<ul aria-label="Retorno por serviço">${c.returns.map((r) => returnRow(r, c.minVisits)).join('')}</ul>` : ''}
         <dl class="kv">${kv('Atendimentos', c.visits)}${kv('Último', c.visits ? `${date.full(dayOf(c.lastVisit))}, ${ago(c.daysSince)}` : '—')}${kv('Serviço mais usado', esc(svcOf(c.habitualService)?.name || '—'))}${kv('Profissional habitual', esc(proOf(c.habitualPro)?.name || '—'))}${kv('Cancelamentos e faltas', `${c.cancellations} e ${c.noShows}`)}${'revenue' in c ? kv('Total em serviços', money(c.revenue)) + kv('Ticket médio', c.visits ? money(c.ticket) : '—') : ''}</dl>
         ${c.notes ? `<div class="notice plain">${icon('note')}<span>${esc(c.notes)}</span></div>` : ''}</section>
-      <section class="card"><div class="head"><h2>Contatos feitos</h2><button class="btn quiet" data-reg>Registrar</button></div>${c.contacts.length ? `<ul>${c.contacts.slice(0, 8).map((i) => `<li class="row"><span class="grow"><span class="title">${{ whatsapp_opened: 'WhatsApp aberto, envio não confirmado', contacted: 'Mensagem enviada', booked: 'Agendou', no_interest: 'Não quis voltar', do_not_contact: 'Pediu para não receber', awaiting: 'Aguardando resposta', interested: 'Interessado' }[i.status] || esc(i.status)}</span><span class="small muted">${date.full(dayOf(i.createdAt))}${i.by ? ` · ${esc(i.by)}` : ''}</span>${i.note ? `<span class="small soft">${esc(i.note)}</span>` : ''}</span></li>`).join('')}</ul>` : empty('whatsapp', 'Nenhum contato registrado.')}</section></div>
+      <section class="card"><div class="head"><h2>Contatos feitos</h2><button class="btn quiet" data-reg>Registrar</button></div>${c.contacts.length ? `<ul>${c.contacts.slice(0, 8).map((i) => `<li class="row"><span class="grow"><span class="title">${{ whatsapp_opened: 'WhatsApp aberto, falta registrar o resultado', not_sent: 'Mensagem não enviada', contacted: 'Mensagem enviada', booked: 'Agendou', no_interest: 'Não quis voltar', do_not_contact: 'Pediu para não receber', awaiting: 'Aguardando resposta', interested: 'Interessado' }[i.status] || esc(i.status)}</span><span class="small muted">${date.full(dayOf(i.createdAt))}${i.by ? ` · ${esc(i.by)}` : ''}</span>${i.note ? `<span class="small soft">${esc(i.note)}</span>` : ''}</span></li>`).join('')}</ul>` : empty('whatsapp', 'Nenhum contato registrado.')}</section></div>
     <section class="card"><div class="head"><h2>Histórico de atendimentos</h2></div>${c.history.length ? `<ul>${c.history.map((h, i) => `<li class="row" ${i > 9 ? 'hidden' : ''}><span class="grow"><span class="title">${esc(h.serviceName)}</span><span class="small muted">${date.full(dayOf(h.start))}, ${timeOf(h.start)} · ${esc(proOf(h.proId)?.name || '')}</span></span>${'price' in h ? `<span class="num small">${money(h.price)}</span>` : ''}<span class="tag ${STATUS[h.status][0]}">${STATUS[h.status][1]}</span></li>`).join('')}</ul>${c.history.length > 10 ? '<button class="btn quiet block" data-all>Mostrar tudo</button>' : ''}` : empty('calendar', 'Nenhum atendimento ainda.')}</section></div>`;
   const again = () => page(el, id).catch(fail);
+  bindContactNotes(el.firstElementChild, () => c.contact, again);
   el.onclick = (e) => {
     const hit = (s) => e.target.closest(`[data-${s}]`);
     if (hit('book')) newBooking({ client: c, serviceId: c.returnService || c.habitualService, proId: c.returnPro || c.habitualPro, onDone: again });
-    if (hit('contact')) contact({ clientId: c.id, reason: c.next ? 'confirmation' : 'recovery', onDone: again });
+    if (hit('contact')) contact({ clientId: c.id, reason: 'recovery', onDone: again });
+    if (hit('remind')) contact({ clientId: c.id, reason: 'confirmation', bookingId: c.next.id, onDone: again });
     if (hit('edit')) clientForm(c, again);
     if (hit('reg')) registerContact(c, again);
     if (hit('all')) { $$('li[hidden]', el).forEach((x) => { x.hidden = false; }); hit('all').remove(); }

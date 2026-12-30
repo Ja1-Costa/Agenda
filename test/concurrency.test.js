@@ -140,3 +140,52 @@ test('cancelar e reservar ao mesmo tempo nunca deixa o horário preso nem duplic
   assert.ok(rest.filter((r) => r.status === 200).length <= 1);
   assert.notEqual(await slotStatus(users[0], 'bia', 'avaliacao', start), 'busy');
 });
+
+/* ═════ V1.0: carga maior, reinício e disputa entre todos os caminhos ═════ */
+for (const [n, step] of [[20, 7], [50, 9]]) test(`${n} pessoas no mesmo horário, do começo ao fim: exatamente um agendamento`, async () => {
+  const users = await visitors(server, n), [start] = await laterSlots(users[0], 'rafael', 'padrao', step);
+  const done = await Promise.all(users.map(async (u) => { const h = await u.post('/api/holds', { proId: 'rafael', serviceId: 'padrao', start }); return h.status === 200 ? u.post('/api/bookings', { holdId: h.data.holdId, phone: phone() }) : h; }));
+  assert.deepEqual(tally(done), { 200: 1, 409: n - 1 });
+  assert.equal(server.db((d) => d.prepare("SELECT COUNT(*) AS n FROM bookings WHERE pro_id = 'rafael' AND start = ? AND status = 'confirmed'").get(start).n), 1);
+});
+
+test('50 tentativas com durações e inícios diferentes, parcialmente sobrepostos: o que passou nunca se sobrepõe', async () => {
+  const users = await visitors(server, 50), base = (await laterSlots(users[0], 'leo', 'manutencao', 11))[0], kinds = ['manutencao', 'padrao', 'completo', 'rapido'];
+  const res = await Promise.all(users.map((u, i) => u.post('/api/holds', { proId: 'leo', serviceId: kinds[i % 4], start: base + (i % 6) * 30 * MIN })));
+  assert.ok(res.every((x) => [200, 400, 409].includes(x.status)));
+  const got = res.filter((x) => x.status === 200).map((x) => x.data).sort((a, b) => a.start - b.start);
+  assert.ok(got.length >= 2);
+  got.forEach((g, i) => { if (got[i + 1]) assert.ok(got[i + 1].start >= g.end, 'reservas sobrepostas'); });
+  const used = server.db((d) => d.prepare("SELECT COUNT(*) AS n FROM slot_units WHERE pro_id = 'leo' AND kind = 'hold'").get().n);
+  assert.equal(used, got.reduce((s, g) => s + (g.end - g.start) / (15 * MIN), 0), 'quem perdeu não deixou nenhum bloco ocupado');
+});
+
+test('todos os caminhos ao mesmo tempo (site, equipe, bloqueio e remarcação): só um ocupa', async () => {
+  for (let i = 0; i < 5; i++) {
+    const [a, b] = await visitors(server, 2), free = await laterSlots(a, 'rafael', 'manutencao', 13), start = free[0];
+    const mine = await bookOnSite(b, 'rafael', 'manutencao', free.at(-1));
+    const paths = [
+      () => a.post('/api/holds', { proId: 'rafael', serviceId: 'manutencao', start }),
+      () => owner.post('/api/staff/bookings', { proId: 'rafael', serviceId: 'manutencao', start, name: 'Balcão', phone: phone() }),
+      () => owner.post('/api/staff/blocks', { proId: 'rafael', start, end: start + 30 * MIN, reason: 'x' }),
+      () => owner.post(`/api/staff/bookings/${mine.id}/reschedule`, { start }),
+    ];
+    const res = await Promise.all([...paths.slice(i % 4), ...paths.slice(0, i % 4)].map((f) => f()));
+    assert.deepEqual(tally(res), { 200: 1, 409: 3 }, `rodada ${i}`);
+    assert.equal(server.db((d) => d.prepare("SELECT COUNT(DISTINCT ref) AS n FROM slot_units WHERE pro_id = 'rafael' AND unit = ?").get(start / (15 * MIN)).n), 1);
+  }
+});
+
+test('servidor reiniciado com reservas em andamento: a reserva continua de quem fez, e vence no prazo', async () => {
+  const [a, b] = await visitors(server, 2), [start] = await laterSlots(a, 'leo', 'padrao', 15), ask = { proId: 'leo', serviceId: 'padrao', start };
+  const h = await a.post('/api/holds', ask);
+  server.run.proc.kill('SIGKILL'); await server.run.exit; await server.start(server.port);
+  assert.equal((await b.post('/api/holds', ask)).status, 409, 'a trava está no banco, não na memória');
+  assert.equal((await a.post('/api/bookings', { holdId: h.data.holdId, phone: phone() })).status, 200);
+  const [s2] = await laterSlots(a, 'leo', 'padrao', 16), old = await a.post('/api/holds', { ...ask, start: s2 });
+  server.db((d) => { d.exec("UPDATE holds SET expires_at = 1; UPDATE slot_units SET expires_at = 1 WHERE kind = 'hold'"); });
+  await server.restart();
+  assert.equal((await a.post('/api/bookings', { holdId: old.data.holdId, phone: phone() })).status, 410);
+  const h2 = await b.post('/api/holds', { ...ask, start: s2 });
+  assert.equal((await b.post('/api/bookings', { holdId: h2.data.holdId, phone: phone() })).status, 200, 'vencida, o horário volta para outra pessoa');
+});

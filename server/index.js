@@ -17,7 +17,8 @@ import { db, EST, getCategories, getPros, getServices, getSettings } from './db.
 import { stream } from './events.js';
 import { disconnectCalendar } from './google.js';
 import { HttpError } from './http-error.js';
-import { log } from './log.js';
+import { lastBackup } from './backup.js';
+import { log, request } from './log.js';
 import * as media from './media.js';
 import * as oauth from './oauth.js';
 import { requirePerm } from './permissions.js';
@@ -86,7 +87,7 @@ T('POST', 'calendar/disconnect', async ({ ctx }) => { await disconnectCalendar(c
 T('GET', 'stream', ({ req, res }) => { stream(req, res, 'staff', () => { try { staff.staffContext(req); return true; } catch { return false; } }); });
 T('GET', 'catalog', ({ ctx }) => ({ ...catalog.staffCatalog(ctx), timezone: config.timezone, siteUrl: config.publicOrigin }));
 
-T('GET', 'dashboard', ({ ctx }) => ({ ...stats.dashboard(ctx), setup: setupStatus(ctx), calendarBroken: brokenCalendars(ctx) }));
+T('GET', 'dashboard', ({ ctx }) => ({ ...stats.dashboard(ctx), setup: setupStatus(ctx), calendarBroken: brokenCalendars(ctx), backup: backupNotice(ctx) }));
 T('GET', 'finance', ({ ctx, query }) => stats.finance(ctx, query));
 T('GET', 'my/day', ({ ctx }) => stats.myDay(ctx));
 T('GET', 'my/history', ({ ctx, query }) => stats.myHistory(ctx, query));
@@ -244,8 +245,12 @@ async function handle(req, res) {
     if (url.path.includes('\0')) throw new Error();
   } catch { throw new HttpError(400, 'Endereço inválido', { code: 'bad_request' }); }
   const { path } = url;
-  if (path === '/healthz') { db.prepare('SELECT 1').get(); return send(res, 200, { ok: true }); }
+  // Só diz se atende: nada de versão, caminho ou contagem. 503 quando o banco não responde ou não aceita escrita.
+  if (path === '/healthz') {
+    try { db.exec('BEGIN IMMEDIATE; ROLLBACK'); return send(res, 200, { ok: true }); } catch (err) { log.error('health.failed', { message: err.message }); return send(res, 503, { ok: false }); }
+  }
   const host = resolveHost(req);
+  if (!host) log.warn('security.unknown_host', { ip: clientIp(req) });
   if (!host) return text(res, 404, 'Endereço não reconhecido. Confira PUBLIC_URL e ADMIN_URL.');
 
   if (path === '/auth/google' && req.method === 'GET') {
@@ -289,23 +294,34 @@ async function handle(req, res) {
 const server = createServer((req, res) => {
   const started = Date.now();
   // Todo erro termina aqui: nenhuma requisição derruba o processo.
-  Promise.resolve().then(() => handle(req, res)).catch((err) => {
+  const id = randomBytes(6).toString('hex');
+  res.setHeader('X-Request-Id', id);
+  request.run({ id }, () => Promise.resolve().then(() => handle(req, res)).catch((err) => {
     const api = !req.url.startsWith('/auth/');
     if (err instanceof HttpError) {
       const { status, ...extra } = err;
-      if (status === 429) log.warn('http.rate_limited', { path: req.url.split('?')[0], ip: clientIp(req) });
+      const where = { method: req.method, path: req.url.split('?')[0], ip: clientIp(req) };
+      if (status === 429) log.warn('security.rate_limited', where);
+      else if (status === 403) log.warn('security.forbidden', { ...where, code: extra.code });
+      else if (status === 401 && req.url.startsWith('/api/staff/')) log.info('security.no_session', where);
       const headers = extra.retryAfter ? { 'Retry-After': String(extra.retryAfter) } : {};
       return api ? send(res, status, { error: err.message, ...extra }, headers) : text(res, status, err.message);
     }
     if (err.code === 'ECONNRESET' && !req.complete) return res.destroy(); // o cliente desistiu no meio do envio
-    const id = randomBytes(4).toString('hex');
-    log.error('http.error', { id, method: req.method, path: req.url.split('?')[0], message: err.message, stack: err.stack?.split('\n').slice(1, 4).join(' | ') });
+    log.error('http.error', { method: req.method, path: req.url.split('?')[0], message: err.message, stack: err.stack?.split('\n').slice(1, 4).join(' | ') });
     return api ? send(res, 500, { error: `Algo deu errado do nosso lado. Tente de novo. (código ${id})`, code: 'internal' }) : text(res, 500, `Algo deu errado. Tente de novo. (código ${id})`);
-  }).catch((err) => { log.error('http.unhandled', { message: err.message }); res.destroy(); });
+  }).catch((err) => { log.error('http.unhandled', { message: err.message }); res.destroy(); }));
   res.on('finish', () => log.debug('http', { method: req.method, path: req.url.split('?')[0], status: res.statusCode, ms: Date.now() - started }));
 });
 server.on('clientError', (err, socket) => { if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); });
 process.on('unhandledRejection', (err) => log.error('process.unhandled_rejection', { message: err?.message || String(err) }));
+
+/** Para quem administra, em produção: o último backup falhou ou está velho. */
+function backupNotice(ctx) {
+  if (!config.production || !ctx.perms.has('settings.manage')) return null;
+  const last = lastBackup(config.dbFile);
+  return last?.ok && last.okAt > Date.now() - 48 * 3600_000 ? null : { failed: last?.ok === false, okAt: last?.okAt || null };
+}
 
 const safely = (name, fn) => () => Promise.resolve().then(fn).catch((err) => log.error(name, { message: err.message }));
 setInterval(safely('job.sweep', booking.sweep), 15_000).unref();
@@ -328,6 +344,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
 // Quem restaura um backup precisa saber se este banco está em uso
 const pidFile = `${config.dbFile}.pid`;
 server.listen(config.port, () => {
+  log.info('server.start', { mode: config.demoMode ? 'demo' : config.production ? 'production' : 'development', node: process.version, schema: db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get().v });
   try { writeFileSync(pidFile, String(process.pid)); } catch (err) { log.warn('server.pid_file', { message: err.message }); }
   console.log(`Agenda no ar\n  Agendamento: ${config.publicOrigin}/\n  Gestão:      ${config.adminOrigin}/admin/`);
   console.log(`  Modo: ${config.demoMode ? 'DEMONSTRAÇÃO (dados fictícios, login sem senha)' : config.production ? 'produção' : 'desenvolvimento'} · Google: ${config.googleEnabled ? 'configurado' : 'não configurado'} · banco: ${config.dbFile}`);

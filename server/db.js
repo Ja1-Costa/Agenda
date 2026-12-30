@@ -40,14 +40,16 @@ function migrate() {
   if (!pending.length) return;
   // Bancos da v2 já têm as tabelas de base mas não têm o registro de migrations.
   const v2Existing = !applied.size && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='slot_units'").get();
+  let backup = null;
   if ((applied.size || v2Existing) && !config.dbFile.includes(':memory:')) {
     const copy = `${config.dbFile}.antes-da-v${pending[0].version}-${Date.now()}.bak`;
     db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
+    backup = copy;
     log.info('db.backup', { file: copy });
   }
   db.exec('PRAGMA foreign_keys = OFF'); // necessário para reconstruir tabelas
   let firstAdmin = false;
-  for (const m of pending) {
+  for (const m of pending) try {
     tx(() => {
       if (!(m.version === 1 && v2Existing)) db.exec(m.sql);
       m.run?.(db, {
@@ -57,6 +59,10 @@ function migrate() {
       db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)').run(m.version, m.name, Date.now());
     });
     log.info('db.migration', { version: m.version, name: m.name });
+  } catch (err) {
+    // A transação desta versão foi desfeita: o banco continua inteiro, na versão anterior
+    log.error('db.migration_failed', { version: m.version, message: err.message });
+    throw new Error(`A atualização do banco para a versão ${m.version} falhou e foi desfeita. Nada foi perdido: o banco continua na versão anterior${backup ? `, e há uma cópia em ${backup}` : ''}. Causa: ${err.message}`, { cause: err });
   }
   // Páginas livres ainda guardariam os tokens em texto puro das versões anteriores: reescreve o arquivo sem elas
   if (applied.size || v2Existing) db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);');

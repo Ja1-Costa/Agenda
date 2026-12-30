@@ -2,7 +2,7 @@
 import { addDays, date, dayOf, debounce, esc, first, money, plural, timeOf, todayKey } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, ask, busy, empty, fail, field, invalid, loading, onSeg, onSubmit, parseNumber, seg, sheet, toast, toggle } from '../../shared/ui.js';
-import { contact } from '../contact.js';
+import { bindContactNotes, contact, contactButton, contactNote } from '../contact.js';
 import { api, can, proOf, svcOf, T } from '../session.js';
 import { newBooking } from './booking-form.js';
 import { clientForm } from './client-form.js';
@@ -14,7 +14,7 @@ const VIEWS = { espera: ['Lista de espera', waitlist], mensagens: ['Mensagens e 
 export async function render(el, param) {
   C.view = VIEWS[param] ? param : '';
   el.innerHTML = C.view ? `<div class="page ${C.view === 'mensagens' ? 'narrow' : ''}"><a class="link back" href="#/crm">${icon('left')} CRM</a><h1>${VIEWS[param][0]}</h1><div id="crm">${loading(4)}</div></div>`
-    : `<div class="page"><div class="page-head"><h1>CRM</h1><div class="cluster"><a class="btn" href="#/crm/espera">${icon('bell')} Lista de espera${T.badge ? ` <span class="count">${T.badge}</span>` : ''}</a>${can('crm.templates') ? `<a class="icon-btn line" href="#/crm/mensagens" aria-label="Mensagens e regras" title="Mensagens e regras">${icon('settings')}</a>` : ''}</div></div><div id="crm">${loading(4)}</div></div>`;
+    : `<div class="page"><div class="page-head"><h1>CRM</h1><div class="cluster"><a class="btn" href="#/crm/espera">${icon('bell')} Lista de espera${T.badges.crm ? ` <span class="count">${T.badges.crm}</span>` : ''}</a>${can('crm.templates') ? `<a class="icon-btn line" href="#/crm/mensagens" aria-label="Mensagens e regras" title="Mensagens e regras">${icon('settings')}</a>` : ''}</div></div><div id="crm">${loading(4)}</div></div>`;
   await load();
 }
 export const refresh = () => { if (C.view !== 'mensagens') load().catch(() => {}); };
@@ -33,20 +33,23 @@ async function returns() {
   $('#p', box).onchange = (e) => { C.pro = e.target.value; returns().catch(fail); };
   $('#s', box).onchange = (e) => { C.service = e.target.value; returns().catch(fail); };
   box.onclick = (e) => { if (e.target.closest('[data-more]')) { C.limit += 30; returns().catch(fail); } };
-  bindClients(box.firstElementChild, refresh);
+  bindClients(box.firstElementChild, refresh, r.items);
 }
 
 const situation = (c) => (c.cls === 'overdue' ? ['bad', `${plural(c.daysLate, 'dia')} de atraso`] : c.cls === 'due_soon' ? ['warn', c.daysLate ? 'Na hora de voltar' : `Volta ${date.near(dayOf(c.nextExpected)).toLowerCase()}`] : ['', 'Inativo']);
 /** Uma linha por cliente: no computador vira tabela; no celular, três linhas de texto e o botão. */
 export const clientRow = (c) => {
   const [tone, label] = situation(c), usual = [svcOf(c.returnService || c.habitualService)?.name, proOf(c.returnPro) && first(proOf(c.returnPro).name)].filter(Boolean).map(esc);
-  const action = c.contact.ok ? `<button class="btn wa" data-contact="${esc(c.id)}" data-for="${esc(c.returnService || '')}" aria-label="Chamar ${esc(c.name)} no WhatsApp" ${c.contact.warning ? `title="${esc(c.contact.warning)}"` : ''}>${icon('whatsapp')}<span>Chamar</span></button>`
-    : ['no_consent', 'no_phone'].includes(c.contact.code) ? `<button class="btn" data-auth="${esc(c.id)}" title="${esc(c.contact.why)}">${c.contact.code === 'no_phone' ? 'Pôr telefone' : 'Autorizar'}</button>` : '<span class="small muted">Não contatar</span>';
-  return `<li><a class="who" href="#/clientes/${esc(c.id)}"><span class="title">${esc(c.name)}</span><span class="small muted num">${esc(c.phone || 'Sem WhatsApp')}</span></a>
-    <span class="last"><span class="lbl">Último </span>${ago(c.returnSince)}</span><span class="freq"><span class="lbl">Volta a cada </span>${plural(c.interval, 'dia')}${c.intervalSource === 'servico' ? '<span class="xs muted"> (estimativa)</span>' : ''}</span><span class="usual">${usual.join(' · ')}</span>
-    <span class="sit"><span class="tag ${tone}">${label}</span>${c.contact.warning ? `<span class="xs muted">${esc(c.contact.warning)}</span>` : ''}</span><span class="act">${action}</span></li>`;
+  const action = ['no_consent', 'no_phone'].includes(c.contact.code) ? `<button class="btn" data-auth="${esc(c.id)}" title="${esc(c.contact.short)}">${c.contact.code === 'no_phone' ? 'Pôr telefone' : 'Autorizar'}</button>`
+    : contactButton(c.contact, `data-contact="${esc(c.id)}" data-for="${esc(c.returnService || '')}"`, { name: c.name });
+  // Um cliente, uma linha: os outros serviços atrasados entram aqui, e a mensagem é uma só
+  const also = c.returns.filter((x) => x.cls === 'overdue' && x.serviceId !== c.returnService).map((x) => svcOf(x.serviceId)?.name).filter(Boolean);
+  return `<li data-client-row="${esc(c.id)}"><a class="who" href="#/clientes/${esc(c.id)}"><span class="title">${esc(c.name)}</span><span class="small muted num">${esc(c.phone || 'Sem WhatsApp')}</span></a>
+    <span class="last"><span class="lbl">Último </span>${ago(c.returnSince)}</span><span class="freq"><span class="lbl">Volta a cada </span>${plural(c.interval, 'dia')}${c.intervalSource === 'servico' ? '<span class="xs muted"> (estimativa)</span>' : ''}</span><span class="usual">${usual.join(' · ')}${also.length ? `<span class="xs muted"> Também: ${also.map(esc).join(', ')}</span>` : ''}</span>
+    <span class="sit"><span class="tag ${tone}">${label}</span>${contactNote(c.contact)}</span><span class="act">${action}</span></li>`;
 };
-export function bindClients(box, onDone) {
+export function bindClients(box, onDone, items) {
+  bindContactNotes(box, (el) => items.find((c) => c.id === el.closest('[data-client-row]').dataset.clientRow)?.contact, onDone);
   box.addEventListener('click', (e) => {
     const c = e.target.closest('[data-contact]'), a = e.target.closest('[data-auth]');
     if (c) busy(c, () => contact({ clientId: c.dataset.contact, serviceId: c.dataset.for || null, onDone }));
@@ -58,8 +61,9 @@ export function bindClients(box, onDone) {
 async function waitlist() {
   const w = await api('waitlist'), box = $('#crm');
   if (!box || C.view !== 'espera') return;
-  box.innerHTML = `<div class="stack"><section><h2>Horários que abriram</h2>${w.offers.length ? `<ul class="card">${w.offers.map((o) => `<li class="row wrap"><span class="grow"><span class="title">${date.near(dayOf(o.start))}, ${timeOf(o.start)}${o.status === 'contacted' ? ' <span class="tag ok">Avisado</span>' : ''}</span><span class="small soft">${esc(o.clientName)} quer ${esc(o.serviceName)} com ${esc(first(o.proName))}</span></span><span class="cluster">${o.contactable ? `<button class="btn wa" data-tell="${esc(o.id)}">${icon('whatsapp')} Avisar</button>` : ''}<button class="btn" data-book="${esc(o.id)}">Agendar</button></span></li>`).join('')}</ul>` : '<p class="small muted">Quando um atendimento for cancelado e alguém da lista puder aproveitar, aparece aqui.</p>'}</section>
+  box.innerHTML = `<div class="stack"><section><h2>Horários que abriram</h2>${w.offers.length ? `<ul class="card">${w.offers.map((o) => `<li class="row wrap" data-offer="${esc(o.id)}"><span class="grow"><span class="title">${date.near(dayOf(o.start))}, ${timeOf(o.start)}${o.status === 'contacted' ? ' <span class="tag ok">Avisado</span>' : ''}</span><span class="small soft">${esc(o.clientName)} quer ${esc(o.serviceName)} com ${esc(first(o.proName))}</span>${contactNote(o.contact)}</span><span class="cluster">${contactButton(o.contact, `data-tell="${esc(o.id)}"`, { label: 'Avisar', name: o.clientName })}<button class="btn" data-book="${esc(o.id)}">Agendar</button></span></li>`).join('')}</ul>` : '<p class="small muted">Quando um atendimento for cancelado e alguém da lista puder aproveitar, aparece aqui.</p>'}</section>
     <section><div class="sec-head"><h2>Esperando vaga</h2><button class="btn" data-add>${icon('plus')} Adicionar</button></div><div class="card">${w.entries.length ? `<ul>${w.entries.map((x) => `<li class="row"><span class="grow"><span class="title">${esc(x.clientName)}</span><span class="small soft">${esc(x.serviceName)}${x.proName ? ` com ${esc(first(x.proName))}` : ', qualquer profissional'}</span><span class="small muted">${date.short(x.dateFrom)} a ${date.short(x.dateTo)}${x.timeFrom === '00:00' ? '' : `, das ${x.timeFrom} às ${x.timeTo}`}</span></span><a class="icon-btn" href="#/clientes/${esc(x.clientId)}" aria-label="Ver ${esc(x.clientName)}">${icon('user')}</a><button class="icon-btn" data-del="${esc(x.id)}" aria-label="Tirar ${esc(x.clientName)} da lista">${icon('trash')}</button></li>`).join('')}</ul>` : empty('bell', 'Ninguém na lista de espera.')}</div></section></div>`;
+  bindContactNotes(box.firstElementChild, (el) => w.offers.find((o) => o.id === el.closest('[data-offer]').dataset.offer)?.contact, refresh);
   box.onclick = async (e) => {
     const hit = (s) => e.target.closest(`[data-${s}]`), offer = (id) => w.offers.find((o) => o.id === id);
     if (hit('tell')) { const o = offer(hit('tell').dataset.tell); contact({ clientId: o.clientId, reason: 'slot_freed', offerId: o.id, onDone: refresh }); }
@@ -96,12 +100,13 @@ async function messages() {
   const num = (k, label, hint) => field(k, label, { value: d.rules[k], suffix: 'dias', attrs: 'inputmode="numeric"', hint });
   el.innerHTML = `<div class="stack"><section><h2>Textos do WhatsApp</h2><ul class="card">${d.templates.map((t) => `<li><button class="row" data-t="${esc(t.id)}"><span class="grow"><span class="title">${esc(t.name)}</span><span class="small muted">${esc(t.body)}</span></span>${icon('right')}</button></li>`).join('')}</ul></section>
     <form class="form" novalidate><fieldset class="card pad"><h2>Quando chamar o cliente</h2><p class="small soft">O intervalo de cada serviço é definido no cadastro do serviço. Com histórico, vale a frequência do próprio cliente naquele serviço.</p>
-      ${field('minVisitsForHabit', 'Usar a frequência do cliente a partir de', { value: d.rules.minVisitsForHabit, suffix: 'atendimentos', attrs: 'inputmode="numeric"' })}${num('dueSoonDays', '“Retorno próximo” começa', 'Dias antes da data esperada.')}${num('toleranceDays', '“Retorno atrasado” começa', 'Dias depois da data esperada.')}${num('inactiveDays', '“Cliente inativo” depois de', 'Dias sem voltar.')}${num('contactCooldownDays', 'Avisar se já houve contato há menos de', '')}
+      ${field('minVisitsForHabit', 'Usar a frequência do cliente a partir de', { value: d.rules.minVisitsForHabit, suffix: 'atendimentos', attrs: 'inputmode="numeric"' })}${num('dueSoonDays', '“Retorno próximo” começa', 'Dias antes da data esperada.')}${num('toleranceDays', '“Retorno atrasado” começa', 'Dias depois da data esperada.')}${num('inactiveDays', '“Cliente inativo” depois de', 'Dias sem voltar.')}${num('contactCooldownDays', 'Intervalo entre convites', 'No mínimo 7 dias, para todos da equipe. Protege o cliente de insistência.')}
       ${toggle('requireConsent', 'Convidar só quem autorizou', d.rules.requireConsent, 'Recomendado pela LGPD para mensagens de divulgação.')}</fieldset><button class="btn primary" type="submit" style="justify-self:start;min-width:160px">Salvar</button></form></div>`;
   el.onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) template(d.templates.find((t) => t.id === b.dataset.t), d.variables, () => messages().catch(fail)); };
   onSubmit(el, async (f) => {
     const keys = ['minVisitsForHabit', 'dueSoonDays', 'toleranceDays', 'inactiveDays', 'contactCooldownDays'], body = Object.fromEntries(keys.map((k) => [k, parseNumber(f[k].value)]));
     const bad = Object.fromEntries(keys.filter((k) => !Number.isInteger(body[k])).map((k) => [k, 'Informe um número']));
+    if (body.contactCooldownDays < 7) bad.contactCooldownDays = 'O intervalo pode ser ampliado, mas não pode ser menor que 7 dias';
     if (Object.keys(bad).length) throw invalid(bad);
     await api('crm/rules', { method: 'PUT', body: { ...body, requireConsent: f.requireConsent.checked } }); toast('Regras salvas.');
   });

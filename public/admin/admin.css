@@ -128,3 +128,4 @@ button.notice { width: 100%; border: 0; text-align: left; align-items: center; }
 @media (max-width: 767px) { .preview .hero-mini p { display: none; } }
 .side a[aria-current] .muted { color: var(--ink-2); }
 @media (min-width: 768px) { .stats.six { grid-template-columns: repeat(3, minmax(0, 1fr)); } } @media (min-width: 1280px) { .stats.six { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.link.tiny { position: relative; z-index: 1; min-width: 44px; min-height: 44px; margin-block: -13px; font-size: inherit; text-decoration: underline; } .alerts .notice { align-items: flex-start; } .alerts .cluster { gap: var(--s2); }
