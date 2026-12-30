@@ -26,9 +26,8 @@ export async function render(el) {
   const label = A.mode === 'week' ? `${date.num(week[0])} ${week[0].slice(0, 7) === week[6].slice(0, 7) ? '' : `${date.mon(week[0])} `}a ${date.num(week[6])} ${date.mon(week[6])}` : date.near(A.day);
   const opts = (list, cur, all) => `<option value="">${all}</option>${list.map((x) => `<option value="${esc(x.id)}" ${x.id === cur ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}`;
   el.innerHTML = `<div class="page tight has-fab">
-    <div class="page-head"><h1>Agenda</h1><div class="cluster">${A.day === today ? '' : '<button class="btn" data-today>Hoje</button>'}<button class="btn" data-block-new>${icon('ban')} Bloquear</button>${edits() ? `<button class="btn primary hide-sm" data-new>${icon('plus')} Agendar</button>` : ''}</div></div>
-    <div class="toolbar">${seg('mode', [['day', 'Dia'], ['week', 'Semana']], A.mode)}
-      <div class="when"><button class="icon-btn" data-go="-1" aria-label="Anterior">${icon('left')}</button><label class="pick-date">${label}<input type="date" value="${A.day}" aria-label="Escolher data" /></label><button class="icon-btn" data-go="1" aria-label="Próximo">${icon('right')}</button></div>
+    <div class="page-head"><h1>Agenda</h1><div class="cluster">${A.day === today ? '' : '<button class="btn only-sm" data-today>Hoje</button>'}<button class="btn" data-block-new>${icon('ban')} Bloquear</button></div></div>
+    <div class="toolbar"><div class="when"><button class="icon-btn" data-go="-1" aria-label="Anterior">${icon('left')}</button><button class="btn hide-sm" data-today ${A.day === today ? 'disabled' : ''}>Hoje</button><label class="pick-date">${label}<input type="date" value="${A.day}" aria-label="Escolher data" /></label><button class="icon-btn" data-go="1" aria-label="Próximo">${icon('right')}</button></div>${seg('mode', [['day', 'Dia'], ['week', 'Semana']], A.mode)}
       ${all() ? `<div class="cluster filters"><select class="input grow" id="fp" aria-label="Filtrar por colaborador">${opts(T.cat.pros.filter((p) => p.active || p.id === A.pro), A.pro, 'Colaborador')}</select><select class="input grow" id="fs" aria-label="Filtrar por serviço">${opts(T.cat.services, A.service, 'Serviço')}</select></div>` : ''}</div>
     ${A.mode === 'day' ? `<div class="strip">${week.map((k) => `<button class="day ${k === today ? 'today' : ''}" data-day="${k}" aria-pressed="${k === A.day}" aria-label="${date.long(k)}"><small>${date.wd(k)}</small><b>${date.num(k)}</b></button>`).join('')}</div>` : ''}
     <div id="body">${loading(4)}</div></div>${edits() ? `<button class="fab" data-new aria-label="Novo agendamento">${icon('plus')}</button>` : ''}`;
@@ -41,7 +40,7 @@ export async function render(el) {
     if (hit('go')) { A.day = addDays(A.day, step * Number(hit('go').dataset.go)); again(); }
     if (hit('today')) { A.day = today; again(); }
     if (hit('day')) { A.day = hit('day').dataset.day; A.mode = 'day'; again(); }
-    if (hit('new')) newBooking({ day: A.day < today ? today : A.day, proId: A.pro || null, serviceId: A.service || null, onDone: refresh });
+    if (hit('new')) create();
     if (hit('block-new')) blockSheet({ day: A.day, proId: A.pro, pros: all() ? T.cat.pros.filter((p) => p.active) : [{ id: T.me.proId, name: T.me.name }], onChange: refresh });
     if (hit('appt')) openAppt(A.data.bookings.find((b) => b.id === hit('appt').dataset.appt), refresh);
     if (hit('block')) unblock(A.data.blocks.find((b) => b.id === hit('block').dataset.block), refresh);
@@ -51,6 +50,8 @@ export async function render(el) {
   await load();
 }
 export const refresh = () => load().catch(fail);
+/** Agendar a partir daqui já leva o dia e os filtros escolhidos. */
+export const create = () => { const today = todayKey(); newBooking({ day: !A.day || A.day < today ? today : A.day, proId: A.pro || null, serviceId: A.service || null, onDone: refresh }); };
 wide.addEventListener('change', () => { if (A.data && $('#body') && $('.strip, .toolbar')) draw(); });
 
 async function load() {
@@ -92,5 +93,5 @@ function dayGrid(d) {
     <div class="hours" style="height:${H}px">${Array.from({ length: to - from }, (_, i) => (i ? `<span style="top:${i * HOUR}px">${String(from + i).padStart(2, '0')}:00</span>` : '')).join('')}</div>${d.pros.map(col).join('')}</div>`;
 }
 const weekDays = (d) => Array.from({ length: 7 }, (_, i) => { const k = addDays(d.date, i); return [k, d.bookings.filter((b) => dayOf(b.start) === k && (A.cancelled || b.status !== 'cancelled'))]; });
-const weekGrid = (d) => `<div class="week">${weekDays(d).map(([k, list]) => `<div class="wday ${k === todayKey() ? 'today' : ''}"><button class="whead" data-day="${k}"><span>${date.wd(k)} ${date.num(k)}</span><span class="small muted">${list.length || ''}</span></button>${list.map((b) => `<button class="wev" data-appt="${esc(b.id)}"><span class="soft num">${timeOf(b.start)}${A.pro || !all() ? '' : ` · ${esc(first(T.cat.pros.find((p) => p.id === b.proId)?.name))}`}</span><b>${esc(b.clientName)}</b><span class="soft">${esc(b.serviceName)}</span>${mark(b)[1] ? `<span class="tag ${{ late: 'warn', no_show: 'warn', completed: 'ok', cancelled: '' }[mark(b)[0]]}">${mark(b)[1]}</span>` : ''}</button>`).join('')}</div>`).join('')}</div>`;
+const weekGrid = (d) => `<div class="week">${weekDays(d).map(([k, list]) => `<div class="wday ${k === todayKey() ? 'today' : ''}"><button class="whead" data-day="${k}"><span>${date.wd(k)} ${date.num(k)}</span><span class="small muted">${list.length || ''}</span></button>${list.map((b) => `<button class="wev ${mark(b)[0]}" data-appt="${esc(b.id)}"><span class="soft num">${timeOf(b.start)}${A.pro || !all() ? '' : ` · ${esc(first(T.cat.pros.find((p) => p.id === b.proId)?.name))}`}</span><b>${esc(b.clientName)}</b><span class="soft">${esc(b.serviceName)}</span>${mark(b)[1] ? `<span class="tag ${{ late: 'warn', no_show: 'warn', completed: 'ok', cancelled: '' }[mark(b)[0]]}">${mark(b)[1]}</span>` : ''}</button>`).join('')}</div>`).join('')}</div>`;
 const weekList = (d, o) => { const h = weekDays(d).filter(([, l]) => l.length).map(([k]) => `<section class="stack tight"><h2>${date.near(k)}</h2>${dayList(d, k, o)}</section>`).join(''); return h ? `<div class="stack">${h}</div>` : `<div class="card">${empty('calendar', 'Nenhum atendimento nesta semana.')}</div>`; };

@@ -79,7 +79,7 @@ try {
   await page.locator('input[type=file]').nth(0).setInputFiles(png([20, 90, 160])); await see('Imagem enviada'); await page.waitForTimeout(300); await page.locator('input[type=file]').nth(1).setInputFiles(png([90, 160, 200], 640, 360)); await page.waitForTimeout(600);
   await page.evaluate(() => { const i = document.querySelector('[name=brandColor]'); i.value = '#7a1f5c'; i.dispatchEvent(new Event('input', { bubbles: true })); });
   await page.fill('[name=headline]', 'Cuidado com hora marcada'); await page.fill('[name=about]', 'Atendimento individual.'); await page.fill('[name=whatsapp]', '11911112222'); await page.fill('[name=address]', 'Rua das Flores, 10'); await page.fill('[name=city]', 'Campinas, SP');
-  expect((await page.locator('.preview').innerText()).includes('Cuidado com hora marcada') && await page.locator('.preview .cover').count() === 2, 'a prévia não mostrou as mudanças antes de salvar'); expect((await (await page.context().request.get(`${server.base}/api/catalog`)).json()).settings.name !== 'Clínica Horizonte', 'a prévia mudou o aplicativo do cliente antes de salvar'); await page.click('main [type=submit]'); await see('Identidade salva'); await shot('identidade');
+  expect((await page.locator('.preview').innerText()).includes('Cuidado com hora marcada') && await page.locator('.preview .art img').count() === 2, 'a prévia não mostrou as mudanças antes de salvar'); expect((await (await page.context().request.get(`${server.base}/api/catalog`)).json()).settings.name !== 'Clínica Horizonte', 'a prévia mudou o aplicativo do cliente antes de salvar'); await page.click('main [type=submit]'); await see('Identidade salva'); await shot('identidade');
   await go('/admin/#/inicio'); await page.waitForSelector('.stats'); expect(!await page.locator('text=Configuração inicial').count(), 'configuração inicial não sumiu');
 
   /* 4. O aplicativo de Agendamento reflete tudo */
@@ -93,7 +93,7 @@ try {
   for (const i of await page.locator('img[src*="/media/"]:visible').all()) await i.scrollIntoViewIfNeeded(); // fotos carregam conforme aparecem
   await page.waitForTimeout(400);
   expect(await page.evaluate(() => [...document.images].filter((i) => i.src.includes('/media/') && i.offsetParent).every((i) => i.complete && i.naturalWidth > 0)) && await page.locator('img[src*="/media/"]').count() >= 5, 'logotipo, capa ou fotos não carregaram'); await page.evaluate(() => scrollTo(0, 0)); await shot('agendamento-com-identidade');
-  const logo = await page.locator('.id img:visible, .top .brand img:visible').first().boundingBox(), brand = await page.locator('.id > span:visible, .top .brand > span:visible').first().boundingBox();
+  const logo = await page.locator('.id img:visible, .top .brand img:visible').first().boundingBox(), brand = await page.locator('.id > span:visible, .top .brand > span:last-child:visible').first().boundingBox();
   expect(logo.width === logo.height && logo.width <= 48 && brand.height <= 32, `logotipo ou nome deformado: ${JSON.stringify([logo, brand])}`);
 
   /* 5. Agendamento do cliente, com login só na confirmação */

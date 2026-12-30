@@ -1,7 +1,8 @@
 // Início: identidade do estabelecimento, botão de agendar, serviços, profissionais, produtos e contato.
 import { api, date, dayOf, duration, esc, maskPhone, priceLabel, money, timeOf, todayKey, waUrl, WEEK, WEEKDAYS, weekday } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
-import { $, avatar } from '../../shared/ui.js';
+import { arcs } from '../../shared/logo.js';
+import { $, avatar, themeToggle } from '../../shared/ui.js';
 import { pro, S } from '../state.js';
 
 const safe = (u) => (/^https:\/\//.test(u || '') ? esc(u) : '');
@@ -27,9 +28,9 @@ export function render(el) {
     ...[['instagram', 'Instagram', 'instagram'], ['facebook', 'Facebook', 'external'], ['tiktok', 'TikTok', 'external'], ['website', 'Site', 'external']].map(([k, l, i]) => safe(s[k]) && link(safe(s[k]), i, l)),
   ].filter(Boolean).join('');
   const { services, pros, products } = S.cat;
-  el.innerHTML = `<section class="hero ${s.cover ? 'with-cover' : ''}">${s.cover ? `<img src="/media/${esc(s.cover)}" alt="" />` : ''}<div class="in">
-      <div class="id">${avatar({ name: s.name, photo: s.logo }, 'sq')}<span>${esc(s.name)}</span></div><h1>${esc(s.headline)}</h1>${s.about ? `<p>${esc(s.about)}</p>` : ''}
-      ${services.length ? '<a class="btn cta" href="#/agendar">Agendar horário</a>' : ''}</div></section>
+  el.innerHTML = `<section class="hero ${s.cover ? 'with-cover' : ''}"><div class="art">${s.cover ? `<img src="/media/${esc(s.cover)}" alt="" />` : arcs()}</div><div class="in">
+      <div class="id">${avatar({ name: s.name, photo: s.logo }, 'sq')}<span>${esc(s.name)}</span>${themeToggle()}</div><h1>${esc(s.headline)}</h1>${s.about ? `<p>${esc(s.about)}</p>` : ''}
+      ${services.length ? '<a class="btn primary cta" href="#/agendar">Agendar horário</a>' : ''}</div></section>
     <div class="home"><div id="next" hidden></div>
     <section><h2>Serviços</h2>${services.length ? serviceMenu() : '<p class="soft">Os serviços ainda não foram publicados.</p>'}</section>
     ${pros.length ? `<section><h2>Profissionais</h2><ul class="team">${pros.map((p) => `<li>${avatar(p, 'lg')}<span class="title">${esc(p.name)}</span><span class="small muted">${esc(p.title)}</span></li>`).join('')}</ul></section>` : ''}

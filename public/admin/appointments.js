@@ -10,9 +10,9 @@ export const statusTag = (b) => { const open = b.status === 'confirmed' && b.end
 /** Marca curta para a grade: a situação aparece em texto, não só na cor. */
 export const mark = (b) => (b.status === 'confirmed' ? (b.end < Date.now() ? ['late', 'Dar baixa'] : ['confirmed', '']) : { completed: ['completed', 'Realizado'], no_show: ['no_show', 'Faltou'], cancelled: ['cancelled', 'Cancelado'] }[b.status]);
 
-export const row = (b, { showPro = false, showDay = false } = {}) => `<button class="row appt ${b.status} ${b.end < Date.now() ? 'past' : ''}" data-appt="${esc(b.id)}">
+export const row = (b, { showPro = false, showDay = false } = {}) => `<button class="row appt ${mark(b)[0]} ${b.end < Date.now() ? 'past' : ''}" data-appt="${esc(b.id)}">
   <span class="at">${timeOf(b.start)}<small>${showDay ? date.short(dayOf(b.start)) : timeOf(b.end)}</small></span>
-  <span class="grow"><span class="title">${esc(b.clientName)}</span><span class="small soft">${esc(b.serviceName)}${showPro ? ` · ${esc(first(proOf(b.proId)?.name))}` : ''}</span></span>${b.status === 'confirmed' && b.end > Date.now() ? '' : statusTag(b)}</button>`;
+  <span class="slot"><span class="grow"><span class="title">${esc(b.clientName)}</span><span class="small soft">${esc(b.serviceName)}${showPro ? ` · ${esc(first(proOf(b.proId)?.name))}` : ''}</span></span>${b.status === 'confirmed' && b.end > Date.now() ? '' : statusTag(b)}</span></button>`;
 
 export const setStatus = (b, status) => api(`bookings/${b.id}`, { method: 'PATCH', body: { status } });
 export const greet = (b) => waUrl(b.clientPhone, `Olá, ${first(b.clientName)}! Aqui é da ${T.cat.settings.name}.`);
@@ -36,7 +36,7 @@ export function detail(b, { onChange, extra = {} }) {
       ${extra.remind && b.status === 'confirmed' && b.start > Date.now() && b.customerId ? `<button class="btn" data-x="remind">${icon('bell')} Lembrar horário</button>` : ''}
       ${extra.reschedule && b.status === 'confirmed' ? `<button class="btn" data-x="reschedule">${icon('move')} Remarcar</button>` : ''}
       ${b.status === 'completed' || b.status === 'no_show' ? '<button class="btn" data-do="confirmed">Desfazer baixa</button>' : ''}</div>
-      <div class="between">${extra.client && b.customerId ? `<a class="link" href="#/clientes/${esc(b.customerId)}">Ver cliente</a>` : '<span></span>'}${extra.cancel && b.status === 'confirmed' ? '<button class="btn quiet" style="color:var(--bad)" data-x="cancel">Cancelar atendimento</button>' : ''}</div>`,
+      <div class="between">${extra.client && b.customerId ? `<a class="link" href="#/clientes/${esc(b.customerId)}">Ver cliente</a>` : '<span></span>'}${extra.cancel && b.status === 'confirmed' ? `<button class="btn quiet danger" data-x="cancel">${icon('x')} Cancelar atendimento</button>` : ''}</div>`,
   });
   syncRow(b, $('#sync', s.el), onChange);
   s.el.addEventListener('click', (e) => {
@@ -90,8 +90,8 @@ export async function unblock(x, onChange) {
 /** Lista do dia, em ordem, com a linha "agora". */
 export function dayList(data, day, opts) {
   const now = Date.now(), items = [...data.bookings.filter((b) => dayOf(b.start) === day && (opts.cancelled || b.status !== 'cancelled')).map((b) => [b.start, row(b, opts), b.end]),
-    ...data.blocks.filter((x) => dayOf(x.start) === day).map((x) => [x.start, `<button class="row appt" data-block="${esc(x.id)}"><span class="at">${timeOf(x.start)}<small>${timeOf(x.end)}</small></span><span class="grow"><span class="title soft">Bloqueado</span><span class="small muted">${esc(x.reason || 'Sem motivo informado')}${opts.showPro ? ` · ${esc(first(proOf(x.proId)?.name))}` : ''}</span></span>${icon('ban')}</button>`, x.end])].sort((a, b) => a[0] - b[0]);
+    ...data.blocks.filter((x) => dayOf(x.start) === day).map((x) => [x.start, `<button class="row appt block" data-block="${esc(x.id)}"><span class="at">${timeOf(x.start)}<small>${timeOf(x.end)}</small></span><span class="slot"><span class="grow"><span class="title soft">Bloqueado</span><span class="small muted">${esc(x.reason || 'Sem motivo informado')}${opts.showPro ? ` · ${esc(first(proOf(x.proId)?.name))}` : ''}</span></span>${icon('ban')}</span></button>`, x.end])].sort((a, b) => a[0] - b[0]);
   const at = day === todayKey() ? items.findIndex(([start]) => start > now) : -2;
   const line = `<li class="now">Agora, ${timeOf(now)}</li>`;
-  return items.length ? `<div class="card"><ul>${items.map(([, h], i) => `${i === at ? line : ''}<li>${h}</li>`).join('')}${at === -1 ? line : ''}</ul></div>` : '';
+  return items.length ? `<div class="card"><ul class="timeline">${items.map(([, h], i) => `${i === at ? line : ''}<li>${h}</li>`).join('')}${at === -1 ? line : ''}</ul></div>` : '';
 }

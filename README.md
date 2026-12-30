@@ -1,4 +1,6 @@
-# Agenda
+# TeuRitmo
+
+*Teu negócio. Teu ritmo.* Um produto da Ritmo Soluções Software.
 
 Plataforma de agendamento e gestão para qualquer estabelecimento que presta serviços com hora marcada. São dois aplicativos no navegador, sobre a mesma API e o mesmo banco:
 
@@ -11,10 +13,10 @@ Categorias, serviços, produtos, preços, colaboradores, nome, logotipo, cor e t
 
 ## Começar
 
-Requer Node 22.13 ou mais novo. Não há dependências para instalar. **Versão 1.0.0-rc.2, candidata à homologação**, na branch `estabilizacao-v1`:
+Requer Node 22.13 ou mais novo. Não há dependências para instalar. **Versão 1.1.0-rc.1, com a identidade TeuRitmo**, na branch `redesign/teuritmo`. A versão anterior continua na `main`:
 
 ```bash
-git clone --branch estabilizacao-v1 https://github.com/Ja1-Costa/Agenda.git
+git clone --branch redesign/teuritmo https://github.com/Ja1-Costa/Agenda.git
 ```
 
 Para **uso real ou homologação**, copie `.env.example` para `.env`, preencha e rode `npm start`. O banco começa vazio, e o Início da Gestão mostra o que falta configurar até um cliente conseguir agendar.
@@ -30,6 +32,8 @@ Para **apresentar com dados fictícios**, sem Google e sem senha, rode `npm run 
 | [Google](docs/GOOGLE.md) | Credenciais, login, agenda, conferência com contas reais |
 | [Operação](docs/OPERACAO.md) | Backup, restauração, chaves, atualização, logs, plano de recuperação |
 | [Regras do CRM](docs/CRM.md) | Retorno, carência, contatos |
+| [Design System](docs/DESIGN.md) | Marca, cores, tipos e regras de uso |
+| [Relatório do redesign](docs/RELATORIO-REDESIGN.md) | O que mudou, decisões, testes e limites |
 | [Arquitetura](docs/ARQUITETURA.md) | Partes do sistema e decisões |
 | [Homologação](docs/HOMOLOGACAO.md) | Checklist antes do piloto |
 | [Relatório da V1.0](docs/RELATORIO-V1-RC2.md) | Causas, correções, testes e parecer ([rc.1](docs/RELATORIO-V1.md)) |
@@ -41,7 +45,7 @@ Início, Agendar, Meus horários e Perfil. O cliente vê serviços, preços, pro
 
 ## Gestão
 
-No computador, menu lateral. No celular, Início, Agenda, CRM e Mais. O menu mostra só o que a pessoa pode usar, e o servidor confere de novo em cada chamada (`server/permissions.js`).
+No computador, menu lateral recolhível e barra superior com busca, Agendar, alertas e tema. No celular, Início, Agenda, CRM e Mais. O menu mostra só o que a pessoa pode usar, e o servidor confere de novo em cada chamada (`server/permissions.js`).
 
 | Perfil | Acesso |
 |---|---|
@@ -83,12 +87,12 @@ server/            API e regras (Node + SQLite embutido)
 public/
   site/            aplicativo de Agendamento
   admin/           aplicativo de Gestão
-  shared/          design system: tokens.css, ui.css, ui.js, ícones e fonte
+  shared/          design system: tokens.css, ui.css, ui.js, marca, ícones e fontes
 test/              servidor; test/ui: navegador
 docs/
 ```
 
-**Visual:** `public/shared/tokens.css` concentra medidas, tipografia e as cores dos dois temas, com nomes de função (fundo, superfície, texto, alerta). A cor da empresa vem do cadastro, e `brand.js` gera uma versão legível para cada tema. `theme.js` aplica a escolha antes da primeira pintura. O administrador muda a marca, nunca a estrutura.
+**Visual:** `public/shared/tokens.css` concentra medidas, tipografia e as cores dos dois temas, com nomes de função (fundo, superfície, texto, alerta). No Agendamento, a cor da empresa vem do cadastro (na Gestão, é sempre o rubi TeuRitmo), e `brand.js` gera uma versão legível para cada tema. `theme.js` aplica a escolha antes da primeira pintura. O administrador muda a marca, nunca a estrutura.
 
 ## Testes
 

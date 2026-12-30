@@ -144,7 +144,7 @@ export const DEFAULT_SETTINGS = {
   name: 'Meu estabelecimento',
   logo: null,
   cover: null,
-  brandColor: '#2f4a6d',
+  brandColor: '#b91c3c',
   headline: 'Seu próximo horário a poucos toques.',
   about: 'Escolha o serviço, o profissional e o melhor horário para você.',
   phone: '', whatsapp: '', email: '',

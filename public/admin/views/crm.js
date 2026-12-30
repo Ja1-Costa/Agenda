@@ -1,7 +1,7 @@
 // CRM: quem precisa voltar, com contato manual pelo WhatsApp. A lista de espera e os textos ficam em telas próprias.
 import { addDays, date, dayOf, debounce, esc, first, money, plural, timeOf, todayKey } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
-import { $, ask, busy, empty, fail, field, invalid, loading, onSeg, onSubmit, parseNumber, seg, sheet, toast, toggle } from '../../shared/ui.js';
+import { $, ask, busy, cycle, empty, fail, field, invalid, loading, onSeg, onSubmit, parseNumber, seg, sheet, toast, toggle } from '../../shared/ui.js';
 import { bindContactNotes, contact, contactButton, contactNote } from '../contact.js';
 import { api, can, proOf, svcOf, T } from '../session.js';
 import { newBooking } from './booking-form.js';
@@ -27,7 +27,7 @@ async function returns() {
   const none = { overdue: 'Ninguém com retorno atrasado.', due_soon: 'Ninguém perto da data de voltar.', inactive: 'Nenhum cliente inativo.' }[C.cls];
   box.innerHTML = `<div class="stack"><div class="toolbar">${seg('cls', [['due_soon', `Próximo <span class="n">${r.counts.due_soon}</span>`], ['overdue', `Atrasado <span class="n">${r.counts.overdue}</span>`], ['inactive', `Inativo <span class="n">${r.counts.inactive}</span>`]], C.cls, 'fill')}
       <div class="cluster filters"><select class="input" id="p" aria-label="Filtrar por colaborador">${opts(T.cat.pros, C.pro, 'Colaborador')}</select><select class="input" id="s" aria-label="Filtrar por serviço">${opts(T.cat.services.filter((x) => x.expected_days), C.service, 'Serviço')}</select></div></div>
-    ${r.items.length ? `<div class="card"><div class="people-head" aria-hidden="true"><span>Cliente</span><span>Fez pela última vez</span><span>Volta a cada</span><span>Serviço</span><span>Situação</span></div><ul class="people-list">${r.items.map(clientRow).join('')}</ul></div>${r.items.length < r.total ? '<button class="btn block" data-more>Mostrar mais</button>' : ''}` : `<div class="card">${empty('check-circle', none)}</div>`}
+    ${r.items.length ? `<p class="small soft">${eligible(r)}</p><div class="card"><div class="people-head" aria-hidden="true"><span>Cliente</span><span>Serviço habitual</span><span>Último atendimento</span><span>Ritmo de retorno</span><span>Previsão</span></div><ul class="people-list">${r.items.map(clientRow).join('')}</ul></div>${r.items.length < r.total ? '<button class="btn block" data-more>Mostrar mais</button>' : ''}` : `<div class="card">${empty('check-circle', none)}</div>`}
     ${r.results.contacted ? `<p class="small muted">Últimos 30 dias: ${plural(r.results.contacted, 'cliente contatado', 'clientes contatados')}, ${r.results.booked} ${r.results.booked === 1 ? 'agendou' : 'agendaram'}${r.results.revenue ? ` (${money(r.results.revenue)} já realizados)` : ''}.</p>` : ''}</div>`;
   onSeg(box, 'cls', (v) => { C.cls = v; C.limit = 30; returns().catch(fail); });
   $('#p', box).onchange = (e) => { C.pro = e.target.value; returns().catch(fail); };
@@ -36,6 +36,8 @@ async function returns() {
   bindClients(box.firstElementChild, refresh, r.items);
 }
 
+/** Quantos dá para chamar agora. O servidor decide cada caso; sem a lista inteira na tela, a conta diz de quantos é. */
+const eligible = (r) => { const n = r.items.filter((c) => c.contact.ok).length; return `<strong class="num">${n}</strong> ${r.items.length < r.total ? `dos ${r.items.length} mostrados ` : ''}${n === 1 ? 'pode ser chamado' : 'podem ser chamados'} agora pelo WhatsApp.`; };
 const situation = (c) => (c.cls === 'overdue' ? ['bad', `${plural(c.daysLate, 'dia')} de atraso`] : c.cls === 'due_soon' ? ['warn', c.daysLate ? 'Na hora de voltar' : `Volta ${date.near(dayOf(c.nextExpected)).toLowerCase()}`] : ['', 'Inativo']);
 /** Uma linha por cliente: no computador vira tabela; no celular, três linhas de texto e o botão. */
 export const clientRow = (c) => {
@@ -45,8 +47,9 @@ export const clientRow = (c) => {
   // Um cliente, uma linha: os outros serviços atrasados entram aqui, e a mensagem é uma só
   const also = c.returns.filter((x) => x.cls === 'overdue' && x.serviceId !== c.returnService).map((x) => svcOf(x.serviceId)?.name).filter(Boolean);
   return `<li data-client-row="${esc(c.id)}"><a class="who" href="#/clientes/${esc(c.id)}"><span class="title">${esc(c.name)}</span><span class="small muted num">${esc(c.phone || 'Sem WhatsApp')}</span></a>
-    <span class="last"><span class="lbl">Último </span>${ago(c.returnSince)}</span><span class="freq"><span class="lbl">Volta a cada </span>${plural(c.interval, 'dia')}${c.intervalSource === 'servico' ? '<span class="xs muted"> (estimativa)</span>' : ''}</span><span class="usual">${usual.join(' · ')}${also.length ? `<span class="xs muted"> Também: ${also.map(esc).join(', ')}</span>` : ''}</span>
-    <span class="sit"><span class="tag ${tone}">${label}</span>${contactNote(c.contact)}</span><span class="act">${action}</span></li>`;
+    <span class="usual">${usual.join(' · ')}${also.length ? `<span class="xs muted"> Também: ${also.map(esc).join(', ')}</span>` : ''}</span>
+    <span class="last">${ago(c.returnSince)}</span><span class="freq">${cycle(c.returnSince, c.interval, c.cls === 'inactive')}<span><span class="lbl">· ciclo de</span><span class="cap">A cada</span> ${plural(c.interval, 'dia')}${c.intervalSource === 'servico' ? '<span class="xs muted"> (estimativa)</span>' : ''}</span></span>
+    <span class="sit"><span class="tag ${tone}">${label}</span>${c.nextExpected && c.cls !== 'due_soon' ? `<span class="due small muted">Esperado em ${date.short(dayOf(c.nextExpected))}</span>` : ''}${contactNote(c.contact)}</span><span class="act">${action}</span></li>`;
 };
 export function bindClients(box, onDone, items) {
   bindContactNotes(box, (el) => items.find((c) => c.id === el.closest('[data-client-row]').dataset.clientRow)?.contact, onDone);

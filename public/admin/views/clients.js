@@ -1,7 +1,7 @@
 // Clientes: busca, situação de retorno e ficha completa com histórico.
 import { date, dayOf, debounce, esc, money, plural, timeOf } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
-import { $, $$, ask, avatar, busy, empty, fail, loading, toast } from '../../shared/ui.js';
+import { $, $$, ask, avatar, busy, cycle, empty, fail, loading, toast } from '../../shared/ui.js';
 import { bindContactNotes, contact, registerContact } from '../contact.js';
 import { STATUS } from '../appointments.js';
 import { api, can, proOf, svcOf } from '../session.js';
@@ -51,7 +51,7 @@ export function returnText(c) {
 /** Um serviço por linha: cada um tem a própria frequência. */
 const returnRow = (r, min) => {
   const [tone, label] = r.booked ? ['brand', 'Já marcado'] : { overdue: ['bad', `${plural(r.daysLate, 'dia')} de atraso`], due_soon: ['warn', 'Perto de voltar'], inactive: ['', 'Inativo'], recurring: ['ok', 'Em dia'] }[r.cls];
-  return `<li class="ret"><span><span class="title">${esc(svcOf(r.serviceId)?.name || 'Serviço')}</span><br /><span class="small muted">${r.intervalSource === 'historico' ? `Volta a cada ${plural(r.interval, 'dia')}` : `Estimativa de ${plural(r.interval, 'dia')}: menos de ${min} visitas`} · última ${ago(r.daysSince)}</span></span><span class="tag ${tone}">${label}</span></li>`;
+  return `<li class="ret"><span><span class="title">${esc(svcOf(r.serviceId)?.name || 'Serviço')}</span><br /><span class="small muted">${r.intervalSource === 'historico' ? `Volta a cada ${plural(r.interval, 'dia')}` : `Estimativa de ${plural(r.interval, 'dia')}: menos de ${min} visitas`} · última ${ago(r.daysSince)}</span>${cycle(r.daysSince, r.interval, r.cls === 'inactive')}</span><span class="tag ${tone}">${label}</span></li>`;
 };
 
 async function page(el, id) {

@@ -2,10 +2,12 @@
 // o servidor confere de novo em cada chamada.
 import { esc } from '../shared/core.js';
 import { icon } from '../shared/icons.js';
-import { avatar } from '../shared/ui.js';
+import { appearance, avatar } from '../shared/ui.js';
 import * as account from './account.js';
 import { api, can, logout, start, T } from './session.js';
+import { quickSearch } from './search.js';
 import * as agenda from './views/agenda.js';
+import { newBooking } from './views/booking-form.js';
 import * as categories from './views/categories.js';
 import * as clients from './views/clients.js';
 import * as commissions from './views/commissions.js';
@@ -26,7 +28,7 @@ const more = {
     const groups = T.menu().map(([title, list]) => [title, list.filter(([, r]) => !(typeof r.bottom === 'function' ? r.bottom() : r.bottom))]).filter(([, l]) => l.length);
     el.innerHTML = `<div class="narrow page"><h1>Mais</h1>
       ${groups.map(([title, list]) => `<section>${title ? `<h2 class="group">${title}</h2>` : ''}<ul class="card">${list.map(item).join('')}</ul></section>`).join('')}
-      <section><h2 class="group">Conta</h2><ul class="card"><li><a class="row slim" href="#/conta">${avatar(T.me, 'sm')}<span class="grow">${esc(T.me.name)}</span>${icon('right')}</a></li>${can('settings.manage') ? `<li><a class="row slim" href="${esc(T.cat.siteUrl)}/" target="_blank" rel="noopener">${icon('external')}<span class="grow">Abrir página de agendamento</span></a></li>` : ''}<li><button class="row slim" id="out">${icon('logout')}<span class="grow">Sair</span></button></li></ul></section></div>`;
+      <section><h2 class="group">Conta</h2><ul class="card"><li><a class="row slim" href="#/conta">${avatar(T.me, 'sm')}<span class="grow">${esc(T.me.name)}</span>${icon('right')}</a></li>${can('settings.manage') ? `<li><a class="row slim" href="${esc(T.cat.siteUrl)}/" target="_blank" rel="noopener">${icon('external')}<span class="grow">Abrir página de agendamento</span></a></li>` : ''}<li><button class="row slim" id="out">${icon('logout')}<span class="grow">Sair</span></button></li></ul></section>${appearance()}</div>`;
     el.querySelector('#out').onclick = logout;
   },
 };
@@ -55,7 +57,7 @@ const routes = {
 const COUNT = { crm: ['crm.use', async () => (await api('waitlist', { app: true })).offers.filter((o) => o.status === 'open').length], alerts: ['agenda.all', async () => (await api('alerts', { app: true })).items.length] };
 const count = async (k) => { if (!can(COUNT[k][0])) return; try { const n = await COUNT[k][1](); if (n !== T.badges[k]) { T.badges[k] = n; T.chrome?.(); } } catch { /* próximo aviso */ } };
 await start({
-  routes, onEvent: (ev) => { if (['waitlist', 'bookings'].includes(ev.type)) count('crm'); if (['sync', 'bookings'].includes(ev.type)) count('alerts'); },
+  routes, search: quickSearch, create: () => newBooking({ onDone: () => T.render() }), onEvent: (ev) => { if (['waitlist', 'bookings'].includes(ev.type)) count('crm'); if (['sync', 'bookings'].includes(ev.type)) count('alerts'); },
   menu: [
     ['', ['inicio']],
     ['Gestão', ['agenda', 'crm', 'financeiro', 'comissoes', 'historico']],

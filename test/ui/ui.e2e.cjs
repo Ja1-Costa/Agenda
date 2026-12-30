@@ -11,7 +11,7 @@ const { cpus, tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { deflateSync, crc32 } = require('node:zlib');
 
-const SIZES = { 320: 568, 360: 800, 390: 844, 430: 932, 768: 1024, 1280: 800, 1440: 900, 1920: 1080 };
+const SIZES = { 320: 568, 360: 800, 390: 844, 430: 932, 768: 1024, 1280: 720, 1440: 900, 1920: 1080 };
 const widths = (process.env.UI_WIDTHS || Object.keys(SIZES).join(',')).split(',').map(Number);
 const OUT = process.env.UI_OUT || join(__dirname, '../../test-results/ui');
 const problems = [];
@@ -57,6 +57,8 @@ function audit([touch, W]) {
     ctx.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;  ctx.letterSpacing = s.letterSpacing === "normal" ? "0px" : s.letterSpacing;
     const room = (/inline/.test(s.display) && el.tagName !== 'SELECT' ? (el.parentElement.closest(':not(span):not(b):not(small)') || el.parentElement) : el), rs = getComputedStyle(room), w = room.clientWidth - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight);
     const need = Math.max(...(el.tagName === 'SELECT' ? [txt] : txt.split(/\s+/).filter((x) => x.length < 22 && !/[@/]/.test(x))).map((x) => ctx.measureText(x).width), 0);
+    // Só algarismos: a tela usa os tabulares, que o canvas não mede. Vale o que está desenhado: uma linha só, sem sobrar
+    if (/^[\d:.,\s]+$/.test(txt) && el.tagName !== 'SELECT') { const wrapped = [...el.childNodes].some((n) => { if (n.nodeType !== 3 || !n.textContent.trim()) return false; const g = document.createRange(); g.selectNode(n); return new Set([...g.getClientRects()].map((q) => Math.round(q.top))).size > 1; }); if (wrapped || el.scrollWidth > el.clientWidth + 1 && s.display !== 'inline') out.push(`número quebrado ${name(el)}`); continue; }
     if (w > 0 && need > w + 2) out.push(`texto cortado ou quebrado ${name(el)}`);
   }
   // Contraste do texto visível sobre o fundo sólido mais próximo
@@ -159,7 +161,7 @@ async function run(W, browser) {
       await p.reload(); await expect(p, '[data-new-backup]', 'botão de novo backup'); await expect(p, '[data-item=push]', 'enviar ao Google'); await expect(p, '[data-item=retry]', 'conferir de novo'); await check(p, 'gestao-avisos-restauracao'); await p.locator('[data-item=retry]').scrollIntoViewIfNeeded(); await check(p, 'gestao-divergencias');
       await p.unroute(/api\/staff\/alerts$/); await p.unroute(/api\/staff\/dashboard$/); await p.reload();
       await goto(p, '/admin/#/integracoes', '[data-new-backup]'); await p.click('[data-new-backup]'); await toast(p, 'Backup concluído e conferido'); await expect(p, '[data-backup] .tag.ok', 'último backup válido'); await check(p, 'gestao-backup');
-      await goto(p, '/admin/#/inicio', '#find'); await p.fill('#find', 'joao'); await expect(p, '#found a:has-text("João Martins")', 'busca rápida'); await check(p, 'gestao-busca-rapida');
+      await goto(p, '/admin/#/inicio', '.stats'); await p.fill('[aria-label^="Buscar cliente por"]:visible', 'joao'); await expect(p, '#found a:has-text("João Martins"):visible, #found-top a:has-text("João Martins"):visible', 'busca rápida'); await check(p, 'gestao-busca-rapida');
       // Mesmo número com outro nome: pergunta de quem é; depois a gestão confere os cadastros repetidos
       await p.click('[data-new]:visible'); await p.click('dialog [data-new]'); await p.fill('dialog [name=name]', 'Outra Pessoa'); await p.fill('dialog [name=phone]', '11900000001'); await p.selectOption('dialog [name=serviceId]', 'manutencao'); await p.fill('dialog [name=day]', day); await p.waitForTimeout(400); await p.click('dialog .time >> nth=1'); quiet = true; await p.click('dialog [type=submit]'); await expect(p, '[data-decide]', 'número já cadastrado'); quiet = false; await check(p, 'gestao-numero-repetido'); await p.click('[data-decide] button:has-text("outra pessoa")'); await toast(p, 'Agendado');
       await goto(p, '/admin/#/clientes/repetidos', '[data-apart]'); await check(p, 'gestao-cadastros-repetidos'); await p.click('[data-apart]'); await expect(p, '#dups .empty', 'par conferido');
@@ -193,7 +195,7 @@ async function run(W, browser) {
     },
     /** Aparência: individual, sem login, por aplicativo, persistente e sem piscar. */
     async tema() {
-      const p = await open(), theme = (x) => x.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor, document.querySelector('meta[name=theme-color]').content].join()), DARK = ['dark,rgb(16, 18, 22),#181b21', 'dark,rgb(24, 27, 33),#181b21'], LIGHT = ['light,rgb(247, 247, 248),#ffffff', 'light,rgb(255, 255, 255),#ffffff'];
+      const p = await open(), theme = (x) => x.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor, document.querySelector('meta[name=theme-color]').content].join()), DARK = ['dark,rgb(20, 16, 18),#141012'], LIGHT = ['light,rgb(248, 247, 247),#ffffff', 'light,rgb(255, 255, 255),#ffffff'];
       const is = async (x, want, what) => { let got; for (let i = 0; i < 20; i++) { got = await theme(x); if (want.includes(got)) return; await x.waitForTimeout(50); } say('tema', `${what}: ${got}`); };
       await goto(p, '/', '.hero'); await is(p, LIGHT, 'padrão claro'); await p.emulateMedia({ colorScheme: 'dark' }); await is(p, DARK, 'automático acompanha o aparelho');
       await goto(p, '/#/perfil', '[data-set-theme]'); await p.click('[data-set-theme=light]'); await is(p, LIGHT, 'claro escolhido vence o aparelho'); await p.click('[data-set-theme=dark]'); await p.emulateMedia({ colorScheme: 'light' }); await is(p, DARK, 'escuro escolhido sem login');
@@ -215,6 +217,33 @@ async function run(W, browser) {
         const x = await open(); await goto(x, '/', '.hero'); await check(x, `cor-${c.slice(1)}-inicio`); await x.click('[data-service=padrao]'); await x.click('[data-pro=any]'); await expect(x, '.time', 'horários'); await x.click('.time >> nth=0'); await check(x, `cor-${c.slice(1)}-horario`); await x.context().close();
       }
       await g.context().close(); await p.context().close();
+    },
+    /** Identidade TeuRitmo: marca no lugar certo, menu recolhível, troca rápida de tema e telas de carregamento, erro, sem conexão e textos longos. */
+    async identidade() {
+      const g = await open(), brand = (x) => x.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--brand').trim()), theme = (x) => x.evaluate(() => document.documentElement.dataset.theme), api = (x, m, path, data) => x.context().request[m](`${B}/api/staff/${path}`, { data, headers: { Origin: B } });
+      await goto(g, '/admin/', '[data-id]'); if (!/teuritmo/i.test(await g.innerText('body')) || await g.locator('.motto').innerText() !== 'Teu negócio.\nTeu ritmo.') say('identidade', 'marca ou slogan fora da entrada');
+      await g.click('[data-toggle-theme]:visible'); if (await theme(g) !== 'dark') say('tema', 'troca rápida na entrada'); await g.click('[data-id]:has-text("Marina")'); await expect(g, '.stats', 'entrou');
+      if (await theme(g) !== 'dark') say('tema', 'escolha da entrada perdida ao entrar'); await g.click('[data-toggle-theme]:visible'); await g.reload(); await expect(g, '.stats', 'recarregou'); if (await theme(g) !== 'light') say('tema', 'troca rápida não foi lembrada');
+      if (W >= 1100) { // menu recolhido: lembrado, com nome acessível em cada item
+        const w = () => g.evaluate(() => document.querySelector('#side').offsetWidth), full = await w(); await g.click('[data-rail]'); if (await w() > 80 || full < 200) say('menu', `não recolheu: ${full} → ${await w()}`); await g.reload(); await expect(g, '.stats', 'recarregou'); if (await w() > 80) say('menu', 'não lembrou');
+        for (const [name] of await g.locator('#side a:visible, #side button:visible').evaluateAll((l) => l.filter((x) => !(x.title || x.getAttribute('aria-label'))).map((x) => [x.outerHTML.slice(0, 80)]))) say('menu', `item sem nome: ${name}`);
+        await check(g, 'gestao-menu-recolhido'); await g.click('#side a[title="Mais"]'); await expect(g, 'main a[href="#/servicos"]', 'cadastros com o menu recolhido'); await g.click('[data-rail]'); if (await w() < 200) say('menu', 'não expandiu');
+      }
+      if (!phone) { await g.goto(`${B}/admin/#/clientes`); await expect(g, '#list li', 'clientes'); await g.click('#topbar [data-new]'); await expect(g, 'dialog #q', 'agendar de qualquer tela'); await g.click('dialog [data-close] >> nth=0'); }
+      // Textos no limite de tamanho
+      const long = 'Instituto Interdisciplinar de Bem-Estar e Reabilitação Integr', before = (await (await api(g, 'get', 'catalog')).json()).settings; await api(g, 'put', 'settings', { name: long.slice(0, 60), brandColor: '#1d6b4f', headline: 'Atendimento individual com hora marcada, no seu tempo e do seu jeito aqui'.slice(0, 80), about: 'Texto de apresentação bem longo. '.repeat(12).trim() });
+      const id = (await (await api(g, 'post', 'clients', { name: 'Maria Aparecida dos Santos Albuquerque de Vasconcelos Neta', phone: '11977776666', notes: 'Observação extensa sobre preferências. '.repeat(12) })).json()).id;
+      await g.goto(`${B}/admin/#/clientes/${id}`); await g.reload(); await expect(g, '[data-client]', 'ficha'); await check(g, 'gestao-textos-longos'); if (await brand(g) !== '#b91c3c') say('identidade', `a Gestão perdeu o rubi: ${await brand(g)}`);
+      const x = await open(); await goto(x, '/', '.hero'); if (await brand(x) !== '#1d6b4f') say('identidade', 'o Agendamento não usa a cor da empresa'); await check(x, 'agendamento-textos-longos');
+      if (!/^powered by\s*teuritmo$/i.test((await x.innerText('#powered')).trim())) say('identidade', 'assinatura do produto'); if (/teuritmo/i.test(await x.innerText('main') + await x.title())) say('identidade', 'a marca do produto disputa com a do estabelecimento');
+      await x.click('[data-toggle-theme]:visible'); await x.reload(); await expect(x, '.hero', 'recarregou'); if (await theme(x) !== 'dark') say('tema', 'troca rápida no Agendamento'); await x.click('[data-toggle-theme]:visible');
+      // Carregando, falha e sem conexão, com o caminho de volta
+      await x.route(/api\/availability/, async (q) => { await new Promise((ok) => setTimeout(ok, 1200)); await q.continue().catch(() => {}); }); await x.click('[data-service=padrao]'); await x.click('[data-pro=any]'); await expect(x, '.skeleton', 'carregando'); await check(x, 'agendamento-carregando'); await x.unroute(/api\/availability/); await expect(x, '.time', 'horários');
+      quiet = true; await x.goto(`${B}/#/agendar`); await x.context().setOffline(true); await x.evaluate(() => { location.hash = '#/horarios'; }); await x.waitForTimeout(200); await x.evaluate(() => { location.hash = '#/agendar'; }); await x.waitForTimeout(300); await x.context().setOffline(false);
+      await g.context().setOffline(true); await g.evaluate(() => { location.hash = '#/financeiro'; }); await expect(g, '[data-retry]', 'erro sem conexão'); await check(g, 'gestao-sem-conexao'); await g.context().setOffline(false); await g.click('[data-retry]'); await expect(g, '.amount b', 'voltou'); quiet = false;
+      // Quem pediu menos movimento não vê animação
+      await g.emulateMedia({ reducedMotion: 'reduce' }); await g.evaluate(() => { location.hash = '#/agenda'; }); await expect(g, '[data-block-new]', 'agenda'); await g.click('[data-block-new]'); const ms = await g.evaluate(() => parseFloat(getComputedStyle(document.querySelector('dialog[open]')).animationDuration)); if (ms > 0.001) say('movimento', `animação de ${ms}s com movimento reduzido`); await g.click('dialog [data-close] >> nth=0');
+      await api(g, 'put', 'settings', { name: before.name, brandColor: before.brandColor, headline: before.headline, about: before.about }); await x.context().close(); await g.context().close();
     },
     /** Situações de borda achadas na revisão. */
     async bordas() {

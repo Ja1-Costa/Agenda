@@ -1,8 +1,9 @@
 // Aplicativo de AGENDAMENTO (cliente): navegação, login e avisos em tempo real. Não contém nada da Gestão.
 import { api, debounce, esc, first, setTimezone, subscribe } from '../shared/core.js';
 import { googleLogo, icon } from '../shared/icons.js';
-import { $, avatar, busy, closeSheet, fail, failed, guardBfcache, onSubmit, registerSW, route, sheet, sheetOpen, takeGoogleResult, toast } from '../shared/ui.js';
+import { $, avatar, busy, closeSheet, fail, failed, guardBfcache, onSubmit, registerSW, route, sheet, sheetOpen, takeGoogleResult, themeToggle, toast } from '../shared/ui.js';
 import { applyBrand } from '../shared/brand.js';
+import { lockup } from '../shared/logo.js';
 import { hooks, loadCatalog, S, store } from './state.js';
 import * as booking from './views/booking.js';
 import * as home from './views/home.js';
@@ -18,7 +19,8 @@ function chrome(name) {
   applyBrand(s.brandColor);
   const link = (r, inner) => `<a href="#/${r}" ${r === name ? 'aria-current="page"' : ''}>${inner}</a>`;
   $('#top').innerHTML = `<div class="in"><a class="brand" href="#/">${avatar({ name: s.name, photo: s.logo }, 'sq')}<span>${esc(s.name)}</span></a>
-    <nav aria-label="Principal">${['', 'agendar', 'horarios'].map((r) => link(r, ROUTES[r][1])).join('')}${S.me ? link('perfil', esc(first(S.me.name))) : ''}</nav>${S.me ? '' : '<button class="btn" data-login>Entrar</button>'}</div>`;
+    <nav aria-label="Principal">${['', 'agendar', 'horarios'].map((r) => link(r, ROUTES[r][1])).join('')}${S.me ? link('perfil', esc(first(S.me.name))) : ''}</nav>${themeToggle()}${S.me ? '' : '<button class="btn" data-login>Entrar</button>'}</div>`;
+  if (!$('#powered').firstChild) $('#powered').innerHTML = `Powered by ${lockup()}`;
   $('#nav').innerHTML = Object.entries(ROUTES).map(([r, [, label, ico]]) => link(r, `${icon(ico)}<span>${label}</span>`)).join('');
 }
 

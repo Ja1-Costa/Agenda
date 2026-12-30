@@ -224,7 +224,7 @@ function manifest(app) {
   const base = { site: ['/', s.name, 'site', [['Agendar', '/#/agendar'], ['Meus horários', '/#/horarios']]], admin: ['/admin/', `${s.name} · Gestão`, 'gestao', [['Agenda', '/admin/#/agenda'], ['CRM', '/admin/#/crm']]] }[app];
   const icons = (size, purpose) => ({ src: `/icons/${base[2]}${purpose ? '-maskable' : ''}-${size}.png`, sizes: `${size}x${size}`, type: 'image/png', ...(purpose ? { purpose } : {}) });
   return {
-    id: base[0], start_url: base[0], scope: base[0], name: base[1], short_name: s.name.slice(0, 12), lang: 'pt-BR', display: 'standalone', background_color: '#f7f7f8', theme_color: '#ffffff',
+    id: base[0], start_url: base[0], scope: base[0], name: base[1], short_name: app === 'admin' ? 'TeuRitmo' : s.name.slice(0, 12), lang: 'pt-BR', display: 'standalone', ...(app === 'admin' ? { background_color: '#141012', theme_color: '#141012' } : { background_color: '#ffffff', theme_color: '#ffffff' }),
     icons: [icons(192), icons(512), icons(512, 'maskable')], shortcuts: base[3].map(([name, url]) => ({ name, url })),
   };
 }

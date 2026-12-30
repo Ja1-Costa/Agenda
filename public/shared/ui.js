@@ -174,6 +174,14 @@ async function shrink(file, max) {
 }
 
 /** Escolha de aparência. Quem aplica e guarda é /shared/theme.js. */
+/** Troca rápida entre claro e escuro, sempre à mão. "Automático" fica no cartão Aparência. */
+export const themeToggle = (cls = '') => `<button type="button" class="icon-btn ${cls}" data-toggle-theme aria-label="Trocar entre tema claro e escuro" title="Trocar entre claro e escuro">${icon('sun', 'to-light')}${icon('moon', 'to-dark')}</button>`;
+/** Medidor do ciclo de retorno. Os números estão sempre escritos ao lado: aqui é só a leitura rápida. */
+export function cycle(days, interval, off = false) {
+  if (days === null || days === undefined || !interval) return '';
+  const d = Math.min(days, interval * 2.5), scale = Math.max(d, interval), w = (n) => `width:${((n / scale) * 100).toFixed(1)}%`;
+  return `<span class="cycle ${off ? 'off' : ''}" aria-hidden="true"><i class="in" style="${w(Math.min(d, interval))}"></i>${d > interval ? `<i class="over" style="${w(d - interval)}"></i>` : d < interval ? '<i class="left"></i>' : ''}</span>`;
+}
 export const appearance = () => { const cur = window.agendaTheme?.get() || 'auto'; return `<div class="card pad stack tight"><h2>Aparência</h2><div class="seg fill" role="group" aria-label="Aparência">${[['light', 'Claro', 'sun'], ['dark', 'Escuro', 'moon'], ['auto', 'Automático', 'device']].map(([v, l, i]) => `<button type="button" data-set-theme="${v}" aria-pressed="${v === cur}">${icon(i)}${l}</button>`).join('')}</div><p class="small muted">Vale só para você, neste aparelho.</p></div>`; };
 
 /** Pergunta dentro do formulário aberto. Escolher uma opção chama pick(valor) e envia de novo; mexer em qualquer coisa desfaz. */
