@@ -68,6 +68,8 @@ export const config = {
   // Dados fictícios e reais ficam em arquivos diferentes.
   dbFile: env.DB_FILE || `${dataDir}${demoMode ? 'demo.db' : 'agenda.db'}`,
   establishmentName: (env.ESTABLISHMENT_NAME || 'Meu estabelecimento').slice(0, 80),
+  // Só para bancos antigos com mais de um estabelecimento
+  establishmentSlug: env.ESTABLISHMENT_SLUG || '',
   // Primeiro(s) administrador(es): entram com Google usando estes e-mails.
   ownerEmails: list(env.OWNER_EMAILS || env.ADMIN_EMAILS),
 

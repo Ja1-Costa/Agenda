@@ -102,7 +102,10 @@ if (!db.prepare('SELECT 1 FROM establishments LIMIT 1').get()) {
   }
 }
 /** O estabelecimento desta instância. As consultas continuam filtrando por ele. */
-export const EST = db.prepare("SELECT id FROM establishments WHERE status = 'active' ORDER BY created_at, rowid LIMIT 1").get()?.id;
+const active = db.prepare("SELECT id, slug, name FROM establishments WHERE status = 'active' ORDER BY created_at, rowid").all();
+// Só um banco da antiga versão com vários estabelecimentos tem mais de um. Escolher em silêncio esconderia os dados dos outros.
+if (active.length > 1 && !config.establishmentSlug) throw new Error(`Este banco tem ${active.length} estabelecimentos (${active.map((e) => e.slug).join(', ')}), e cada instância atende um. Faça uma cópia do banco para cada um e defina ESTABLISHMENT_SLUG em cada instância.`);
+export const EST = (config.establishmentSlug ? active.find((e) => e.slug === config.establishmentSlug) : active[0])?.id;
 if (!EST) throw new Error('Nenhum estabelecimento ativo neste banco.');
 
 // OWNER_EMAILS: garante o acesso do(s) proprietário(s), inclusive na primeira execução

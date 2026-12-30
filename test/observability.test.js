@@ -57,3 +57,16 @@ test('atualização do banco que falha é desfeita, explica e deixa tudo como es
     assert.ok(join(server.dir));
   } finally { await server.stop(); await google.stop(); }
 });
+
+test('banco antigo com vários estabelecimentos: não escolhe em silêncio, e a instância atende só o indicado', async () => {
+  const google = await startFakeGoogle(), { server } = await realServer(google);
+  try {
+    await server.halt();
+    server.db((d) => d.exec("INSERT INTO establishments (id, slug, name, created_at) VALUES ('est_b', 'segundo', 'Segundo', 9e12)"));
+    const x = await tryStart({ DB_FILE: server.dbFile });
+    assert.equal(x.started, false); assert.match(x.output, /2 estabelecimentos.*ESTABLISHMENT_SLUG/);
+    const slug = server.db((d) => d.prepare("SELECT slug FROM establishments WHERE id = 'est'").get().slug);
+    assert.equal((await tryStart({ DB_FILE: server.dbFile, ESTABLISHMENT_SLUG: slug })).started, true);
+    assert.equal((await tryStart({ DB_FILE: server.dbFile, ESTABLISHMENT_SLUG: 'inexistente' })).started, false);
+  } finally { await server.stop(); await google.stop(); }
+});
