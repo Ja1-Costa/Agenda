@@ -1,7 +1,7 @@
 // CRM de recorrência: quem precisa voltar, contato manual pelo WhatsApp e registro do resultado.
 import { audit } from './audit.js';
 import { clientIndex, summarize } from './clients.js';
-import { contactHistory, contactState, HAPPENED, OPERATIONAL, PREPARING_MS } from './contact-rules.js';
+import { contactHistory, contactState, HAPPENED, OPERATIONAL, PREPARING_MS, rememberRefusal } from './contact-rules.js';
 import { config } from './config.js';
 import { DEFAULT_CRM, db, EST, getPro, getService, getSettings, MIN_COOLDOWN_DAYS, saveSettings, sha256, token, tx, uid } from './db.js';
 import { HttpError } from './http-error.js';
@@ -56,10 +56,11 @@ const templates = () => db.prepare('SELECT * FROM message_templates WHERE establ
 const deny = (st) => new HttpError(409, st.why, { code: st.code, title: st.title, ...(st.until ? { lastContact: st.lastContact, until: st.until, daysLeft: st.daysLeft } : {}), ...(st.interactionId ? { interactionId: st.interactionId } : {}) });
 const getClientRow = (id) => db.prepare('SELECT * FROM clients WHERE id = ? AND establishment_id = ?').get(id, EST);
 /** Só o que diz respeito a um horário confirmado e futuro é operacional. O motivo escolhido na tela não basta. */
-function operationalBooking(clientId, bookingId) {
-  const b = db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND customer_id = ? AND status = 'confirmed' AND start > ? ${bookingId ? 'AND id = ?' : ''} ORDER BY start LIMIT 1`).get(...[EST, clientId, Date.now(), ...(bookingId ? [bookingId] : [])]);
+function operationalBooking(client, bookingId, except = '') {
+  const b = db.prepare(`SELECT * FROM bookings WHERE establishment_id = ? AND customer_id = ? AND status = 'confirmed' AND start > ? ${bookingId ? 'AND id = ?' : ''} ORDER BY start LIMIT 1`).get(...[EST, client.id, Date.now(), ...(bookingId ? [bookingId] : [])]);
   if (!b) throw new HttpError(400, 'Este cliente não tem horário marcado para lembrar');
-  if (db.prepare("SELECT 1 FROM crm_interactions WHERE booking_id = ? AND reason = 'confirmation' AND status NOT IN ('pending','not_sent') AND COALESCE(opened_at, created_at) > ?").get(b.id, Date.now() - DAY)) throw new HttpError(409, 'Este cliente já recebeu um lembrete deste horário nas últimas 24 horas.', { code: 'reminded' });
+  // Por pessoa, e não por horário: marcar e cancelar em sequência não rende uma mensagem por vez
+  if (db.prepare("SELECT 1 FROM crm_interactions WHERE (client_id = ? OR phone_e164 = ?) AND reason = 'confirmation' AND id <> ? AND status NOT IN ('pending','not_sent') AND COALESCE(opened_at, created_at) > ?").get(client.id, client.phone_e164, except, Date.now() - DAY)) throw new HttpError(409, 'Este cliente já recebeu um lembrete nas últimas 24 horas.', { code: 'reminded' });
   return b;
 }
 
@@ -84,10 +85,10 @@ export function prepareContact(ctx, body) {
   const booking = tx(() => {
     const client = getClientRow(row.client.id), state = contactState(client, contactHistory(client), rules, { operational, userId: ctx.user.id });
     if (!state.ok) throw deny(state);
-    const b = operational ? operationalBooking(client.id, f.bookingId) : null;
+    const b = operational ? operationalBooking(client, f.bookingId) : null;
     db.prepare("DELETE FROM crm_interactions WHERE establishment_id = ? AND status = 'pending' AND (created_at < ? OR (user_id = ? AND client_id = ? AND (reason = 'confirmation') = ?))").run(EST, now - PREPARING_MS, ctx.user.id, client.id, operational ? 1 : 0);
-    db.prepare("INSERT INTO crm_interactions (id, establishment_id, client_id, user_id, reason, template_id, status, booking_id, waitlist_offer_id, created_at, updated_at) VALUES (?,?,?,?,?,?, 'pending', ?,?,?,?)")
-      .run(id, EST, client.id, ctx.user.id, reason, tpl?.id || null, b?.id || null, offer?.id || null, now, now);
+    db.prepare("INSERT INTO crm_interactions (id, establishment_id, client_id, user_id, reason, template_id, status, booking_id, waitlist_offer_id, created_at, updated_at, phone_e164) VALUES (?,?,?,?,?,?, 'pending', ?,?,?,?,?)")
+      .run(id, EST, client.id, ctx.user.id, reason, tpl?.id || null, b?.id || null, offer?.id || null, now, now, client.phone_e164);
     if (!operational) db.prepare('INSERT INTO tracking_links (token_hash, establishment_id, interaction_id, client_id, pro_id, service_id, slot_start, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?)')
       .run(sha256(t), EST, id, client.id, offer?.pro_id || back?.proId || row.a.habitualPro, offer?.service_id || back?.serviceId || row.a.habitualService, offer?.start || null, now, now + 30 * DAY);
     return b;
@@ -118,10 +119,13 @@ export function openWhatsApp(ctx, id, body) {
     if (i.user_id !== ctx.user.id) throw new HttpError(409, 'Este contato foi iniciado por outra pessoa da equipe.', { code: 'in_progress' });
     const state = contactState(client, contactHistory(client), getSettings(EST).crm, { operational, userId: ctx.user.id, except: id });
     if (!state.ok) throw deny(state);
-    if (i.status === 'pending' ? i.created_at + PREPARING_MS < now : i.status !== 'whatsapp_opened') throw new HttpError(409, 'O tempo para enviar esta mensagem acabou. Comece o contato de novo.', { code: 'contact_expired' });
-    if (operational && i.status === 'pending') operationalBooking(client.id, i.booking_id); // o horário pode ter sido cancelado ou lembrado por outra pessoa
-    db.prepare("UPDATE crm_interactions SET message = ?, status = 'whatsapp_opened', opened_at = COALESCE(opened_at, ?), updated_at = ? WHERE id = ?").run(message, now, now, id);
-    return { url: waLink(client.phone_e164, message) };
+    // Reabrir serve para quando a janela não abriu: vale por alguns minutos, com a mesma mensagem que ficou registrada
+    const since = i.status === 'pending' ? i.created_at : i.status === 'whatsapp_opened' ? i.opened_at : 0;
+    if (since + PREPARING_MS < now || i.phone_e164 !== client.phone_e164) throw new HttpError(409, 'O tempo para enviar esta mensagem acabou. Comece o contato de novo.', { code: 'contact_expired' });
+    if (operational) operationalBooking(client, i.booking_id, id); // o horário pode ter sido cancelado ou lembrado por outra pessoa
+    const text = i.status === 'pending' ? message : i.message;
+    db.prepare("UPDATE crm_interactions SET message = ?, status = 'whatsapp_opened', opened_at = COALESCE(opened_at, ?), updated_at = ? WHERE id = ?").run(text, now, now, id);
+    return { url: waLink(client.phone_e164, text) };
   });
 }
 
@@ -137,6 +141,7 @@ export function saveResult(ctx, id, body) {
     if (i.waitlist_offer_id && f.status !== 'not_sent') db.prepare("UPDATE waitlist_offers SET status = 'contacted' WHERE id = ? AND status = 'open'").run(i.waitlist_offer_id);
     if (f.status === 'do_not_contact') {
       db.prepare('UPDATE clients SET do_not_contact = 1, updated_at = ? WHERE id = ?').run(now, i.client_id);
+      rememberRefusal(i.phone_e164);
       audit(ctx, 'client.do_not_contact', i.client_id);
     }
   });
@@ -147,9 +152,10 @@ export function saveResult(ctx, id, body) {
 export function registerContact(ctx, body) {
   requirePerm(ctx, 'crm.use');
   const f = parse(body, { clientId: v.id(), note: v.text(500) }, { required: ['clientId'] });
-  if (!getClientRow(f.clientId)) throw new HttpError(404, 'Cliente não encontrado');
+  const client = getClientRow(f.clientId);
+  if (!client) throw new HttpError(404, 'Cliente não encontrado');
   const now = Date.now();
-  db.prepare("INSERT INTO crm_interactions (id, establishment_id, client_id, user_id, reason, status, result_note, created_at, updated_at, contacted_at) VALUES (?,?,?,?, 'recovery', 'contacted', ?,?,?,?)").run(uid('i_'), EST, f.clientId, ctx.user.id, f.note || '', now, now, now);
+  db.prepare("INSERT INTO crm_interactions (id, establishment_id, client_id, user_id, reason, status, result_note, created_at, updated_at, contacted_at, phone_e164) VALUES (?,?,?,?, 'recovery', 'contacted', ?,?,?,?,?)").run(uid('i_'), EST, f.clientId, ctx.user.id, f.note || '', now, now, now, client.phone_e164);
   return { ok: true };
 }
 

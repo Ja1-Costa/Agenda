@@ -136,3 +136,39 @@ test('quem vê: gestão e recepção; o colaborador só consulta o que é dele',
   assert.equal((await leo.get(`/api/staff/bookings/${other.id}/sync`)).status, 404);
   assert.equal((await b.get(`/api/staff/bookings/${other.id}/sync`)).status, 401);
 });
+
+/* ═════ Achados da revisão adversarial ═════ */
+test('quem trabalha em dois estabelecimentos: o evento do outro sistema também ocupa; convite recusado não', async () => {
+  const b = await person(), [s1, , s3] = await laterSlots(b, r.leo, r.curto, 18), iso = (ms) => ({ dateTime: new Date(ms).toISOString() });
+  google.addEvent(LEO, { summary: 'Outro salão', extendedProperties: { private: { app: 'agenda', bookingId: 'b_de_outro_lugar' } }, start: iso(s1), end: iso(s1 + 30 * MIN) });
+  google.addEvent(LEO, { summary: 'Recusado', attendees: [{ self: true, responseStatus: 'declined' }], start: iso(s3), end: iso(s3 + 30 * MIN) });
+  const take = (start) => b.post('/api/holds', { proId: r.leo, serviceId: r.curto, start });
+  assert.equal((await take(s1)).data.code, 'slot_taken');
+  assert.equal((await take(s3)).status, 200);
+});
+
+test('conflito novo não se esconde atrás do antigo, nem da ciência dada antes', async () => {
+  const b = await person(), bk = await make(b, 19), ack = async () => ok(await owner.post('/api/staff/alerts/ack', { bookingId: bk.id, kind: 'conflict' }));
+  await until(async () => (await status(bk.id)).pro.state === 'synced', { what: 'evento' });
+  const first = ext(bk.start, bk.end); await until(() => of(bk.id), { what: 'primeiro conflito' }); await ack();
+  const second = ext(bk.start + 5 * MIN, bk.end + 90 * MIN); await until(() => of(bk.id), { what: 'segundo conflito' }); await ack();
+  const cal = google.calendars.get(`sub-${LEO}`); cal.delete(first); cal.delete(second);
+  await until(async () => (await status(bk.id)).pro.state === 'synced', { what: 'conflito resolvido' });
+  ext(bk.start, bk.end); await until(() => of(bk.id), { what: 'o mesmo horário, de novo' });
+  // Passou para quem não tem agenda conectada: o conflito era da outra pessoa
+  ok(await owner.post(`/api/staff/bookings/${bk.id}/reschedule`, { proId: r.rafa, start: bk.start }));
+  assert.equal(await of(bk.id), undefined);
+});
+
+test('ciência funciona mesmo com dois problemas no mesmo atendimento', async () => {
+  const rafa = await enter(server, google, 'rafa@exemplo.com', 'staff'); await linkCalendar(google, rafa, { email: 'rafa@exemplo.com', area: 'staff' });
+  const b = await person(), bk = await make(b, 21); await until(async () => (await status(bk.id)).pro.state === 'synced', { what: 'evento' });
+  google.fail = { calendar: 503 };
+  ok(await owner.post(`/api/staff/bookings/${bk.id}/reschedule`, { proId: r.rafa, start: bk.start, skipExternal: true }));
+  await until(() => server.db((d) => d.prepare('SELECT COUNT(*) AS n FROM sync_jobs WHERE booking_id = ? AND attempts > 0').get(bk.id).n) === 2, { what: 'as duas operações falharem' });
+  for (let i = 0; i < 2; i++) ok(await owner.post('/api/staff/alerts/ack', { bookingId: bk.id, kind: 'sync' }));
+  assert.equal(await of(bk.id), undefined, 'duas ciências para dois avisos, e acabou');
+  google.reset(); ok(await owner.post(`/api/staff/bookings/${bk.id}/sync`));
+  await until(() => events(bk.id).length === 0, { what: 'saiu da agenda antiga' });
+  ok(await rafa.post('/api/staff/calendar/disconnect'));
+});

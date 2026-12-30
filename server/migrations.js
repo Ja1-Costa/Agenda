@@ -111,29 +111,35 @@ export const MIGRATIONS = [
   CREATE INDEX external_busy_user ON external_busy (user_id, start);
   -- Compromisso externo encontrado em cima de um atendimento confirmado. Guarda só o período, nunca o título.
   CREATE TABLE agenda_conflicts (
-    booking_id TEXT PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE, booking_start INTEGER NOT NULL,
-    start INTEGER NOT NULL, end INTEGER NOT NULL, detected_at INTEGER NOT NULL
+    booking_id TEXT PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE, booking_start INTEGER NOT NULL, pro_id TEXT NOT NULL,
+    start INTEGER NOT NULL, end INTEGER NOT NULL, periods TEXT NOT NULL, detected_at INTEGER NOT NULL
   );
   -- Ciência da gestão. "signature" descreve a situação vista: se ela mudar, o alerta volta.
   CREATE TABLE alert_acks (
     booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('sync','conflict')),
-    signature TEXT NOT NULL, user_id TEXT, at INTEGER NOT NULL, PRIMARY KEY (booking_id, kind)
+    variant TEXT NOT NULL, signature TEXT NOT NULL, user_id TEXT, at INTEGER NOT NULL, PRIMARY KEY (booking_id, kind, variant)
   );
+  -- Números que recusaram contato. Ficam mesmo que o cadastro mude de telefone, seja juntado ou refeito.
+  CREATE TABLE contact_refusals (phone_e164 TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
+  INSERT INTO contact_refusals SELECT phone_e164, MAX(updated_at) FROM clients WHERE phone_e164 IS NOT NULL AND (do_not_contact = 1 OR consent = 'denied') GROUP BY phone_e164;
   CREATE TABLE crm_interactions_v5 (
     id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL REFERENCES establishments(id) ON DELETE CASCADE,
     client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE, user_id TEXT,
     reason TEXT NOT NULL, template_id TEXT, message TEXT,
     status TEXT NOT NULL CHECK (status IN ('pending','whatsapp_opened','not_sent','contacted','awaiting','interested','booked','no_interest','do_not_contact')),
     next_contact_at INTEGER, result_note TEXT NOT NULL DEFAULT '', booking_id TEXT, waitlist_offer_id TEXT,
-    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, opened_at INTEGER, contacted_at INTEGER
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, opened_at INTEGER, contacted_at INTEGER,
+    phone_e164 TEXT -- o número na hora do contato: a carência acompanha quem recebeu a mensagem
   );
-  INSERT INTO crm_interactions_v5 (id, establishment_id, client_id, user_id, reason, template_id, message, status, next_contact_at, result_note, booking_id, waitlist_offer_id, created_at, updated_at, opened_at, contacted_at)
+  INSERT INTO crm_interactions_v5 (id, establishment_id, client_id, user_id, reason, template_id, message, status, next_contact_at, result_note, booking_id, waitlist_offer_id, created_at, updated_at, opened_at, contacted_at, phone_e164)
     SELECT id, establishment_id, client_id, user_id, reason, template_id, message, status, next_contact_at, result_note, booking_id, waitlist_offer_id, created_at, updated_at,
-      CASE WHEN status = 'pending' THEN NULL ELSE updated_at END, CASE WHEN status IN ('pending','whatsapp_opened') THEN contacted_at ELSE COALESCE(contacted_at, created_at) END FROM crm_interactions;
+      CASE WHEN status = 'pending' THEN NULL ELSE updated_at END, CASE WHEN status IN ('pending','whatsapp_opened') THEN contacted_at ELSE COALESCE(contacted_at, created_at) END,
+      (SELECT c.phone_e164 FROM clients c WHERE c.id = client_id) FROM crm_interactions;
   DROP TABLE crm_interactions;
   ALTER TABLE crm_interactions_v5 RENAME TO crm_interactions;
   CREATE INDEX crm_int_client ON crm_interactions (client_id, created_at);
-  CREATE INDEX crm_int_est ON crm_interactions (establishment_id, created_at);`,
+  CREATE INDEX crm_int_est ON crm_interactions (establishment_id, created_at);
+  CREATE INDEX crm_int_phone ON crm_interactions (phone_e164) WHERE phone_e164 IS NOT NULL;`,
   },
 ];
 

@@ -86,6 +86,8 @@ const prosFor = (svc) => getPros(EST).filter((p) => p.services.includes(svc.id))
  */
 async function externalBusy(pro, from, to, opts) {
   const user = proUser(pro.id);
+  // Acesso revogado: não há o que consultar. O que já se conhecia segue bloqueando, e a Gestão tem o alerta para reconectar.
+  if (user?.calendar_status === 'error') return { list: knownBusy(user, from, to), unknown: false };
   try { return { list: await busyIntervals(user, from, to, opts), unknown: false }; } catch (err) {
     log.warn('google.busy', { pro: pro.id, message: err.message });
     return { list: knownBusy(user, from, to), unknown: true };
@@ -367,7 +369,7 @@ export function staffSync(ctx, id, { retry = false } = {}) {
 }
 export function staffAlerts(ctx) {
   requirePerm(ctx, 'agenda.all');
-  return { items: alerts().map(({ signature: _s, ...a }) => ({ ...a, booking: toPublicBooking(db.prepare('SELECT * FROM bookings WHERE id = ?').get(a.bookingId), true) })) };
+  return { items: alerts().map(({ signature: _s, periods: _p, ...a }) => ({ ...a, booking: toPublicBooking(db.prepare('SELECT * FROM bookings WHERE id = ?').get(a.bookingId), true) })) };
 }
 
 export function toPublicBooking(b, full) {
@@ -463,7 +465,7 @@ export async function staffCreateBooking(ctx, body) {
         .run(id, EST, pro.id, svc.id, svc.name, client.user_id || null, client.id, client.name, formatPhone(client.phone_e164) || client.phone_raw, client.email,
           f.notes || '', slot.start, slot.end, current.price, channel, ctx.user.id, now, link ? link.id : null, link ? 'staff' : null);
       occupy(pro.id, slot.start, slot.end, id, ctx.user.id);
-      if (link) db.prepare("UPDATE crm_interactions SET status = 'booked', booking_id = ?, contacted_at = COALESCE(contacted_at, opened_at, ?), updated_at = ? WHERE id = ? AND status <> 'do_not_contact'").run(id, now, now, link.id);
+      if (link) db.prepare("UPDATE crm_interactions SET status = 'booked', booking_id = ?, contacted_at = COALESCE(contacted_at, opened_at, ?), updated_at = ? WHERE id = ? AND status NOT IN ('pending','not_sent','do_not_contact')").run(id, now, now, link.id);
       if (f.offerId) db.prepare("UPDATE waitlist_offers SET status = 'booked' WHERE id = ? AND establishment_id = ?").run(f.offerId, EST);
       db.prepare("UPDATE waitlist SET status = 'booked' WHERE client_id = ? AND status = 'active' AND service_id = ?").run(client.id, svc.id);
       scheduleUpsert({ id, pro_id: pro.id, client_id: client.user_id });

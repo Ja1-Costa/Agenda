@@ -53,3 +53,18 @@ test('troca de chave: converte ao iniciar, mantém os vínculos e dispensa a ant
     assert.ok(existsSync(server.dbFile));
   } finally { await server.stop(); await google.stop(); }
 });
+
+test('chave perdida: aceitar vale uma vez, a pessoa volta a entrar, e a proteção contra chave errada continua', async () => {
+  const google = await startFakeGoogle(), r = await realServer(google, () => ({ TOKEN_ENCRYPTION_KEY: K1 })), { server, owner } = r;
+  try {
+    const b = await enter(server, google, 'perdida@exemplo.com'); await linkCalendar(google, b, { email: 'perdida@exemplo.com' });
+    await owner.post('/api/staff/mfa/setup'); server.db((d) => d.exec('UPDATE users SET totp_enabled = 1 WHERE totp_secret IS NOT NULL'));
+    await server.halt();
+    const run = (key, extra = {}) => tryStart({ NODE_ENV: 'production', PUBLIC_URL: 'https://a.exemplo.com', ADMIN_URL: 'https://b.exemplo.com', GOOGLE_CLIENT_ID: CLIENT_ID, GOOGLE_CLIENT_SECRET: CLIENT_SECRET, DB_FILE: server.dbFile, TOKEN_ENCRYPTION_KEY: key, ...extra });
+    assert.equal((await run(K2)).started, false);
+    assert.equal((await run(K2, { ACCEPT_LOST_KEY: 'true' })).started, true);
+    assert.equal((await run(K2)).started, true, 'na próxima subida, a opção não é mais necessária');
+    const u = server.db((d) => d.prepare('SELECT SUM(refresh_token IS NOT NULL OR totp_secret IS NOT NULL) AS left, SUM(totp_enabled) AS mfa, SUM(calendar_status = \'error\') AS broken FROM users').get());
+    assert.deepEqual({ ...u }, { left: 0, mfa: 0, broken: 1 });
+  } finally { await server.stop(); await google.stop(); }
+});

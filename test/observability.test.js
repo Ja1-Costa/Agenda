@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startFakeGoogle } from './fake-google.js';
 import { bookOnSite, enter, laterSlots, linkCalendar, realServer, tryStart, until } from './helpers.js';
@@ -52,7 +53,9 @@ test('atualização do banco que falha é desfeita, explica e deixa tudo como es
     const before = server.db((d) => JSON.stringify([d.prepare('SELECT * FROM services').all(), d.prepare('SELECT sql FROM sqlite_master ORDER BY name').all()]));
     const x = await tryStart({ DB_FILE: server.dbFile });
     assert.equal(x.started, false);
-    assert.match(x.output, /falhou e foi desfeita[\s\S]*cópia em/);
+    assert.match(x.output, /falhou e foi desfeita[\s\S]*continua na versão anterior/);
+    await tryStart({ DB_FILE: server.dbFile });
+    assert.equal(readdirSync(server.dir).filter((f) => f.endsWith('.bak')).length, 0, 'tentativas repetidas não acumulam cópias');
     assert.equal(server.db((d) => JSON.stringify([d.prepare('SELECT * FROM services').all(), d.prepare('SELECT sql FROM sqlite_master ORDER BY name').all()])), before);
     assert.ok(join(server.dir));
   } finally { await server.stop(); await google.stop(); }

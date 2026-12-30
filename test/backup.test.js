@@ -2,7 +2,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -98,7 +98,7 @@ test('desfazer uma restauração: o banco guardado traz também o que só estava
 
 /* ═════ V1.0: rotina, cifra e ambiente isolado ═════ */
 const KEY = 'k'.repeat(16) + '0123456789abcdef', KEY2 = 'outra-chave-de-backup-com-mais-de-32-caracteres';
-const files = (d = 'backups') => (existsSync(join(server.dir, d)) ? readdirSync(join(server.dir, d)).filter((f) => f.startsWith('agenda-')).sort() : []);
+const files = (d = 'backups') => (existsSync(join(server.dir, d)) ? readdirSync(join(server.dir, d)).filter((f) => /^test-[0-9a-f]{6}-/.test(f)).sort() : []);
 
 test('restauração em ambiente isolado: clientes, equipe, agenda, comissões e CRM completos, e a base ativa intocada', async () => {
   const bia = await enter(server, google, 'isolada@exemplo.com'), [a, b] = await laterSlots(bia, r.rafa, r.curto, 6);
@@ -140,7 +140,7 @@ test('backup cifrado: ilegível sem a chave, recusado se adulterado, e abre com 
   extraEnv = { BACKUP_ENCRYPTION_KEY: 'curta' };
   assert.equal((await cli('backup')).code, 1);
   extraEnv = {};
-  assert.ok(!readdirSync(server.dir).some((f) => /conferindo|parcial/.test(f)), 'nenhuma cópia aberta fica para trás');
+  assert.ok(!readdirSync(server.dir).some((f) => /agenda-tmp|parcial/.test(f)), 'nenhuma cópia aberta fica para trás');
 });
 
 test('rotina: retenção só apaga o que ela criou, segunda cópia conferida, e sucesso e falha registrados', async () => {
@@ -156,4 +156,39 @@ test('rotina: retenção só apaga o que ela criou, segunda cópia conferida, e 
   const st = JSON.parse(readFileSync(`${server.dbFile}.backup.json`, 'utf8'));
   assert.deepEqual([st.ok, st.okAt > Date.now() - 60_000], [false, true], 'a falha fica registrada sem apagar a data do último bom');
   assert.match(readFileSync(join(server.dir, 'backups', 'registro.log'), 'utf8'), /INFO backup\.ok/);
+});
+
+/* ═════ Achados da revisão adversarial ═════ */
+test('o banco sumiu e o diário antigo ficou: a restauração não mistura os dois', async () => {
+  const file = join(server.dir, 'orfao.db'); assert.equal((await cli('backup', file)).code, 0);
+  for (let i = 0; i < 40; i++) ok(await owner.post('/api/staff/clients', { name: `Depois da cópia ${i}` }));
+  server.run.proc.kill('SIGKILL'); await server.run.exit;
+  assert.ok(statSync(`${server.dbFile}-wal`).size > 0); rmSync(server.dbFile);
+  const x = await cli('restore', file); // não existe banco: dispensa --replace
+  assert.equal(x.code, 0, x.text);
+  await server.start(server.port);
+  const d = new DatabaseSync(server.dbFile, { readOnly: true }); assert.equal(d.prepare('PRAGMA integrity_check').get().integrity_check, 'ok'); d.close();
+  assert.equal(ok(await owner.get('/api/staff/clients?q=depois')).total, 0);
+});
+
+test('duas instâncias na mesma pasta, e várias cópias ao mesmo tempo: uma não apaga nem estraga a da outra', async () => {
+  const shared = join(server.dir, 'compartilhada'), other = join(server.dir, 'filial.db'); extraEnv = { BACKUP_DIR: shared, BACKUP_KEEP: '2' };
+  copyFileSync(join(server.dir, 'orfao.db'), other);
+  const run = (db) => new Promise((res) => { execFile(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('../server/backup.js', import.meta.url)), 'backup', '--db', db], { env: { ...process.env, NT_IGNORE_DOTENV: '1', ...extraEnv } }, (err, out, fail) => res({ code: err?.code || 0, text: out + fail })); });
+  assert.equal((await run(other)).code, 0);
+  for (const x of await Promise.all([1, 2, 3, 4].map(() => run(server.dbFile)))) assert.equal(x.code, 0, x.text);
+  const names = readdirSync(shared).filter((f) => f.endsWith('.db'));
+  assert.deepEqual([names.filter((f) => f.startsWith('filial-')).length, names.filter((f) => f.startsWith('test-')).length], [1, 2]);
+  for (const f of names) assert.equal((await cli('verify', join(shared, f))).code, 0, f);
+  extraEnv = {};
+});
+
+test('backup interrompido à força: nenhum dado aberto na pasta das cópias, e a sobra é limpa na próxima vez', async () => {
+  const dir = join(server.dir, 'interrompido'), env = { ...process.env, NT_IGNORE_DOTENV: '1', BACKUP_DIR: dir, BACKUP_ENCRYPTION_KEY: KEY };
+  server.db((d) => { d.exec('CREATE TABLE IF NOT EXISTS peso (x BLOB)'); const add = d.prepare('INSERT INTO peso VALUES (randomblob(1000000))'); for (let i = 0; i < 40; i++) add.run(); });
+  for (const ms of [80, 130, 180, 240, 320]) { const p = execFile(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('../server/backup.js', import.meta.url)), 'backup', '--db', server.dbFile], { env }, () => {}); await new Promise((f) => { setTimeout(f, ms); }); p.kill('SIGKILL'); await new Promise((f) => { p.on('exit', f); if (p.exitCode !== null || p.signalCode) f(); }); }
+  for (const f of existsSync(dir) ? readdirSync(dir) : []) assert.ok(!readFileSync(join(dir, f)).subarray(0, 16).toString().startsWith('SQLite format'), `aberto na pasta das cópias: ${f}`);
+  extraEnv = { BACKUP_DIR: dir, BACKUP_ENCRYPTION_KEY: KEY }; assert.equal((await cli('backup')).code, 0); extraEnv = {};
+  assert.ok(!readdirSync(server.dir).some((f) => f.startsWith('.agenda-tmp')), 'temporários antigos apagados');
+  server.db((d) => d.exec('DROP TABLE peso'));
 });

@@ -170,3 +170,62 @@ test('lista de espera: cliente elegível, do aviso ao link, e a trava quando out
   assert.equal((await owner.post('/api/staff/bookings', { proId: r.leo, serviceId: r.curto, start, clientId: c, offerId: offer.id })).status, 409);
   assert.equal(await tag(), undefined, 'a oportunidade some da lista');
 });
+
+/* ═════ Achados da revisão adversarial ═════ */
+const back = (id, ms) => server.db((d) => d.prepare('UPDATE crm_interactions SET created_at = created_at - ?, opened_at = opened_at - ?, contacted_at = contacted_at - ? WHERE id = ?').run(ms, ms, ms, id));
+
+test('contato aberto há tempo não pode ser reaberto para render uma segunda mensagem', async () => {
+  const c = await client(), p = ok(await prepare(rec, c)).interactionId; ok(await open(rec, p));
+  const again = ok(await rec.post(`/api/staff/crm/contacts/${p}/open`, { message: 'Texto trocado' }));
+  assert.ok(!again.url.includes('trocado'), 'reabrir logo depois repete a mensagem registrada');
+  back(p, 11 * 60_000);
+  assert.equal((await open(rec, p)).data.code, 'contact_expired');
+  back(p, 8 * DAY);
+  assert.equal((await open(rec, p)).status, 409);
+  const [a, b] = await Promise.all([prepare(owner, c), prepare(manager, c)]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409], 'um contato antigo sem resultado não esconde quem está preparando agora');
+});
+
+test('a carência acompanha o número: trocar o telefone, juntar ou refazer o cadastro não libera', async () => {
+  const x = phone(), a = await client({ phone: x }); await contacted(a);
+  ok(await owner.patch(`/api/staff/clients/${a}`, { phone: phone() }));
+  assert.equal((await prepare(owner, a)).data.code, 'resting', 'a pessoa continua em carência no número novo');
+  assert.equal((await prepare(owner, await client({ phone: x }))).data.code, 'resting', 'e o número antigo também');
+  const y = phone(), b = await client({ phone: y }), keep = await client(); await contacted(b);
+  ok(await owner.post(`/api/staff/clients/${keep}/merge`, { otherId: b }));
+  assert.equal((await prepare(owner, await client({ phone: y }))).data.code, 'resting');
+});
+
+test('a recusa acompanha o número, e só sai quando alguém registra que a pessoa mudou de ideia', async () => {
+  const x = phone(), a = await client({ phone: x });
+  ok(await owner.patch(`/api/staff/clients/${a}`, { consent: 'denied', doNotContact: true }));
+  ok(await owner.patch(`/api/staff/clients/${a}`, { phone: null }));
+  const b = await client({ phone: x, consent: 'granted' });
+  assert.equal((await prepare(owner, b)).data.code, 'blocked');
+  assert.equal(ok(await owner.get(`/api/staff/clients/${b}`)).consent, 'denied', 'o cadastro refeito nasce com a recusa, à vista de todos');
+  const other = await client(); ok(await owner.patch(`/api/staff/clients/${other}`, { phone: x, shared: true }));
+  assert.equal((await prepare(owner, other)).data.code, 'blocked');
+  ok(await owner.patch(`/api/staff/clients/${other}`, { phone: phone() }));
+  ok(await owner.patch(`/api/staff/clients/${b}`, { consent: 'granted', doNotContact: false }));
+  assert.equal((await prepare(owner, b)).status, 200);
+  const y = phone(), gone = await client({ phone: y }), keep = await client();
+  ok(await owner.patch(`/api/staff/clients/${gone}`, { consent: 'denied', doNotContact: true })); ok(await owner.post(`/api/staff/clients/${keep}/merge`, { otherId: gone }));
+  assert.equal((await prepare(owner, await client({ phone: y }))).data.code, 'blocked');
+});
+
+test('lembrete não vira atalho: horário cancelado depois de aberto, texto trocado, e marcar e cancelar em sequência', async () => {
+  const c = await client(); await contacted(c);
+  const bk = await book(c, 8), p = ok(await prepare(owner, c, { reason: 'confirmation', bookingId: bk.id })).interactionId;
+  ok(await open(owner, p));
+  assert.ok(!ok(await owner.post(`/api/staff/crm/contacts/${p}/open`, { message: 'PROMOCAO 50%' })).url.includes('PROMOCAO'));
+  ok(await owner.post(`/api/staff/bookings/${bk.id}/cancel`));
+  assert.equal((await owner.post(`/api/staff/crm/contacts/${p}/open`, { message: 'PROMOCAO 50%' })).status, 400);
+  await book(c, 9);
+  assert.equal((await prepare(rec, c, { reason: 'confirmation' })).data.code, 'reminded', 'o limite é da pessoa, não do horário');
+});
+
+test('agendar com uma mensagem só preparada não conta como contato feito', async () => {
+  const c = await client(), p = ok(await prepare(owner, c)).interactionId;
+  ok(await owner.post('/api/staff/bookings', { proId: r.rafa, serviceId: r.curto, start: (await laterSlots(server.browser(), r.rafa, r.curto, 12))[0], clientId: c, interactionId: p }));
+  assert.equal(server.db((d) => d.prepare('SELECT status FROM crm_interactions WHERE id = ?').get(p).status), 'pending');
+});

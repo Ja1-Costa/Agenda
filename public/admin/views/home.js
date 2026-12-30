@@ -41,10 +41,11 @@ async function load() {
 
 /** Alertas da agenda. Ficam até se resolverem ou alguém dar ciência; nada é cancelado ou remarcado sozinho. */
 let showAll = false;
+const span = (x) => { const at = (ms) => `${date.short(dayOf(ms))} às ${timeOf(ms)}`; return dayOf(x.start) === dayOf(x.end) && dayOf(x.start) === dayOf(x.booking.start) ? `${timeOf(x.start)} a ${timeOf(x.end)}` : `${at(x.start)} a ${at(x.end)}`; };
 function attention(items) {
   if (!items.length) return '';
   const shown = showAll ? items : items.slice(0, 3);
-  return `<section aria-label="Alertas da agenda"><h2>Precisa da sua atenção</h2><ul class="stack tight alerts">${shown.map((x, i) => { const b = x.booking; return `<li class="notice ${x.kind === 'conflict' ? 'bad' : 'warn'}" data-alert="${i}">${icon(x.kind === 'conflict' ? 'calendar' : 'sync')}<div class="grow stack tight"><div><p class="strong">${esc(x.title)}</p><p class="small"><span class="strong">${esc(b.clientName)}</span>, ${date.near(dayOf(b.start)).toLowerCase()} às ${timeOf(b.start)}, ${esc(b.serviceName)}${proOf(b.proId) ? ` com ${esc(proOf(b.proId).name)}` : ''}${x.kind === 'conflict' ? `. O outro compromisso vai das ${timeOf(x.start)} às ${timeOf(x.end)}` : ''}.</p></div>
+  return `<section aria-label="Alertas da agenda"><h2>Precisa da sua atenção</h2><ul class="stack tight alerts">${shown.map((x, i) => { const b = x.booking; return `<li class="notice ${x.kind === 'conflict' ? 'bad' : 'warn'}" data-alert="${i}">${icon(x.kind === 'conflict' ? 'calendar' : 'sync')}<div class="grow stack tight"><div><p class="strong">${esc(x.title)}</p><p class="small"><span class="strong">${esc(b.clientName)}</span>, ${date.near(dayOf(b.start)).toLowerCase()} às ${timeOf(b.start)}, ${esc(b.serviceName)}${proOf(b.proId) ? ` com ${esc(proOf(b.proId).name)}` : ''}${x.kind === 'conflict' ? `. O outro compromisso vai de ${span(x)}` : ''}.</p></div>
       <p class="small">${esc(x.text)}</p><div class="cluster"><button class="btn" data-see>Ver atendimento</button>${x.kind === 'conflict' ? '<button class="btn" data-ack>Manter assim</button>' : `${x.variant === 'reconnect' ? '' : '<button class="btn" data-retry-sync>Tentar agora</button>'}<button class="btn" data-ack>Estou ciente</button>`}</div></div></li>`; }).join('')}</ul>${items.length > 3 ? `<button class="link" data-all-alerts>${showAll ? 'Mostrar menos' : `Mostrar todos (${items.length})`}</button>` : ''}</section>`;
 }
 function bindAttention(box, items) {

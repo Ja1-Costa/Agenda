@@ -66,4 +66,15 @@ export function checkVault(db, tx) {
   if (config.production && !config.acceptLostKey) {
     throw new Error(`${lost} segredo(s) do banco não abrem com a TOKEN_ENCRYPTION_KEY atual. Confira se a chave é a deste banco ou, depois de uma troca, inclua a anterior em TOKEN_ENCRYPTION_KEYS_OLD. Se ela foi mesmo perdida, inicie uma vez com ACCEPT_LOST_KEY=true: cada pessoa terá de reconectar o Google Agenda e refazer a verificação em duas etapas.`);
   }
+  if (!config.acceptLostKey) return;
+  // Aceite explícito: apaga o que não abre, para a próxima subida ser normal e uma chave errada voltar a ser recusada
+  tx(() => {
+    for (const u of db.prepare('SELECT * FROM users').all()) {
+      const bad = SEALED_COLUMNS.filter((c) => u[c] && open(u[c]) === null);
+      for (const c of bad) db.prepare(`UPDATE users SET ${c} = NULL WHERE id = ?`).run(u.id);
+      if (bad.includes('refresh_token')) db.prepare("UPDATE users SET calendar_status = 'error', calendar_error = 'Reconecte o Google Agenda.' WHERE id = ?").run(u.id);
+      if (bad.includes('totp_secret')) db.prepare('UPDATE users SET totp_enabled = 0, totp_last_step = NULL WHERE id = ?').run(u.id); // sem isto a pessoa nunca mais entraria
+    }
+  });
+  log.warn('vault.lost_accepted', { values: lost });
 }

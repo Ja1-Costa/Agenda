@@ -104,6 +104,7 @@ export async function disconnectCalendar(user) {
   db.prepare("UPDATE users SET refresh_token = NULL, access_token = NULL, token_expiry = NULL, calendar_linked = 0, calendar_status = 'none', calendar_error = NULL WHERE id = ?").run(user.id);
   db.prepare('DELETE FROM sync_jobs WHERE user_id = ?').run(user.id);
   db.prepare('DELETE FROM external_busy WHERE user_id = ?').run(user.id);
+  db.prepare('DELETE FROM agenda_conflicts WHERE pro_id IN (SELECT pro_id FROM staff WHERE user_id = ?)').run(user.id);
   if (!t) return;
   try { await request(config.google.revoke, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: t }) }); } catch (err) { log.warn('google.revoke', { message: err.message }); }
 }
@@ -159,6 +160,9 @@ export async function deleteEvent(user, id) {
   }
 }
 
+/** Evento criado por ESTA instância: o horário já está no banco. O de outro estabelecimento onde a pessoa trabalha é compromisso externo. */
+const ours = (ev) => { const p = ev.extendedProperties?.private; return Boolean(p?.bookingId && db.prepare('SELECT 1 FROM bookings WHERE id = ?').get(p.bookingId)); };
+
 /* Compromissos pessoais do colaborador bloqueiam horários. Cache curto para não estourar a cota.
    Leitura fresca ou com falha descarta o que estava guardado da pessoa: lista velha não passa por atual. */
 const busyCache = new Map();
@@ -193,7 +197,8 @@ export async function busyIntervals(user, from, to, { fresh = false } = {}) {
   } catch (err) { forget(user.id); throw err; }
   const list = items
     .filter((ev) => ev.status !== 'cancelled' && ev.transparency !== 'transparent' && ev.start && ev.end)
-    .filter((ev) => !['navalha-tinta', 'agenda'].includes(ev.extendedProperties?.private?.app)) // os do próprio app já estão no banco
+    .filter((ev) => !ev.attendees?.some((a) => a.self && a.responseStatus === 'declined')) // convite recusado não ocupa ninguém
+    .filter((ev) => !ours(ev))
     .map((ev) => ({
       start: Date.parse(ev.start.dateTime || `${ev.start.date}T00:00:00`),
       end: Date.parse(ev.end.dateTime || `${ev.end.date}T00:00:00`),

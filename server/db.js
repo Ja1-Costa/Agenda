@@ -1,5 +1,5 @@
 // Banco SQLite embutido no Node (node:sqlite), sem dependências externas.
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -49,6 +49,7 @@ function migrate() {
   }
   db.exec('PRAGMA foreign_keys = OFF'); // necessário para reconstruir tabelas
   let firstAdmin = false;
+  let done = 0;
   for (const m of pending) try {
     tx(() => {
       if (!(m.version === 1 && v2Existing)) db.exec(m.sql);
@@ -58,10 +59,12 @@ function migrate() {
       });
       db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)').run(m.version, m.name, Date.now());
     });
+    done++;
     log.info('db.migration', { version: m.version, name: m.name });
   } catch (err) {
     // A transação desta versão foi desfeita: o banco continua inteiro, na versão anterior
     log.error('db.migration_failed', { version: m.version, message: err.message });
+    if (backup && !done) { rmSync(backup, { force: true }); backup = null; } // nada mudou: sem isto, cada nova subida deixaria outra cópia
     throw new Error(`A atualização do banco para a versão ${m.version} falhou e foi desfeita. Nada foi perdido: o banco continua na versão anterior${backup ? `, e há uma cópia em ${backup}` : ''}. Causa: ${err.message}`, { cause: err });
   }
   // Páginas livres ainda guardariam os tokens em texto puro das versões anteriores: reescreve o arquivo sem elas

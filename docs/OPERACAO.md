@@ -17,6 +17,8 @@ sudo -u agenda bash -c 'set -a; . /etc/agenda/empresa.env; set +a; cd /srv/agend
 
 - `npm run backup` pode rodar com o sistema em uso. Usa o mecanismo do próprio SQLite, confere integridade, relações e horários, e só então dá o nome final ao arquivo.
 - `npm run backup:verify -- <arquivo>` confere sem alterar nada.
+- O nome de cada cópia identifica o banco de origem. Instâncias diferentes podem usar a mesma pasta: a retenção de uma não toca nas cópias da outra.
+- Durante a operação, um temporário aberto (`.agenda-tmp-…`) fica ao lado do banco, nunca na pasta das cópias. Precisa de espaço livre para uma cópia do banco.
 - Cada operação vira uma linha em `registro.log`, na pasta das cópias. Em produção, o Início da Gestão avisa se o último backup falhou ou tem mais de 48 horas.
 
 Agende com o systemd (em [Hospedagem](HOSPEDAGEM.md#backup-automático)). Pelo menos uma cópia precisa sair da máquina.
@@ -28,7 +30,7 @@ Agende com o systemd (em [Hospedagem](HOSPEDAGEM.md#backup-automático)). Pelo m
 **Conferir em ambiente isolado** (faça todo mês; não toca no sistema em uso):
 
 ```bash
-npm run restore -- /var/lib/agenda/backups/agenda-….db.enc --to /tmp/conferencia/teste.db
+npm run restore -- /var/lib/agenda/backups/empresa-….db.enc --to /tmp/conferencia/teste.db
 ```
 
 Para abrir essa cópia e olhar, inicie outra instância com `DB_FILE` apontando para ela, outra `PORT` e **sem as credenciais do Google**; com elas, a cópia tentaria enviar eventos às agendas de verdade.
@@ -50,7 +52,7 @@ Sem `--replace`, o comando não escreve sobre um banco existente. Com o servidor
 
 Para os backups é igual, com `BACKUP_ENCRYPTION_KEY` e `BACKUP_ENCRYPTION_KEYS_OLD`: cópias novas usam a nova, e as antigas continuam abrindo.
 
-**Chave perdida:** a produção não inicia e explica por quê. Se não houver como recuperá-la, inicie uma vez com `ACCEPT_LOST_KEY=true`. Cada pessoa reconecta o Google Agenda; quem usava duas etapas precisa do passo abaixo.
+**Chave perdida:** a produção não inicia e explica por quê. Se não houver como recuperá-la, inicie uma vez com `ACCEPT_LOST_KEY=true` e remova a opção em seguida. O que não abre é apagado: cada pessoa reconecta o Google Agenda, e quem usava duas etapas entra só com o Google e a ativa de novo.
 
 ## Verificação em duas etapas perdida
 
@@ -66,7 +68,7 @@ node --disable-warning=ExperimentalWarning -e "const{DatabaseSync}=require('node
 npm run backup && git pull && sudo systemctl restart agenda@empresa
 ```
 
-As migrações rodam ao iniciar, uma transação por versão, depois de uma cópia automática (`.antes-da-v*.bak`). Se uma falhar, ela é desfeita, o servidor não sobe e o banco continua na versão anterior: volte o código e o sistema funciona. Para desistir de uma atualização que **deu certo**, restaure o backup e volte o código.
+As migrações rodam ao iniciar, uma transação por versão, depois de uma cópia automática (`.antes-da-v*.bak`). Se uma falhar, ela é desfeita, o servidor não sobe e o banco continua como estava: volte o código e o sistema funciona. Para desistir de uma atualização que **deu certo**, restaure o backup e volte o código.
 
 Bancos anteriores à versão comercial tinham tokens do Google sem cifra, e a cópia automática ainda os contém: apague-a depois de conferir.
 

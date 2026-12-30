@@ -5,16 +5,20 @@
 //   npm run restore -- <arquivo> --replace         troca o banco da instância: exige o servidor parado e guarda o atual
 // Opções: --db <banco>  --dir <pasta>  --keep <n>. Toda cópia é aberta e conferida antes de ser dada como boa.
 import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import './env.js';
 import { decrypt, encrypt, makeKey, splitKeys } from './keys.js';
 
 const TABLES = { clients: 'clientes', bookings: 'agendamentos', services: 'serviços', products: 'produtos', professionals: 'colaboradores', crm_interactions: 'contatos do CRM', media: 'imagens' };
-const MAGIC = 'AGENDABK1:', AUTO = /^agenda-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}\.db(\.enc)?$/;
+const MAGIC = 'AGENDABK1:';
 export class Problem extends Error {}
 
 const sync = (path) => { const fd = openSync(path, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } };
+const hash = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+/** Nome e marca do banco de origem: duas instâncias na mesma pasta não se confundem nem apagam as cópias uma da outra. */
+const idOf = (file) => `${basename(file).replace(/\.db$/, '').replace(/[^\w-]/g, '_')}-${createHash('sha256').update(resolve(file)).digest('hex').slice(0, 6)}`;
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 23); // com milésimos: a ordem alfabética é a ordem de criação
 const backupKeys = () => [process.env.BACKUP_ENCRYPTION_KEY, ...splitKeys(process.env.BACKUP_ENCRYPTION_KEYS_OLD)].filter(Boolean).map((s) => {
   if (s.trim().length < 32) throw new Problem('BACKUP_ENCRYPTION_KEY precisa de 32+ caracteres aleatórios (openssl rand -hex 32)');
@@ -50,41 +54,56 @@ function snapshot(file, out, readOnly = false) {
 }
 const isEncrypted = (file) => { const fd = openSync(file, 'r'), b = Buffer.alloc(MAGIC.length); try { readSync(fd, b, 0, b.length, 0); return b.toString() === MAGIC; } finally { closeSync(fd); } };
 
-/** Entrega um banco aberto para `fn`. Se estiver cifrado, decifra em um arquivo temporário que é apagado no fim. */
-function withPlain(file, near, fn) {
-  if (!existsSync(file)) throw new Problem(`Arquivo não encontrado: ${file}`);
-  if (!isEncrypted(file)) return fn(file);
+/* Conteúdo aberto só existe ao lado do próprio banco, nunca na pasta das cópias (que pode estar sincronizada com outro lugar). */
+const TEMP = /^\.agenda-tmp-(\d+)-/;
+const tempIn = (dir) => join(dir, `.agenda-tmp-${process.pid}-${randomBytes(4).toString('hex')}.db`);
+const drop = (f) => { for (const e of ['', '-wal', '-shm', '-journal']) rmSync(f + e, { force: true }); };
+/** Uma interrupção forçada pode deixar um temporário para trás: a próxima operação apaga os de processos que já terminaram. */
+function sweepTemps(dir) {
+  for (const f of existsSync(dir) ? readdirSync(dir) : []) {
+    const pid = Number(TEMP.exec(f)?.[1]);
+    if (!pid || pid === process.pid) continue;
+    try { process.kill(pid, 0); } catch (err) { if (err.code === 'ESRCH') rmSync(join(dir, f), { force: true }); }
+  }
+}
+function decode(file) {
   const raw = readFileSync(file), at = raw.indexOf('\n'), head = raw.subarray(0, at + 1).toString(), kid = head.slice(MAGIC.length, -1);
   const key = backupKeys().find((k) => k.kid === kid);
   if (!key) throw new Problem(`Este backup foi cifrado com outra chave (${kid}). Defina a BACKUP_ENCRYPTION_KEY usada na época, ou inclua-a em BACKUP_ENCRYPTION_KEYS_OLD.`);
-  let plain;
-  try { plain = decrypt(key, raw.subarray(at + 1), head); } catch { throw new Problem(`${file} foi alterado ou está danificado: a autenticação do conteúdo falhou`); }
-  const temp = join(near, `.conferindo-${process.pid}-${Date.now()}.db`);
-  try { writeFileSync(temp, plain, { mode: 0o600 }); return fn(temp); } finally { for (const e of ['', '-wal', '-shm']) rmSync(temp + e, { force: true }); }
+  try { return decrypt(key, raw.subarray(at + 1), head); } catch { throw new Problem(`${file} foi alterado ou está danificado: a autenticação do conteúdo falhou`); }
 }
-export const verify = (file) => withPlain(file, dirname(resolve(file)), inspect);
+/** Entrega um banco aberto para `fn`. Se estiver cifrado, decifra em `near`, em um arquivo temporário que é apagado no fim. */
+function withPlain(file, near, fn) {
+  if (!existsSync(file)) throw new Problem(`Arquivo não encontrado: ${file}`);
+  if (!isEncrypted(file)) return fn(file);
+  const plain = decode(file), temp = tempIn(near);
+  try { writeFileSync(temp, plain, { mode: 0o600 }); return fn(temp); } finally { drop(temp); }
+}
+export const verify = (file, near) => { mkdirSync(near, { recursive: true }); sweepTemps(near); return withPlain(file, near, inspect); };
 
 export function backup(file, dest) {
   if (!existsSync(file)) throw new Problem(`Banco não encontrado: ${file}`);
   if (existsSync(dest)) throw new Problem(`Já existe um arquivo em ${dest}. Escolha outro nome.`);
   mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-  const [key] = process.env.BACKUP_ENCRYPTION_KEY ? backupKeys() : [], part = `${dest}.parcial`;
+  sweepTemps(dirname(file));
+  const [key] = process.env.BACKUP_ENCRYPTION_KEY ? backupKeys() : [], temp = tempIn(dirname(file)), part = `${dest}.${randomBytes(4).toString('hex')}.parcial`;
   try {
-    snapshot(file, part);
-    if (key) {
-      const head = `${MAGIC}${key.kid}\n`, data = encrypt(key, readFileSync(part), head);
-      writeFileSync(part, Buffer.concat([Buffer.from(head), data])); sync(part);
-    }
-    const info = verify(part); // confere o arquivo final, já cifrado, antes de ele ganhar o nome definitivo
+    snapshot(file, temp);
+    const info = inspect(temp);
+    if (key) { const head = `${MAGIC}${key.kid}\n`; writeFileSync(part, Buffer.concat([Buffer.from(head), encrypt(key, readFileSync(temp), head)]), { mode: 0o600 }); } else { copyFileSync(temp, part); chmodSync(part, 0o600); }
+    sync(part);
+    // Relê do disco e compara com a foto conferida, antes de o arquivo ganhar o nome definitivo
+    if ((key ? createHash('sha256').update(decode(part)).digest('hex') : hash(part)) !== hash(temp)) throw new Problem('A cópia gravada não confere com o banco. Verifique o disco.');
     renameSync(part, dest); sync(dirname(dest));
     if (!key && existsSync(`${file}.key`)) { copyFileSync(`${file}.key`, `${dest}.key`); chmodSync(`${dest}.key`, 0o600); }
     return { ...info, encrypted: Boolean(key) };
-  } finally { rmSync(part, { force: true }); }
+  } finally { drop(temp); rmSync(part, { force: true }); }
 }
 
-/** Apaga os mais antigos entre os criados automaticamente. Arquivo com nome escolhido por alguém nunca é apagado. */
-export function prune(dir, keep) {
-  const old = readdirSync(dir).filter((f) => AUTO.test(f)).sort().reverse().slice(Math.max(1, keep));
+/** Apaga os mais antigos entre os criados automaticamente PARA ESTE banco. Arquivo com nome escolhido por alguém nunca é apagado. */
+export function prune(dir, keep, file) {
+  const mine = new RegExp(`^${idOf(file)}-\\d{4}-\\d\\d-\\d\\dT[\\d-]{12}-[0-9a-f]{4}\\.db(\\.enc)?$`);
+  const old = readdirSync(dir).filter((f) => mine.test(f)).sort().reverse().slice(Math.max(1, keep));
   for (const f of old) { rmSync(join(dir, f), { force: true }); rmSync(join(dir, `${f}.key`), { force: true }); }
   return old.length;
 }
@@ -104,20 +123,19 @@ export function restore(from, file, { replace = false } = {}) {
   const exists = existsSync(file);
   if (exists && !replace) throw new Problem(`Já existe um banco em ${file}. Para conferir o backup sem tocar nele, use --to <novo.db>. Para trocá-lo de propósito, acrescente --replace (o atual é guardado ao lado).`);
   mkdirSync(dirname(file), { recursive: true });
-  const ready = `${file}.restaurando-${process.pid}`;
-  let info, old = null;
+  sweepTemps(dirname(file));
+  const ready = tempIn(dirname(file)), old = `${file}.antes-da-restauracao-${stamp()}`;
+  let info;
   try {
-    withPlain(from, dirname(resolve(file)), (plain) => { inspect(plain); snapshot(plain, ready, true); });
-    info = inspect(ready); // confere a cópia pronta, antes de mexer no banco atual
-    if (exists) {
-      old = `${file}.antes-da-restauracao-${stamp()}`;
-      // O diário (-wal) pertence ao banco antigo: vai junto com ele, senão contaminaria o restaurado
-      for (const ext of ['', '-wal', '-shm']) if (existsSync(file + ext)) renameSync(file + ext, old + ext);
-    }
+    withPlain(from, dirname(file), (plain) => { inspect(plain); snapshot(plain, ready, true); });
+    inspect(ready); // confere a cópia pronta, antes de mexer no banco atual
+    // O diário (-wal) pertence ao banco antigo e vai com ele, MESMO que o banco em si tenha sumido: ao lado do restaurado, o corromperia
+    for (const ext of ['', '-wal', '-shm', '-journal']) if (existsSync(file + ext)) renameSync(file + ext, old + ext);
     renameSync(ready, file); sync(dirname(file));
-  } finally { rmSync(ready, { force: true }); }
-  if (existsSync(`${from}.key`)) { if (existsSync(`${file}.key`)) renameSync(`${file}.key`, `${old || file}.anterior.key`); copyFileSync(`${from}.key`, `${file}.key`); chmodSync(`${file}.key`, 0o600); }
-  return { ...info, kept: old };
+    info = inspect(file); // e confere de novo, já no lugar definitivo
+  } finally { drop(ready); }
+  if (existsSync(`${from}.key`)) { if (existsSync(`${file}.key`)) renameSync(`${file}.key`, `${old}.key`); copyFileSync(`${from}.key`, `${file}.key`); chmodSync(`${file}.key`, 0o600); }
+  return { ...info, kept: exists ? old : null };
 }
 
 /* ── Registro: uma linha por operação, e a última situação para o painel avisar ── */
@@ -141,21 +159,22 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     if (action === 'backup') {
       if (!Number.isInteger(keep) || keep < 1) throw new Problem('A retenção (--keep ou BACKUP_KEEP) precisa ser um número inteiro a partir de 1');
       const enc = Boolean(process.env.BACKUP_ENCRYPTION_KEY);
-      const dest = path ? resolve(path) : join(dir, `agenda-${stamp()}.db${enc ? '.enc' : ''}`);
+      const dest = path ? resolve(path) : join(dir, `${idOf(file)}-${stamp()}-${randomBytes(2).toString('hex')}.db${enc ? '.enc' : ''}`);
       where = dirname(dest);
       const i = backup(file, dest);
       let mirror = null;
       if (process.env.BACKUP_MIRROR_DIR) { // segunda cópia, em outro disco ou pasta montada, também conferida
         mirror = join(resolve(process.env.BACKUP_MIRROR_DIR), basename(dest));
-        mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 }); copyFileSync(dest, mirror); chmodSync(mirror, 0o600); sync(mirror); verify(mirror);
+        mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 }); copyFileSync(dest, mirror); chmodSync(mirror, 0o600); sync(mirror);
+        if (hash(mirror) !== hash(dest)) throw new Problem(`A segunda cópia, em ${mirror}, não confere com a primeira`);
       }
-      const gone = path ? 0 : prune(dir, keep) + (mirror ? prune(dirname(mirror), keep) : 0);
+      const gone = path ? 0 : prune(dir, keep, file) + (mirror ? prune(dirname(mirror), keep, file) : 0);
       record(file, where, 'backup', true, { file: basename(dest), bytes: statSync(dest).size, encrypted: enc, mirror: Boolean(mirror), removed: gone });
       console.log(`Origem: ${file}\nBackup conferido: ${dest} (${(statSync(dest).size / 1048576).toFixed(1)} MB${enc ? ', cifrado' : ''})\n  ${summary(i)}${mirror ? `\n  Segunda cópia: ${mirror}` : ''}${gone ? `\n  Retenção: ${gone} arquivo(s) antigo(s) removido(s)` : ''}`);
       console.log(existsSync(`${dest}.key`) ? '  A chave dos segredos foi copiada para o arquivo .key ao lado. Guarde os dois.' : `  Guarde em outro lugar a TOKEN_ENCRYPTION_KEY${enc ? ' e a BACKUP_ENCRYPTION_KEY. Sem esta última, o backup não abre' : ''}.`);
       if (!enc) console.log('  Este arquivo NÃO está cifrado e contém dados de clientes. Defina BACKUP_ENCRYPTION_KEY para cifrar.');
     } else if (action === 'verify' && path) {
-      const i = verify(resolve(path));
+      const i = verify(resolve(path), dirname(file));
       record(file, dirname(resolve(path)), 'verify', true, { file: basename(path) });
       console.log(`Backup íntegro: ${resolve(path)}\n  ${summary(i)}\n  Estrutura: versão ${i.version}`);
     } else if (action === 'restore' && path) {

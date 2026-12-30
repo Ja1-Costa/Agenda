@@ -21,7 +21,7 @@ function jobState(job, calendarStatus) {
   if (calendarStatus === 'error') return 'reconnect';
   return job.status === 'failed' ? 'failed' : job.attempts ? 'retrying' : 'pending';
 }
-const conflictOf = (b) => db.prepare('SELECT start, end, detected_at FROM agenda_conflicts WHERE booking_id = ? AND booking_start = ?').get(b.id, b.start);
+const conflictOf = (b) => db.prepare('SELECT * FROM agenda_conflicts WHERE booking_id = ? AND booking_start = ? AND pro_id = ?').get(b.id, b.start, b.pro_id);
 
 /** Profissional e consumidor separados. null: a pessoa não conectou uma agenda. */
 export function syncStatus(b) {
@@ -46,18 +46,18 @@ const TEXT = {
 
 /** Um alerta por atendimento e tipo. Some quando a situação se resolve ou quando alguém dá ciência; volta se ela mudar. */
 export function alerts(now = Date.now()) {
-  const acked = new Map(db.prepare('SELECT booking_id, kind, signature FROM alert_acks').all().map((a) => [`${a.booking_id}|${a.kind}`, a.signature])), out = [];
+  const acked = new Map(db.prepare('SELECT booking_id, kind, variant, signature FROM alert_acks').all().map((a) => [`${a.booking_id}|${a.kind}|${a.variant}`, a.signature])), out = [];
   const push = (kind, variant, b, extra = {}) => {
-    const signature = `${variant}:${b.start}:${b.pro_id}${extra.start ? `:${extra.start}-${extra.end}` : ''}`;
-    if (acked.get(`${b.id}|${kind}`) !== signature) out.push({ kind, variant, title: TEXT[variant][0], text: TEXT[variant][1], bookingId: b.id, signature, ...extra });
+    const signature = `${variant}:${b.start}:${b.pro_id}${extra.periods ? `:${extra.periods}` : ''}`;
+    if (acked.get(`${b.id}|${kind}|${variant}`) !== signature) out.push({ kind, variant, title: TEXT[variant][0], text: TEXT[variant][1], bookingId: b.id, signature, ...extra });
   };
   for (const j of db.prepare(`SELECT j.*, u.calendar_status FROM sync_jobs j JOIN users u ON u.id = j.user_id JOIN bookings b ON b.id = j.booking_id
     WHERE j.target = 'pro' AND b.end > ? AND (j.status = 'failed' OR j.attempts > 0 OR u.calendar_status = 'error') ORDER BY b.start`).all(now)) {
     const b = db.prepare('SELECT * FROM bookings WHERE id = ?').get(j.booking_id), state = jobState(j, j.calendar_status);
     if (j.action === 'delete') { if (state !== 'reconnect' || j.event_id) push('sync', 'removal', b, { lastAt: j.last_at, nextAt: j.status === 'pending' ? j.next_at : null }); } else if (b.status === 'confirmed') push('sync', state === 'reconnect' ? 'reconnect' : state === 'failed' ? 'failed' : 'sync', b, { lastAt: j.last_at, nextAt: state === 'retrying' ? j.next_at : null });
   }
-  for (const c of db.prepare("SELECT c.* FROM agenda_conflicts c JOIN bookings b ON b.id = c.booking_id WHERE b.status = 'confirmed' AND b.start = c.booking_start AND b.end > ? ORDER BY b.start").all(now)) {
-    push('conflict', 'conflict', db.prepare('SELECT * FROM bookings WHERE id = ?').get(c.booking_id), { start: c.start, end: c.end });
+  for (const c of db.prepare("SELECT c.* FROM agenda_conflicts c JOIN bookings b ON b.id = c.booking_id WHERE b.status = 'confirmed' AND b.start = c.booking_start AND b.pro_id = c.pro_id AND b.end > ? ORDER BY b.start").all(now)) {
+    push('conflict', 'conflict', db.prepare('SELECT * FROM bookings WHERE id = ?').get(c.booking_id), { start: c.start, end: c.end, periods: c.periods });
   }
   // O mesmo atendimento pode ter saído de uma agenda e faltar em outra: um aviso basta
   return out.filter((a, i) => out.findIndex((x) => x.bookingId === a.bookingId && x.kind === a.kind) === i);
@@ -68,21 +68,27 @@ export function acknowledge(ctx, body) {
   const f = parse(body, { bookingId: v.id(), kind: v.oneOf(['sync', 'conflict']) }, { required: ['bookingId', 'kind'] });
   const a = alerts().find((x) => x.bookingId === f.bookingId && x.kind === f.kind);
   if (!a) return { ok: true }; // já resolvido
-  db.prepare('INSERT INTO alert_acks (booking_id, kind, signature, user_id, at) VALUES (?,?,?,?,?) ON CONFLICT(booking_id, kind) DO UPDATE SET signature = excluded.signature, user_id = excluded.user_id, at = excluded.at')
-    .run(f.bookingId, f.kind, a.signature, ctx.user.id, Date.now());
+  db.prepare('INSERT INTO alert_acks (booking_id, kind, variant, signature, user_id, at) VALUES (?,?,?,?,?,?) ON CONFLICT(booking_id, kind, variant) DO UPDATE SET signature = excluded.signature, user_id = excluded.user_id, at = excluded.at')
+    .run(f.bookingId, f.kind, a.variant, a.signature, ctx.user.id, Date.now());
   audit(ctx, 'agenda.alert_acknowledged', f.bookingId, { kind: f.kind, variant: a.variant });
   broadcast({ type: 'sync' });
   return { ok: true };
 }
 
 /* ───────────── Compromissos externos em cima de atendimentos confirmados ───────────── */
+function clearConflict(id) {
+  // A ciência sai junto: se outro compromisso aparecer no mesmo horário, é uma situação nova
+  db.prepare("DELETE FROM alert_acks WHERE booking_id = ? AND kind = 'conflict'").run(id);
+  if (db.prepare('DELETE FROM agenda_conflicts WHERE booking_id = ?').run(id).changes) broadcast({ type: 'sync' });
+}
 function saveConflict(b, busy) {
-  const hit = busy.find((e) => e.start < b.end && b.start < e.end), old = conflictOf(b);
-  if (!hit) { if (db.prepare('DELETE FROM agenda_conflicts WHERE booking_id = ?').run(b.id).changes) broadcast({ type: 'sync' }); return; }
-  if (old && old.start === hit.start && old.end === hit.end) return;
-  db.prepare('INSERT OR REPLACE INTO agenda_conflicts (booking_id, booking_start, start, end, detected_at) VALUES (?,?,?,?,?)').run(b.id, b.start, hit.start, hit.end, Date.now());
+  const hits = busy.filter((e) => e.start < b.end && b.start < e.end).sort((x, y) => x.start - y.start || x.end - y.end), old = conflictOf(b);
+  if (!hits.length) return clearConflict(b.id);
+  const periods = [...new Set(hits.map((e) => `${e.start}-${e.end}`))].join(','); // todos, e não só o primeiro: um a mais também é novidade
+  if (old?.periods === periods) return undefined;
+  db.prepare('INSERT OR REPLACE INTO agenda_conflicts (booking_id, booking_start, pro_id, start, end, periods, detected_at) VALUES (?,?,?,?,?,?,?)').run(b.id, b.start, b.pro_id, hits[0].start, Math.max(...hits.map((e) => e.end)), periods, Date.now());
   log.warn('agenda.external_conflict', { booking: b.id });
-  broadcast({ type: 'sync' });
+  return broadcast({ type: 'sync' });
 }
 export async function checkConflict(bookingId) {
   const b = db.prepare("SELECT * FROM bookings WHERE id = ? AND status = 'confirmed' AND end > ?").get(bookingId, Date.now()), user = b && proUser(b.pro_id);

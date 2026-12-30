@@ -2,7 +2,7 @@
 import { audit } from './audit.js';
 import { db, EST, getServices, getSettings, tx, uid } from './db.js';
 import { HttpError } from './http-error.js';
-import { contactHistory, contactState } from './contact-rules.js';
+import { contactHistory, contactState, forgetRefusal, hasRefused, rememberRefusal } from './contact-rules.js';
 import { requirePerm } from './permissions.js';
 import { formatPhone, normalizePhone } from './phone.js';
 import { analyze, CLASSES } from './recurrence.js';
@@ -50,9 +50,13 @@ export function findOrCreateClient({ userId = null, name, phone: e164 = null, em
     if (keys.length) db.prepare(`UPDATE clients SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => patch[k]), now, c.id);
     return { ...c, ...patch };
   }
+  // Número que já recusou contato: o cadastro novo da equipe nasce com a recusa, e só muda se alguém registrar que a pessoa mudou de ideia
+  const refused = !userId && hasRefused(e164);
+  if (refused) consent = 'denied';
   const id = uid('c_');
   db.prepare(`INSERT INTO clients (id, establishment_id, name, phone_e164, phone_raw, email, user_id, consent, consent_at, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(id, EST, name, e164, formatPhone(e164) || null, email, userId, consent || 'unknown', consent ? now : null, source, now, now);
+  if (refused) db.prepare('UPDATE clients SET do_not_contact = 1 WHERE id = ?').run(id);
   return db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
 }
 
@@ -90,6 +94,7 @@ export function mergeClients(ctx, id, body) {
     const no = [keep, gone].some((c) => c.do_not_contact), denied = [keep, gone].some((c) => c.consent === 'denied');
     const consent = denied ? 'denied' : keep.consent !== 'unknown' ? keep.consent : gone.consent;
     db.prepare('DELETE FROM client_distinct WHERE a = ? OR b = ?').run(gone.id, gone.id);
+    if ((gone.do_not_contact || gone.consent === 'denied') && gone.phone_e164) rememberRefusal(gone.phone_e164);
     db.prepare('DELETE FROM clients WHERE id = ?').run(gone.id);
     db.prepare('UPDATE clients SET user_id = ?, email = ?, phone_e164 = ?, phone_raw = ?, consent = ?, consent_at = ?, do_not_contact = ?, notes = ?, created_at = ?, updated_at = ? WHERE id = ?')
       .run(keep.user_id || gone.user_id, keep.email || gone.email, keep.phone_e164 || gone.phone_e164, keep.phone_raw || gone.phone_raw, consent, keep.consent === consent ? keep.consent_at : gone.consent_at, no || denied ? 1 : 0,
@@ -120,7 +125,7 @@ export function clientIndex(now = Date.now()) {
     row.next = ahead[0] || null;
     row.cancellations = list.filter((b) => b.status === 'cancelled').length;
     row.noShows = list.filter((b) => b.status === 'no_show').length;
-    row.lastContact = history.last.get(row.client.phone_e164 || row.client.id) || null;
+    row.lastContact = Math.max(history.last.get(row.client.id)?.at || 0, history.last.get(row.client.phone_e164)?.at || 0) || null;
   }
   return { rows: by, rules, services, history };
 }
@@ -178,6 +183,7 @@ export function createClient(ctx, body) {
   const f = parse(rest, FIELDS, { required: ['name'] });
   const [same] = withPhone(f.phone);
   if (same && shared !== true) throw duplicate(same); // `shared`: duas pessoas usam mesmo o mesmo número
+  if (hasRefused(f.phone)) { f.consent = 'denied'; f.doNotContact = true; } // o número já recusou contato: o cadastro refeito nasce com a recusa
   const id = uid('c_'), now = Date.now();
   db.prepare('INSERT INTO clients (id, establishment_id, name, phone_e164, phone_raw, email, consent, consent_at, do_not_contact, notes, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(id, EST, f.name, f.phone || null, formatPhone(f.phone) || null, f.email || null, f.consent || 'unknown', f.consent && f.consent !== 'unknown' ? now : null, f.doNotContact ? 1 : 0, f.notes || '', f.source || 'painel', now, now);
@@ -195,15 +201,19 @@ export function updateClient(ctx, id, body) {
     const same = f.phone !== c.phone_e164 && withPhone(f.phone).find((x) => x.id !== id);
     if (same && shared !== true) throw duplicate(same);
     Object.assign(patch, { phone_e164: f.phone, phone_raw: formatPhone(f.phone) || null });
+    if (f.phone !== c.phone_e164 && hasRefused(f.phone)) { f.consent = 'denied'; f.doNotContact = true; } // o número já recusou contato
   }
   for (const k of ['name', 'email', 'notes']) if (k in f) patch[k] = f[k];
   if ('consent' in f && f.consent !== c.consent) Object.assign(patch, { consent: f.consent, consent_at: Date.now() });
   if ('doNotContact' in f) patch.do_not_contact = f.doNotContact ? 1 : 0;
-  const keys = Object.keys(patch);
-  if (keys.length) {
+  const keys = Object.keys(patch), next = { ...c, ...patch }, said = (x) => x.do_not_contact || x.consent === 'denied';
+  if (keys.length) tx(() => {
+    // A recusa fica com o número. Só sai quando alguém registra, neste mesmo cadastro, que a pessoa passou a aceitar.
+    if (said(c)) rememberRefusal(c.phone_e164);
+    if (said(next)) rememberRefusal(next.phone_e164); else if (said(c) && next.consent === 'granted' && next.phone_e164 === c.phone_e164) forgetRefusal(c.phone_e164);
     db.prepare(`UPDATE clients SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => patch[k]), Date.now(), id);
     audit(ctx, 'client.updated', id, { fields: keys });
-  }
+  });
   return { ok: true };
 }
 

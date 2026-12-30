@@ -56,7 +56,8 @@ A agenda interna é a fonte principal. Uma falha nunca cancela, remarca nem impe
 - Os alertas ficam no Início, com contador no menu, até a situação se resolver ou alguém dar ciência. Se ela mudar, voltam.
 - Profissional e cliente são sincronizados separadamente. Só a agenda do profissional gera alerta; a do cliente aparece no detalhe do atendimento.
 - A fila fica no banco e continua depois de um reinício. Uma tentativa antiga não recria o que foi cancelado ou remarcado.
-- Compromissos externos são consultados ao mostrar horários e de novo ao confirmar. Se um deles ocupa o horário escolhido, a confirmação é recusada. Com o Google fora do ar, valem os já conhecidos.
+- Compromissos externos são consultados ao mostrar horários e de novo ao confirmar. Se um deles ocupa o horário escolhido, a confirmação é recusada. Com o Google fora do ar ou desconectado, valem os já conhecidos.
+- Quem trabalha em dois estabelecimentos com este sistema fica protegido: o atendimento de um ocupa o horário no outro, pelo Google. Convites recusados não ocupam.
 - Atendimentos marcados são comparados com o Google a cada 10 minutos (`CONFLICT_CHECK_SECONDS`).
 - O sistema guarda só o início e o fim dos compromissos pessoais, nunca o título, e nunca os altera.
 
