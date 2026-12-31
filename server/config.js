@@ -58,6 +58,7 @@ if (testing && env.GOOGLE_FAKE_URL) for (const k of Object.keys(google)) google[
 
 export const config = {
   port, production, testing, demoMode, localLogin,
+  cloudflareHosted: env.PLATFORM === 'cloudflare', // muda só as instruções mostradas em Integrações
   firstAccessCode: (env.FIRST_ACCESS_CODE || '').trim(),
   publicOrigin: publicUrl.origin,
   adminOrigin: adminUrl.origin,

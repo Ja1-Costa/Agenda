@@ -22,7 +22,7 @@ let log = () => '';
 before(async () => {
   log = await wrangler();
   cf = { name: 'Cloudflare', browser: () => new Browser({ port: PORT }, { host: HOST }) };
-  const s = await startServer({ NODE_ENV: 'production', LOCAL_LOGIN: 'true', OWNER_EMAILS: 'Ja1', FIRST_ACCESS_CODE: CODE, ESTABLISHMENT_NAME: 'Barber Shop', PUBLIC_URL: `https://${HOST}`, TOKEN_ENCRYPTION_KEY: KEY, TRUST_PROXY: 'cloudflare', TIMEZONE: 'America/Sao_Paulo' });
+  const s = await startServer({ NODE_ENV: 'production', PLATFORM: 'cloudflare', LOCAL_LOGIN: 'true', OWNER_EMAILS: 'Ja1', FIRST_ACCESS_CODE: CODE, ESTABLISHMENT_NAME: 'Barber Shop', PUBLIC_URL: `https://${HOST}`, TOKEN_ENCRYPTION_KEY: KEY, TRUST_PROXY: 'cloudflare', TIMEZONE: 'America/Sao_Paulo' });
   node = { name: 'Node', browser: () => s.browser({ host: HOST }), stop: () => s.stop() };
 });
 after(async () => { await halt(); await node?.stop(); });

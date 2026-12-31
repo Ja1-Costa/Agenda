@@ -4,6 +4,6 @@
   "type": "module",
   "description": "TeuRitmo no Cloudflare Workers, com o banco em um objeto durável",
   "engines": { "node": ">=22.13" },
-  "scripts": { "build": "node build.mjs", "dev": "npm run build && wrangler dev", "test": "npm run build && node --test --test-timeout=60000 test.mjs", "deploy": "npm run build && wrangler deploy" },
+  "scripts": { "build": "node build.mjs", "dev": "npm run build && wrangler dev", "test": "npm run build && node --test --test-timeout=60000 test.mjs google.test.mjs", "deploy": "npm run build && wrangler deploy" },
   "devDependencies": { "esbuild": "0.25.0", "wrangler": "4.177.0" }
 }

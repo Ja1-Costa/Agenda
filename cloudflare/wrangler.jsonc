@@ -10,9 +10,11 @@
   "durable_objects": { "bindings": [{ "name": "SERVIDOR", "class_name": "Estabelecimento" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Estabelecimento"] }],
   "observability": { "enabled": true },
-  // Segredos, fora do repositório: TOKEN_ENCRYPTION_KEY e FIRST_ACCESS_CODE
+  // Segredos, fora do repositório: TOKEN_ENCRYPTION_KEY, FIRST_ACCESS_CODE e, para o login com Google,
+  // GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET. Os dois do Google precisam ser do tipo Secret: variável de texto some na próxima publicação
   "vars": {
     "NODE_ENV": "production",
+    "PLATFORM": "cloudflare",
     "LOCAL_LOGIN": "true",
     "PUBLIC_URL": "https://barber-shop.jaovitorccosta.workers.dev",
     "ESTABLISHMENT_NAME": "Barber Shop",

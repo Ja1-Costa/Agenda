@@ -34,6 +34,14 @@ Variáveis comuns ficam em `wrangler.jsonc`. Dois **segredos** ficam só no Clou
 - **Cliente:** cria a conta com e-mail e senha. O e-mail não é verificado, então ele nunca dá acesso a um cadastro que já existia.
 - **Proprietário esqueceu a senha:** troque `FIRST_ACCESS_CODE` por outro valor e use o link com o código novo. A senha antiga e as sessões caem.
 
+## Login com Google (opcional)
+
+1. Siga [o passo a passo do Google](../docs/GOOGLE.md#passo-a-passo-no-google-cloud), com a URI `https://barber-shop.jaovitorccosta.workers.dev/auth/google/callback`.
+2. No Worker `barber-shop`, em *Variáveis e segredos*, crie `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`, os dois do tipo **Segredo**. Variável de texto criada no painel some na próxima publicação.
+3. Salve e publique. O login por senha continua valendo.
+
+O proprietário `Ja1` entra só com senha, porque o usuário dele não é um e-mail.
+
 ## Voltar no tempo
 
 O Cloudflare guarda as mudanças do objeto durável dos últimos 30 dias (*point-in-time recovery*). O comando de backup e restauração do produto (`npm run backup`) não se aplica aqui, e a volta no tempo ainda **não foi ensaiada**.
