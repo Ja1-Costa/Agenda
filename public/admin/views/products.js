@@ -1,4 +1,5 @@
 // Produtos: vitrine simples (sem estoque nem venda).
+import { bindCategory, categoryError, categoryField, saveCategory } from '../category-field.js';
 import { esc, money } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, bindPhotos, empty, field, invalid, loading, onSubmit, parseMoney, photoField, sheet, toast, toggle } from '../../shared/ui.js';
@@ -30,17 +31,20 @@ function form(x) {
   const s = sheet({
     title: x ? 'Editar produto' : 'Novo produto', size: 'full', form: true,
     body: `${photoField('photo', 'Foto', { name: x?.name || 'P', photo: x?.photo }, { shape: 'sq' })}${field('name', 'Nome', { value: x?.name, attrs: 'maxlength="80" autocomplete="off"' })}
-      <div class="cols" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr))">${field('price', 'Preço', { type: 'money', value: x ? x.price : '', attrs: 'placeholder="0,00"' })}${field('categoryId', 'Categoria', { type: 'select', options: [['', 'Sem categoria'], ...D.categories.map((c) => [c.id, c.name])], value: x?.categoryId || L.cat })}</div>
+      <div class="cols" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr))">${field('price', 'Preço', { type: 'money', value: x ? x.price : '', attrs: 'placeholder="0,00"' })}${categoryField(D.categories, { value: x?.categoryId || L.cat, none: 'Sem categoria' })}</div>
       ${field('description', 'Descrição', { type: 'textarea', value: x?.description, optional: true, attrs: 'maxlength="400"' })}${x ? toggle('active', 'Ativo', x.active, 'Inativo some do site.') : ''}`,
     foot: '<button class="btn primary" type="submit">Salvar</button>',
   });
   bindPhotos(s.el, 'photo', { max: 1000 });
+  bindCategory(s.el);
   onSubmit(s.el, async (f) => {
     const price = parseMoney(f.price.value), bad = {};
     if (f.name.value.trim().length < 2) bad.name = 'Informe o nome';
     if (price === null) bad.price = 'Informe o preço, ex.: 49,90';
+    if (categoryError(f)) bad.category = categoryError(f);
     if (Object.keys(bad).length) throw invalid(bad);
-    await api(x ? `products/${x.id}` : 'products', { method: x ? 'PATCH' : 'POST', body: { name: f.name.value, price, categoryId: f.categoryId.value || null, description: f.description.value, photo: f.photo.value || null, ...(x ? { active: f.active.checked } : {}) } });
+    const categoryId = await saveCategory(f, 'product');
+    await api(x ? `products/${x.id}` : 'products', { method: x ? 'PATCH' : 'POST', body: { name: f.name.value, price, categoryId, description: f.description.value, photo: f.photo.value || null, ...(x ? { active: f.active.checked } : {}) } });
     s.close(true); toast('Produto salvo.'); await load();
   });
 }

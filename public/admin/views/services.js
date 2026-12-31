@@ -1,4 +1,5 @@
 // Serviços: lista de leitura, busca e filtro; a edição abre em formulário próprio.
+import { bindCategory, categoryError, categoryField, saveCategory } from '../category-field.js';
 import { duration, esc, priceLabel } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, avatar, checkbox, empty, field, invalid, loading, onSubmit, parseMoney, parseNumber, sheet, toast, toggle } from '../../shared/ui.js';
@@ -30,11 +31,10 @@ function draw() {
 }
 
 function form(x) {
-  const firstOne = !T.cat.categories.length;
   const lens = []; for (let m = 15; m <= 600; m += 15) lens.push([m, duration(m)]);
   const s = sheet({
     title: x ? 'Editar serviço' : 'Novo serviço', size: 'full', form: true,
-    body: `${field('name', 'Nome', { value: x?.name, attrs: 'maxlength="80" autocomplete="off"' })}${firstOne ? field('category', 'Categoria', { attrs: 'maxlength="40" autocomplete="off"', hint: 'Agrupa os serviços na página do cliente.' }) : field('categoryId', 'Categoria', { type: 'select', options: T.cat.categories.map((c) => [c.id, c.name]), value: x?.category_id || L.cat })}
+    body: `${field('name', 'Nome', { value: x?.name, attrs: 'maxlength="80" autocomplete="off"' })}${categoryField(T.cat.categories, { value: x?.category_id || L.cat, hint: 'Agrupa os serviços na página do cliente.' })}
       <div class="cols" style="grid-template-columns:1fr 1fr">${field('price', 'Preço', { type: 'money', value: x ? x.price : '', attrs: 'placeholder="0,00"' })}${field('duration', 'Duração', { type: 'select', options: lens, value: x?.duration || 30 })}</div>
       ${field('description', 'Descrição', { type: 'textarea', value: x?.description, optional: true, attrs: 'maxlength="300" rows="2" style="min-height:72px"' })}
       ${field('expectedDays', 'Intervalo esperado de retorno', { value: x?.expected_days ?? '', optional: true, suffix: 'dias', attrs: 'inputmode="numeric" autocomplete="off"', hint: 'Usado no CRM. Deixe em branco se não tem retorno periódico.' })}
@@ -42,15 +42,16 @@ function form(x) {
       ${x ? toggle('active', 'Ativo', x.active, 'Inativo some do site. O histórico é mantido.') : ''}`,
     foot: '<button class="btn primary" type="submit">Salvar</button>',
   });
+  bindCategory(s.el);
   onSubmit(s.el, async (f, el) => {
     const price = parseMoney(f.price.value), days = parseNumber(f.expectedDays.value), bad = {};
     if (f.name.value.trim().length < 2) bad.name = 'Informe o nome';
     if (price === null) bad.price = 'Informe o preço, ex.: 60,00';
-    if (firstOne && f.category.value.trim().length < 2) bad.category = 'Dê um nome à categoria';
+    if (categoryError(f)) bad.category = categoryError(f);
     if (days !== null && !Number.isInteger(days)) bad.expectedDays = 'Use um número de dias';
     if (Object.keys(bad).length) throw invalid(bad);
-    if (firstOne && !T.cat.categories.length) { await api('categories', { method: 'POST', body: { kind: 'service', name: f.category.value } }); await loadCatalog(); }
-    await api(x ? `services/${x.id}` : 'services', { method: x ? 'PATCH' : 'POST', body: { name: f.name.value, categoryId: firstOne ? T.cat.categories[0].id : f.categoryId.value, price, duration: Number(f.duration.value), description: f.description.value, expectedDays: days, pros: [...el.querySelectorAll('[name=pro]:checked')].map((i) => i.value), ...(x ? { active: f.active.checked } : {}) } });
+    const categoryId = await saveCategory(f, 'service');
+    await api(x ? `services/${x.id}` : 'services', { method: x ? 'PATCH' : 'POST', body: { name: f.name.value, categoryId, price, duration: Number(f.duration.value), description: f.description.value, expectedDays: days, pros: [...el.querySelectorAll('[name=pro]:checked')].map((i) => i.value), ...(x ? { active: f.active.checked } : {}) } });
     s.close(true); toast('Serviço salvo.'); await reload();
   });
 }
