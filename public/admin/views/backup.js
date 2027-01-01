@@ -22,7 +22,7 @@ function draw(d) {
   const sec = $('#sec'), p = d.plan;
   if (!sec) return;
   sec.innerHTML = `<div class="page">
-    <section class="card pad stack"><h2>Baixar agora</h2><p class="small soft">Uma planilha com clientes, agendamentos, serviços, produtos, colaboradores, comissões e configurações. Abre no Excel, no Google Planilhas e no LibreOffice.</p><div><button class="btn primary" id="now">${icon('download')} Baixar planilha</button></div>
+    <section class="card pad stack"><h2>Baixar agora</h2><p class="small soft">Uma planilha com clientes, agendamentos, serviços, produtos e adicionais, colaboradores, comissões e configurações. Abre no Excel, no Google Planilhas e no LibreOffice.</p><div><button class="btn primary" id="now">${icon('download')} Baixar planilha</button></div>
       <p class="small muted">O arquivo tem dados pessoais dos clientes. Guarde em um lugar seguro.</p></section>
     <form class="card pad stack" id="plan" novalidate><h2>Programar</h2>
       ${field('every', 'Gerar backup', { type: 'select', value: p.every, options: [['off', 'Não programar'], ['daily', 'Todo dia'], ['weekly', 'Toda semana'], ['monthly', 'Todo mês']] })}

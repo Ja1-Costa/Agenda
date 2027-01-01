@@ -43,7 +43,7 @@ const routes = {
   historico: { view: mine.history, label: 'Histórico', icon: 'list', show: own },
   clientes: { view: clients, label: 'Clientes', icon: 'users', show: has('clients.view') },
   servicos: { view: services, label: 'Serviços', icon: 'list', show: has('catalog.manage') },
-  produtos: { view: products, label: 'Produtos', icon: 'box', show: has('catalog.manage') },
+  produtos: { view: products, label: 'Produtos e adicionais', icon: 'box', show: has('catalog.manage') },
   colaboradores: { view: pros, label: 'Colaboradores', icon: 'user', show: has('catalog.manage') },
   categorias: { view: categories, label: 'Categorias', icon: 'tag', show: has('catalog.manage') },
   identidade: { view: settings.identity, label: 'Identidade', icon: 'palette', show: has('settings.manage') },

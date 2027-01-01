@@ -21,7 +21,7 @@ test('log: identificador por requisição, eventos operacionais e de segurança,
     const denied = await b.post('/api/staff/bookings', {});
     assert.equal(denied.status, 401);
     await owner.post('/api/staff/clients', {}, { headers: { Origin: 'https://malicioso.exemplo' } });
-    await until(() => /google\.sync_failed/.test(all()), { what: 'falha de sincronização no log' });
+    await until(() => /google\.sync_failed/.test(all()) && /security\.forbidden/.test(all()), { what: 'falha de sincronização e recusa no log' });
     for (const ev of ['server.start', 'google.calendar_linked', 'google.sync_failed', 'security.no_session', 'security.forbidden']) assert.ok(all().includes(ev), ev);
     assert.ok(all().includes(`req=${denied.headers['x-request-id']}`), 'o identificador da resposta encontra a linha do log');
     await server.halt(); assert.match(all(), /server\.stop/);

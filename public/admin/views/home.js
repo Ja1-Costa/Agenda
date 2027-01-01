@@ -84,7 +84,7 @@ function bindAttention(box, items) {
 /** Configuração inicial. O servidor confere pelas mesmas regras do aplicativo do cliente; some quando não falta nada. */
 const STEPS = {
   identity: ['Definir a identidade', 'Nome, logotipo, capa e cor'], contact: ['Informar o contato', 'WhatsApp, telefone ou endereço'], hours: ['Horários de funcionamento', 'Dias e horários abertos ao público'],
-  services: ['Cadastrar os serviços', 'Categoria, preço e duração'], pros: ['Cadastrar quem atende', 'Foto, expediente, serviços e comissão'], products: ['Cadastrar produtos', 'Opcional'],
+  services: ['Cadastrar os serviços', 'Categoria, preço e duração'], pros: ['Cadastrar quem atende', 'Foto, expediente, serviços e comissão'], products: ['Cadastrar produtos e adicionais', 'Opcional. Café, toalha, pomada'],
 };
 function firstSteps(setup) {
   if (!setup || (setup.ready && setup.steps.every((x) => x.done || x.optional))) return '';

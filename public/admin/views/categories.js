@@ -4,7 +4,7 @@ import { icon } from '../../shared/icons.js';
 import { $, fail, field, loading, onSubmit, sheet, toast, toggle } from '../../shared/ui.js';
 import { api, loadCatalog } from '../session.js';
 
-const KINDS = [['service', 'Serviços'], ['product', 'Produtos']];
+const KINDS = [['service', 'Serviços'], ['product', 'Produtos e adicionais']];
 export async function render(el) {
   el.innerHTML = `<div class="narrow page"><div class="page-head"><h1>Categorias</h1></div><div id="cats">${loading(3)}</div></div>`;
   await load();
@@ -18,7 +18,7 @@ async function load() {
   box.onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) form(b.dataset.k, lists[KINDS.findIndex(([k]) => k === b.dataset.k)].categories.find((c) => c.id === b.dataset.c)); };
 }
 function form(kind, c) {
-  const what = kind === 'product' ? 'produtos' : 'serviços';
+  const what = kind === 'product' ? 'produtos e adicionais' : 'serviços';
   const s = sheet({
     title: c ? 'Editar categoria' : `Nova categoria de ${what}`, form: true,
     body: `${field('name', 'Nome', { value: c?.name, attrs: 'maxlength="40" autocomplete="off"' })}${c ? toggle('active', 'Ativa', c.active, `Inativa esconde do site todos os ${what} dela.`) : ''}`,
