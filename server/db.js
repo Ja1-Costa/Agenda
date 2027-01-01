@@ -153,7 +153,7 @@ export const DEFAULT_SETTINGS = {
   instagram: '', facebook: '', tiktok: '', website: '',
   hours: { 0: null, 1: ['09:00', '19:00'], 2: ['09:00', '19:00'], 3: ['09:00', '19:00'], 4: ['09:00', '19:00'], 5: ['09:00', '19:00'], 6: ['09:00', '17:00'] },
   defaultCommission: 40,
-  cancelNoticeHours: 2,
+  cancelNoticeHours: 0, // o cliente cancela até a hora marcada; cada estabelecimento pode exigir antecedência
   crm: DEFAULT_CRM,
 };
 

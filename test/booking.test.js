@@ -183,6 +183,14 @@ test('ausência cadastrada durante a reserva impede a confirmação', async () =
   await owner.patch('/api/staff/pros/bia', { timeOff: [] });
 });
 
+test('por padrão, o cliente cancela até a hora marcada; depois que começa, não', async () => {
+  const [a] = await visitors(server, 1), [start] = await laterSlots(a, 'bia', 'avaliacao', 6), bk = await bookOnSite(a, 'bia', 'avaliacao', start);
+  await owner.put('/api/staff/settings', { cancelNoticeHours: 0 });
+  const move = (ms) => server.db((d) => d.prepare('UPDATE bookings SET start = ?, end = ? WHERE id = ?').run(Date.now() + ms, Date.now() + ms + 30 * MIN, bk.id)), can = async () => (await a.get('/api/bookings')).data.bookings.find((x) => x.id === bk.id).canChange;
+  move(-MIN); assert.deepEqual([await can(), (await a.del(`/api/bookings/${bk.id}`)).data.code], [false, 'too_late']);
+  move(5 * MIN); assert.deepEqual([await can(), (await a.del(`/api/bookings/${bk.id}`)).status], [true, 200]);
+});
+
 test('cancelar libera o horário; só o dono cancela e dentro do prazo', async () => {
   const [a, b] = await visitors(server, 2);
   const [start] = await laterSlots(a, 'bia', 'avaliacao', 7);

@@ -351,7 +351,7 @@ function ownBookingForChange(user, id) {
   const b = db.prepare('SELECT * FROM bookings WHERE id = ? AND establishment_id = ? AND client_id = ?').get(id, EST, user.id);
   if (!b || b.status !== 'confirmed') throw new HttpError(404, 'Agendamento não encontrado');
   const hours = getSettings(EST).cancelNoticeHours;
-  if (b.start - Date.now() < hours * 3600_000) throw new HttpError(400, `Pelo site, alterações só até ${hours}h antes. Fale com o estabelecimento.`, { code: 'too_late' });
+  if (b.start - Date.now() < hours * 3600_000) throw new HttpError(400, hours ? `Pelo aplicativo, só dá para mudar até ${hours}h antes. Fale com o estabelecimento.` : 'Este horário já começou. Fale com o estabelecimento.', { code: 'too_late' });
   return b;
 }
 
@@ -363,8 +363,8 @@ export function getBooking(id, full = true) {
 
 /** Situação no Google Agenda, para o detalhe do atendimento. */
 export function staffSync(ctx, id, { retry = false } = {}) {
-  const b = db.prepare('SELECT * FROM bookings WHERE id = ? AND establishment_id = ?').get(id, EST);
-  if (!b || (!ctx.perms.has('agenda.all') && b.pro_id !== ctx.proId)) throw new HttpError(404, 'Agendamento não encontrado');
+  const b = db.prepare('SELECT * FROM bookings WHERE id = ? AND establishment_id = ?').get(id, EST), scope = proScope(ctx);
+  if (!b || (scope && b.pro_id !== scope)) throw new HttpError(404, 'Agendamento não encontrado');
   if (retry) { retryNow(b); audit(ctx, 'booking.sync_retry', id); }
   return syncStatus(b);
 }
@@ -514,8 +514,8 @@ export async function staffReschedule(ctx, id, body) {
   return staffRead(ctx, b.id);
 }
 
+/** Quem administra cancela qualquer um; o colaborador, só os da própria agenda (staffBooking confere). */
 export function staffCancel(ctx, id, body) {
-  requirePerm(ctx, 'clients.edit');
   const f = parse(body, { reason: v.text(200) });
   const b = staffBooking(ctx, id);
   const offers = doCancel(b, ctx.user.id);

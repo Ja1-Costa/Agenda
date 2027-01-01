@@ -318,9 +318,10 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
         mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 }); copyFileSync(dest, mirror); chmodSync(mirror, 0o600); sync(mirror);
         if (hash(mirror) !== hash(dest)) throw new Problem(`A segunda cópia, em ${mirror}, não confere com a primeira`);
       }
+      const { size } = statSync(dest); // antes da retenção: outra cópia ao mesmo tempo pode já ter passado desta
       const gone = path ? 0 : prune(dir, keep, file) + (mirror ? prune(dirname(mirror), keep, file) : 0);
-      record(file, where, 'backup', true, { file: basename(dest), bytes: statSync(dest).size, encrypted: enc, mirror: Boolean(mirror), removed: gone });
-      console.log(`Origem: ${file}\nBackup conferido: ${dest} (${(statSync(dest).size / 1048576).toFixed(1)} MB${enc ? ', cifrado' : ''})\n  ${summary(i)}${mirror ? `\n  Segunda cópia: ${mirror}` : ''}${gone ? `\n  Retenção: ${gone} arquivo(s) antigo(s) removido(s)` : ''}`);
+      record(file, where, 'backup', true, { file: basename(dest), bytes: size, encrypted: enc, mirror: Boolean(mirror), removed: gone });
+      console.log(`Origem: ${file}\nBackup conferido: ${dest} (${(size / 1048576).toFixed(1)} MB${enc ? ', cifrado' : ''})\n  ${summary(i)}${mirror ? `\n  Segunda cópia: ${mirror}` : ''}${gone ? `\n  Retenção: ${gone} arquivo(s) antigo(s) removido(s)` : ''}`);
       console.log(existsSync(`${dest}.key`) ? '  A chave dos segredos foi copiada para o arquivo .key ao lado. Guarde os dois.' : `  Guarde em outro lugar a TOKEN_ENCRYPTION_KEY${enc ? ' e a BACKUP_ENCRYPTION_KEY. Sem esta última, o backup não abre' : ''}.`);
       if (!enc) console.log('  Este arquivo NÃO está cifrado e contém dados de clientes. Defina BACKUP_ENCRYPTION_KEY para cifrar.');
     } else if (action === 'verify' && path) {

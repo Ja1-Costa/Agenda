@@ -3,7 +3,7 @@
 import { addDays, date, dayOf, esc, first, monday, plural, timeOf, todayKey, toMin, weekday } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, avatar, empty, fail, loading, onSeg, seg, swipe } from '../../shared/ui.js';
-import { blockSheet, cancel, dayList, detail, mark, unblock } from '../appointments.js';
+import { blockSheet, dayList, detail, mark, unblock } from '../appointments.js';
 import { contact } from '../contact.js';
 import { api, can, T } from '../session.js';
 import { newBooking, reschedule } from './booking-form.js';
@@ -15,7 +15,7 @@ const wide = matchMedia('(min-width: 1024px)');
 const all = () => can('agenda.all'), edits = () => can('clients.edit');
 export const openAppt = (b, onChange) => detail(b, {
   onChange, extra: !edits() ? {} : {
-    client: true, reschedule: (x) => reschedule(x, onChange), cancel: (x, s) => { s.close(true); cancel(x, onChange); },
+    client: true, reschedule: (x) => reschedule(x, onChange),
     remind: (x, s) => { s.close(true); contact({ clientId: x.customerId, reason: 'confirmation', bookingId: x.id, onDone: onChange }); },
   },
 });

@@ -55,7 +55,7 @@ export const hours = {
     const s = T.cat.settings;
     el.innerHTML = `<div class="narrow page"><div class="page-head"><h1>Horários de funcionamento</h1></div><form class="form" novalidate>
       ${box('Aberto ao público', `<p class="small soft">Informativo para os clientes. Os horários que dá para agendar vêm do expediente de cada colaborador.</p>${hoursEditor(s.hours)}`)}
-      ${box('Cancelamento pelo cliente', field('cancelNoticeHours', 'Pode cancelar ou remarcar até', { value: s.cancelNoticeHours, suffix: 'horas antes', attrs: 'inputmode="numeric"' }))}${submit}</form></div>`;
+      ${box('Cancelamento pelo cliente', field('cancelNoticeHours', 'Pode cancelar ou remarcar até', { value: s.cancelNoticeHours, suffix: 'horas antes', attrs: 'inputmode="numeric"', hint: 'Com 0, o cliente cancela ou remarca até a hora marcada. A equipe cancela sempre.' }))}${submit}</form></div>`;
     bindHours(el);
     onSubmit(el, (f) => {
       const n = parseNumber(f.cancelNoticeHours.value);

@@ -21,7 +21,7 @@ const RULES = {
   'POST mfa/verify': ALL, 'POST mfa/setup': ALL, 'POST mfa/enable': ALL, 'POST mfa/disable': ALL, 'GET sessions': ALL, 'POST password': ALL, 'POST access/:id/invite': OWNER_ONLY, 'POST pros/:id/invite': OWNER_ONLY, 'POST sessions/revoke-others': ALL,
   'POST calendar/connect': ALL, 'POST calendar/disconnect': ALL, 'GET stream': ALL, 'GET catalog': ALL,
   'GET dashboard': FRONT, 'GET finance': ADMIN, 'GET finance/hours': ADMIN, 'GET my/day': ALL, 'GET my/history': ALL, 'GET my/commissions': ALL,
-  'GET agenda': ALL, 'GET slots': ALL, 'POST bookings': FRONT, 'GET bookings/pending': FRONT, 'POST bookings/close-all': ALL, 'PATCH bookings/:id': ALL, 'GET bookings/:id/sync': ALL, 'POST bookings/:id/sync': ALL, 'GET backup': ADMIN, 'POST backup': ADMIN, 'POST restore/ack': ADMIN, 'POST alerts/restore': FRONT, 'GET alerts': FRONT, 'POST alerts/ack': FRONT, 'POST bookings/:id/reschedule': FRONT, 'POST bookings/:id/cancel': FRONT, 'POST blocks': ALL, 'DELETE blocks/:id': ALL,
+  'GET agenda': ALL, 'GET slots': ALL, 'POST bookings': FRONT, 'GET bookings/pending': FRONT, 'POST bookings/close-all': ALL, 'PATCH bookings/:id': ALL, 'GET bookings/:id/sync': ALL, 'POST bookings/:id/sync': ALL, 'GET backup': ADMIN, 'POST backup': ADMIN, 'POST restore/ack': ADMIN, 'POST alerts/restore': FRONT, 'GET alerts': FRONT, 'POST alerts/ack': FRONT, 'POST bookings/:id/reschedule': FRONT, 'POST bookings/:id/cancel': ALL, 'POST blocks': ALL, 'DELETE blocks/:id': ALL,
   'GET clients': FRONT, 'POST clients': FRONT, 'GET clients/:id': FRONT, 'PATCH clients/:id': FRONT, 'GET clients/duplicates': ADMIN, 'POST clients/:id/merge': ADMIN, 'POST clients/:id/distinct': ADMIN,
   'GET crm/returns': FRONT, 'POST crm/contacts': FRONT, 'POST crm/contacts/register': FRONT, 'POST crm/contacts/:id/open': FRONT, 'PATCH crm/contacts/:id': FRONT, 'GET crm/templates': ADMIN, 'PUT crm/templates/:id': ADMIN, 'PUT crm/rules': ADMIN,
   'GET waitlist': FRONT, 'POST waitlist': FRONT, 'DELETE waitlist/:id': FRONT,
@@ -85,6 +85,12 @@ test('colaborador: só a própria agenda, ficha e comissão', async () => {
   const [start] = await laterSlots(anon, 'leo', 'padrao');
   const theirs = (await owner.post('/api/staff/bookings', { proId: 'leo', serviceId: 'padrao', start, name: 'Cliente do Léo', phone: phone() })).data;
   assert.equal((await pro.patch(`/api/staff/bookings/${theirs.id}`, { status: 'confirmed' })).status, 403);
+  assert.equal((await pro.post(`/api/staff/bookings/${theirs.id}/cancel`)).status, 403, 'não cancela o do colega');
+  assert.equal((await pro.get(`/api/staff/bookings/${theirs.id}/sync`)).status, 404);
+  const [slot] = await laterSlots(anon, 'rafael', 'padrao'), own1 = (await owner.post('/api/staff/bookings', { proId: 'rafael', serviceId: 'padrao', start: slot, name: 'Cliente do Rafael', phone: phone() })).data;
+  assert.equal((await pro.get(`/api/staff/bookings/${own1.id}/sync`)).status, 200, 'vê a situação no Google do que é dele');
+  assert.equal((await pro.post(`/api/staff/bookings/${own1.id}/cancel`)).status, 200, 'cancela o da própria agenda');
+  assert.ok((await laterSlots(anon, 'rafael', 'padrao')).includes(slot), 'e o horário volta a ficar livre');
   assert.equal((await pro.post('/api/staff/blocks', { proId: 'leo', start: start + 60 * MIN, end: start + 75 * MIN })).status, 403);
   const blk = (await owner.post('/api/staff/blocks', { proId: 'leo', start: at(20, '23:00'), end: at(20, '23:15') })).data.id;
   assert.equal((await pro.del(`/api/staff/blocks/${blk}`)).status, 403);

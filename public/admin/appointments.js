@@ -24,7 +24,7 @@ export function mainActions(b) {
   return started ? `<button class="btn primary" data-do="completed">${icon('check')} Concluir</button><button class="btn" data-do="no_show">Não compareceu</button>` : '';
 }
 
-/** extra: { reschedule, cancel, contact } — só para quem pode marcar e remarcar. */
+/** extra: { reschedule, remind, client } — só para quem pode marcar e remarcar. Cancelar é de todos, cada um na sua agenda. */
 export function detail(b, { onChange, extra = {} }) {
   const p = proOf(b.proId), day = dayOf(b.start);
   const kv = (l, v) => (v ? `<div><dt>${l}</dt><dd>${v}</dd></div>` : '');
@@ -36,13 +36,13 @@ export function detail(b, { onChange, extra = {} }) {
       ${extra.remind && b.status === 'confirmed' && b.start > Date.now() && b.customerId ? `<button class="btn" data-x="remind">${icon('bell')} Lembrar horário</button>` : ''}
       ${extra.reschedule && b.status === 'confirmed' ? `<button class="btn" data-x="reschedule">${icon('move')} Remarcar</button>` : ''}
       ${b.status === 'completed' || b.status === 'no_show' ? '<button class="btn" data-do="confirmed">Desfazer baixa</button>' : ''}</div>
-      <div class="between">${extra.client && b.customerId ? `<a class="link" href="#/clientes/${esc(b.customerId)}">Ver cliente</a>` : '<span></span>'}${extra.cancel && b.status === 'confirmed' ? `<button class="btn quiet danger" data-x="cancel">${icon('x')} Cancelar atendimento</button>` : ''}</div>`,
+      <div class="between">${extra.client && b.customerId ? `<a class="link" href="#/clientes/${esc(b.customerId)}">Ver cliente</a>` : '<span></span>'}${b.status === 'confirmed' ? `<button class="btn quiet danger" data-x="cancel">${icon('x')} Cancelar atendimento</button>` : ''}</div>`,
   });
   syncRow(b, $('#sync', s.el), onChange);
   s.el.addEventListener('click', (e) => {
     const d = e.target.closest('[data-do]'), x = e.target.closest('[data-x]');
     if (d) busy(d, async () => { try { await setStatus(b, d.dataset.do); s.close(true); toast({ completed: 'Atendimento concluído.', no_show: 'Falta registrada.', confirmed: 'Baixa desfeita.' }[d.dataset.do]); onChange(); } catch (err) { fail(err); } });
-    if (x) extra[x.dataset.x](b, s);
+    if (x?.dataset.x === 'cancel') { s.close(true); cancel(b, onChange); } else if (x) extra[x.dataset.x](b, s);
   });
 }
 
