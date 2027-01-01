@@ -194,12 +194,12 @@ function stepConfirm(el) {
     <form class="form" id="confirm" novalidate>
       <details class="who" ${known ? '' : 'open'}><summary ${known ? '' : 'hidden'}><span class="grow"><span class="small muted">Seus dados</span><span>${esc(name)}, ${esc(phone)}</span></span><span class="link">Alterar</span></summary><div class="form">
       ${B.move ? '' : field('name', 'Nome', { value: name, attrs: 'autocomplete="name" maxlength="120"' })}
-      ${field('phone', 'WhatsApp', { type: 'tel', value: phone, attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"' })}
+      ${field('phone', 'WhatsApp', { type: 'tel', value: phone, optional: true, attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"', hint: 'Só para a equipe falar com você sobre o horário.' })}
       ${B.move ? '' : field('notes', 'Observação', { value: f.notes, optional: true, attrs: 'maxlength="1000"' })}</div></details>
-      ${B.move || S.me.consent !== 'unknown' ? '' : checkbox('consent', 'Aceito receber avisos pelo WhatsApp', f.consent, { hint: 'Você muda isso quando quiser, no perfil.' })}
+      ${B.move || S.me.consent !== 'unknown' ? '' : `<div data-consent ${phone ? '' : 'hidden'}>${checkbox('consent', 'Aceito receber avisos pelo WhatsApp', f.consent, { hint: 'Você muda isso quando quiser, no perfil.' })}</div>`}
     </form></div>`;
   const form = $('#confirm', el);
-  form.phone.addEventListener('input', () => { form.phone.value = maskPhone(form.phone.value); });
+  form.phone.addEventListener('input', () => { form.phone.value = maskPhone(form.phone.value); const c = $('[data-consent]', form); if (c) c.hidden = !form.phone.value; });
   form.addEventListener('input', () => { B.form = Object.fromEntries(['name', 'phone', 'notes'].filter((k) => form[k]).map((k) => [k, form[k].value])); if (form.consent) B.form.consent = form.consent.checked; });
   onSubmit(form, () => confirm(form));
   tick();
@@ -221,12 +221,13 @@ async function confirm(form) {
   if (!B.hold) return;
   const bad = {};
   if (form.name && typeof form.name === 'object' && form.elements.name?.value.trim().length < 2) bad.name = 'Informe seu nome';
-  if (form.phone.value.replace(/\D/g, '').length < 10) bad.phone = 'Informe seu WhatsApp com DDD';
+  const typed = form.phone.value.trim();
+  if (typed && typed.replace(/\D/g, '').length < 10) bad.phone = 'Confira o número com DDD ou deixe em branco';
   if (Object.keys(bad).length) { $('details', form).open = true; throw invalid(bad); }
-  const el = form.elements, body = { holdId: B.hold.holdId, phone: el.phone.value };
+  const el = form.elements, body = { holdId: B.hold.holdId, phone: typed };
   if (el.name) body.name = el.name.value;
   if (el.notes) body.notes = el.notes.value;
-  if (el.consent) body.consent = el.consent.checked;
+  if (el.consent) body.consent = Boolean(typed) && el.consent.checked;
   let b;
   try { b = await send(body); } catch (err) {
     if (err.fields && Object.keys(err.fields).length) { $('details', form).open = true; throw err; }

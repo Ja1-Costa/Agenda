@@ -29,7 +29,7 @@ export const ownClient = (user) => db.prepare('SELECT * FROM clients WHERE estab
  * Pela EQUIPE (sem userId): mesmo telefone e mesmo nome reaproveita; nome diferente pede uma decisão. Cadastro ligado a uma
  * conta nunca é escolhido sozinho: o telefone dele foi digitado pela própria pessoa, e o agendamento apareceria para ela.
  */
-export function findOrCreateClient({ userId = null, name, phone: e164 = null, email = null, source = 'site', consent = null, createNew = false }) {
+export function findOrCreateClient({ userId = null, name, phone: e164 = null, email = null, source = 'site', consent = null, createNew = false, dropPhone = null }) {
   const now = Date.now();
   let c = null;
   if (userId) {
@@ -45,6 +45,7 @@ export function findOrCreateClient({ userId = null, name, phone: e164 = null, em
     const patch = {};
     if (userId && !c.user_id) patch.user_id = userId;
     if (userId && e164 && e164 !== c.phone_e164) Object.assign(patch, { phone_e164: e164, phone_raw: formatPhone(e164) }); // a própria pessoa corrigiu o número
+    if (userId && dropPhone && !e164 && c.user_id === userId && c.phone_e164 === dropPhone) Object.assign(patch, { phone_e164: null, phone_raw: null }); // ou apagou o que ela mesma tinha informado
     if (userId && email && !c.email) patch.email = email;
     if (consent && c.consent === 'unknown') Object.assign(patch, { consent, consent_at: now });
     const keys = Object.keys(patch);

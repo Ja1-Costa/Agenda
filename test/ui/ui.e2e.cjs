@@ -111,7 +111,7 @@ async function run(W, browser) {
       await p.click('[data-take]:visible'); await expect(p, '#dn', 'login só na confirmação'); await check(p, 'agendamento-entrar');
       await p.fill('#dn', 'Paula Teste'); await p.click('dialog [type=submit]'); await expect(p, '#count b', 'reserva');
       if (await p.locator('[name=placement], [name=size]').count()) say('agendamento', 'campo de segmento específico na confirmação');
-      await p.click('[form=confirm]:visible'); await expect(p, '.field .error', 'erro de telefone vazio');
+      if (await p.locator('[name=consent]').isVisible()) say('agendamento', 'pede autorização de WhatsApp sem número'); await p.fill('[name=phone]', '119'); await p.click('[form=confirm]:visible'); await expect(p, '[data-field=phone] .error', 'número incompleto avisado');
       await p.fill('[name=phone]', '11900007777'); await p.check('[name=consent]'); await check(p, 'agendamento-4-confirmar');
       await p.reload(); await expect(p, '#count b', 'reserva retomada ao recarregar'); await p.fill('[name=phone]', '11900007777'); await p.check('[name=consent]');
       await p.click('[form=confirm]:visible'); await expect(p, '.done-mark', 'confirmado'); await check(p, 'agendamento-confirmado');
@@ -120,6 +120,7 @@ async function run(W, browser) {
       if (await p.locator('[name=phone]').isVisible()) say('agendamento', 'pediu de novo dados que já tinha'); await check(p, 'agendamento-cliente-conhecido');
       await p.click('[form=confirm]:visible'); await expect(p, 'h1:has-text("Horário remarcado")', 'remarcado com um toque');
       await goto(p, '/', '.mine-next'); await p.click('.mine-next'); await p.click('[data-cancel]'); await expect(p, '[data-yes]', 'confirmar cancelamento'); await check(p, 'agendamento-cancelar'); await p.click('[data-yes]'); await toast(p, 'Horário cancelado');
+      const n = await open(); await goto(n, '/#/agendar', '[data-service]'); await n.click('[data-service=padrao]'); await n.click('[data-pro=any]'); await n.click('.day:not(:disabled):not(:has-text("Lotado")):not(:has-text("Sem vaga")) >> nth=4'); await n.click('.time >> nth=0'); await n.click('[data-take]:visible'); await n.fill('#dn', 'Nina Sem Número'); await n.click('dialog [type=submit]'); await expect(n, '#count b', 'reserva sem número'); await check(n, 'agendamento-sem-numero'); await n.click('[form=confirm]:visible'); await expect(n, '.done-mark', 'confirmado sem número'); await n.context().close();
       await goto(p, '/#/perfil', '#consent'); if (!await p.isChecked('#consent')) say('perfil', 'autorização dada no agendamento não apareceu'); await check(p, 'agendamento-perfil');
       await p.click('#out'); await p.waitForFunction(() => !document.querySelector('#out')); await goto(p, '/#/perfil', 'main [data-login]');
       if (await p.evaluate(() => Object.keys(sessionStorage).length) || (await p.innerText('body')).includes('Paula')) say('agendamento', 'dados da conta anterior sobraram depois de sair');

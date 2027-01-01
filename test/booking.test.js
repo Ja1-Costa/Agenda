@@ -123,7 +123,7 @@ test('dados inválidos na confirmação não consomem a reserva', async () => {
   const a = await visitor(server);
   const [start] = await laterSlots(a, 'leo', 'manutencao');
   const h = (await hold(a, 'leo', 'manutencao', start)).data;
-  for (const body of [{ phone: '' }, { phone: null }, { phone: '123' }, { phone: 11987654321 }, { consent: 'sim' }, { consent: null }, { consent: 1 }, { name: '' }, { name: 'x'.repeat(200) }, { notes: 'x'.repeat(2000) }, { notes: null }]) {
+  for (const body of [{ phone: '123' }, { phone: 11987654321 }, { consent: 'sim' }, { consent: null }, { consent: 1 }, { name: '' }, { name: 'x'.repeat(200) }, { notes: 'x'.repeat(2000) }, { notes: null }]) {
     const r = await confirm(a, h.holdId, body);
     assert.equal(r.status, 400, JSON.stringify(body).slice(0, 60));
     assert.ok(Object.hasOwn(r.data.fields, Object.keys(body)[0]), 'o erro aponta o campo');
@@ -189,6 +189,19 @@ test('por padrão, o cliente cancela até a hora marcada; depois que começa, n�
   const move = (ms) => server.db((d) => d.prepare('UPDATE bookings SET start = ?, end = ? WHERE id = ?').run(Date.now() + ms, Date.now() + ms + 30 * MIN, bk.id)), can = async () => (await a.get('/api/bookings')).data.bookings.find((x) => x.id === bk.id).canChange;
   move(-MIN); assert.deepEqual([await can(), (await a.del(`/api/bookings/${bk.id}`)).data.code], [false, 'too_late']);
   move(5 * MIN); assert.deepEqual([await can(), (await a.del(`/api/bookings/${bk.id}`)).status], [true, 200]);
+});
+
+test('WhatsApp do cliente é opcional: em branco agenda, errado avisa, apagar remove do cadastro', async () => {
+  const [a] = await visitors(server, 1), times = await laterSlots(a, 'bia', 'avaliacao', 5);
+  const hold = async (start) => (await a.post('/api/holds', { proId: 'bia', serviceId: 'avaliacao', start })).data.holdId;
+  const saved = () => server.db((d) => d.prepare('SELECT c.phone_e164 AS p, c.consent FROM clients c JOIN bookings b ON b.customer_id = c.id WHERE b.id = ?').get(first.id));
+  const h = await hold(times[0]);
+  assert.equal((await a.post('/api/bookings', { holdId: h, phone: '123' })).status, 400);
+  const { status, data: first } = await a.post('/api/bookings', { holdId: h, phone: '', consent: true }); assert.equal(status, 200);
+  assert.deepEqual({ ...saved() }, { p: null, consent: 'unknown' }, 'sem número não há o que autorizar');
+  assert.equal((await a.post('/api/bookings', { holdId: await hold((await laterSlots(a, 'bia', 'avaliacao', 5))[2]), phone: '11955554444' })).status, 200); assert.equal(saved().p, '+5511955554444');
+  assert.equal((await a.post('/api/bookings', { holdId: await hold((await laterSlots(a, 'bia', 'avaliacao', 5))[4]) })).status, 200); assert.equal(saved().p, '+5511955554444', 'não enviar o campo não apaga');
+  assert.equal((await a.post('/api/bookings', { holdId: await hold((await laterSlots(a, 'bia', 'avaliacao', 6))[2]), phone: null })).status, 200); assert.equal(saved().p, null);
 });
 
 test('cancelar libera o horário; só o dono cancela e dentro do prazo', async () => {

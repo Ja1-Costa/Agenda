@@ -23,6 +23,8 @@ import { onSlotFreed } from './waitlist.js';
 const isConflict = (err) => /UNIQUE|PRIMARY KEY/i.test(err.message);
 const TAKEN = 'Alguém acabou de reservar esse horário. Escolha outro, por favor.';
 const timestamp = () => (x) => (Number.isSafeInteger(x) && x > 0 && x % UNIT_MS === 0 ? { value: x } : { error: 'Horário inválido' });
+/** Opcional para o cliente: em branco vale; digitado errado, não. */
+const optionalPhone = () => (x) => (x === null || (typeof x === 'string' && !x.trim()) ? { value: null } : phone()(x));
 const phone = () => (x) => (typeof x === 'string' && x.length <= 30 && normalizePhone(x) ? { value: normalizePhone(x) } : { error: 'Informe um WhatsApp válido, com DDD' });
 
 function announce(...proIds) {
@@ -251,7 +253,7 @@ const resolveRef = (ref) => (ref ? db.prepare('SELECT * FROM tracking_links WHER
  * Idempotente: repetir a mesma confirmação devolve o mesmo agendamento, sem criar outro.
  */
 export async function confirmHold(user, body) {
-  const f = parse(body, { holdId: v.id(), name: v.text(120, { min: 2, label: 'Nome' }), phone: phone(), notes: v.text(1000), consent: v.bool() }, { required: ['holdId', 'phone'] });
+  const f = parse(body, { holdId: v.id(), name: v.text(120, { min: 2, label: 'Nome' }), phone: optionalPhone(), notes: v.text(1000), consent: v.bool() }, { required: ['holdId'] });
   limit(`confirm:${user.id}`, 60, 10 * 60_000);
   const release = (hold) => { tx(() => dropHold(hold.id)); broadcast({ type: 'slots', proId: hold.pro_id }); };
 
@@ -288,8 +290,8 @@ export async function confirmHold(user, body) {
     } catch (err) { return { gone: err, hold }; }
     const { pro, svc } = pair;
 
-    db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(formatPhone(f.phone), user.id);
-    const client = findOrCreateClient({ userId: user.id, name: f.name || user.name, phone: f.phone, email: user.demo ? null : user.email, source: 'site', consent: f.consent === true ? 'granted' : null });
+    if ('phone' in f) db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(formatPhone(f.phone) || null, user.id);
+    const client = findOrCreateClient({ userId: user.id, name: f.name || user.name, phone: f.phone, email: user.demo ? null : user.email, source: 'site', consent: f.consent === true && f.phone ? 'granted' : null, dropPhone: f.phone === null ? normalizePhone(user.phone) : null });
     const consume = (bookingId) => {
       db.prepare('DELETE FROM holds WHERE id = ?').run(hold.id);
       db.prepare('INSERT INTO used_holds (hold_id, user_id, booking_id, used_at) VALUES (?,?,?,?)').run(hold.id, user.id, bookingId, now);
