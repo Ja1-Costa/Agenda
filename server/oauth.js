@@ -32,7 +32,7 @@ export function begin(req, res, { purpose, area, next = '', user = null }) {
   db.prepare('INSERT INTO oauth_states (state_hash, nonce_hash, purpose, verifier, user_id, next, expires_at) VALUES (?,?,?,?,?,?,?)')
     .run(sha256(state), sha256(browser), `${purpose}:${area}`, verifier, user?.id || null, safeNext(next), Date.now() + TTL);
   appendCookie(res, cookie(cookieName(state), browser, TTL / 1000, COOKIE));
-  return authUrl({ state, nonce: sha256(browser), verifier, redirectUri: callbackUrl(area), calendar: purpose === 'calendar', loginHint: user?.email });
+  return authUrl({ state, nonce: sha256(browser), verifier, redirectUri: callbackUrl(area), calendar: purpose === 'calendar', loginHint: user?.google_sub ? user.email : undefined });
 }
 
 const back = (res, area, result, next = '', base = BASE[area]) => {
@@ -59,7 +59,8 @@ export async function callback(req, res, query, hostArea) {
     if (purpose === 'calendar') {
       const user = db.prepare('SELECT * FROM users WHERE id = ?').get(st.user_id);
       if (!user) return fail('expirado', 'conta inexistente');
-      if (user.google_sub !== profile.sub) return fail('outra_conta', 'conta diferente da que está conectada');
+      // Quem entra com senha liga a agenda que quiser. Isto não vira login nem confirma o e-mail da conta
+      if (user.google_sub && user.google_sub !== profile.sub) return fail('outra_conta', 'conta diferente da que está conectada');
       if (!String(tokens.scope || '').split(' ').includes(CALENDAR_SCOPE)) return fail('agenda_negada', 'escopo não concedido');
       if (!tokens.refresh_token && !user.refresh_token) return fail('agenda_erro', 'sem refresh_token');
       saveCalendarGrant(user.id, tokens);

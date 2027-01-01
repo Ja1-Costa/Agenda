@@ -1,12 +1,13 @@
 // Clientes: busca, situação de retorno e ficha completa com histórico.
-import { date, dayOf, debounce, esc, money, plural, timeOf } from '../../shared/core.js';
+import { date, dayOf, debounce, esc, first, money, plural, timeOf } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
-import { $, $$, ask, avatar, busy, cycle, empty, fail, loading, toast } from '../../shared/ui.js';
+import { $, $$, ask, avatar, busy, checkbox, cycle, empty, fail, loading, onSubmit, sheet, toast } from '../../shared/ui.js';
 import { bindContactNotes, contact, registerContact } from '../contact.js';
 import { STATUS } from '../appointments.js';
 import { api, can, proOf, svcOf } from '../session.js';
 import { newBooking } from './booking-form.js';
 import { clientForm } from './client-form.js';
+import { invite } from './settings.js';
 
 export const CLS = { overdue: 'bad', due_soon: 'warn', recurring: 'ok', new: 'brand', inactive: '', none: '' };
 export const ago = (d) => (d === null ? 'nunca' : d === 0 ? 'hoje' : d === 1 ? 'ontem' : `há ${d} dias`);
@@ -70,6 +71,7 @@ async function page(el, id) {
         ${c.notes ? `<div class="notice plain">${icon('note')}<span>${esc(c.notes)}</span></div>` : ''}</section>
       <section class="card"><div class="head"><h2>Contatos feitos</h2><button class="btn quiet" data-reg>Registrar</button></div>${c.contacts.length ? `<ul>${c.contacts.slice(0, 8).map((i) => `<li class="row"><span class="grow"><span class="title">${{ whatsapp_opened: 'WhatsApp aberto, falta registrar o resultado', not_sent: 'Mensagem não enviada', contacted: 'Mensagem enviada', booked: 'Agendou', no_interest: 'Não quis voltar', do_not_contact: 'Pediu para não receber', awaiting: 'Aguardando resposta', interested: 'Interessado' }[i.status] || esc(i.status)}</span><span class="small muted">${date.full(dayOf(i.createdAt))}${i.by ? ` · ${esc(i.by)}` : ''}</span>${i.note ? `<span class="small soft">${esc(i.note)}</span>` : ''}</span></li>`).join('')}</ul>` : empty('whatsapp', 'Nenhum contato registrado.')}</section></div>
     <section class="card"><div class="head"><h2>Histórico de atendimentos</h2></div>${c.history.length ? `<ul>${c.history.map((h, i) => `<li class="row" ${i > 9 ? 'hidden' : ''}><span class="grow"><span class="title">${esc(h.serviceName)}</span><span class="small muted">${date.full(dayOf(h.start))}, ${timeOf(h.start)} · ${esc(proOf(h.proId)?.name || '')}</span></span>${'price' in h ? `<span class="num small">${money(h.price)}</span>` : ''}<span class="tag ${STATUS[h.status][0]}">${STATUS[h.status][1]}</span></li>`).join('')}</ul>${c.history.length > 10 ? '<button class="btn quiet block" data-all>Mostrar tudo</button>' : ''}` : empty('calendar', 'Nenhum atendimento ainda.')}</section></div>`;
+  el.firstElementChild.insertAdjacentHTML('beforeend', accountCard(c));
   const again = () => page(el, id).catch(fail);
   bindContactNotes(el.firstElementChild, () => c.contact, again);
   el.onclick = (e) => {
@@ -78,9 +80,30 @@ async function page(el, id) {
     if (hit('contact')) contact({ clientId: c.id, reason: 'recovery', onDone: again });
     if (hit('remind')) contact({ clientId: c.id, reason: 'confirmation', bookingId: c.next.id, onDone: again });
     if (hit('edit')) clientForm(c, again);
+    if (hit('reset')) busy(hit('reset'), () => invite(`clients/${c.id}/reset`, c.name, c.account === 'senha' ? 'senha' : 'entrada'));
+    if (hit('block')) block(c, again);
+    if (hit('erase')) erase(c);
     if (hit('reg')) registerContact(c, again);
     if (hit('all')) { $$('li[hidden]', el).forEach((x) => { x.hidden = false; }); hit('all').remove(); }
   };
+}
+
+/* ── Aplicativo do cliente: senha, bloqueio e exclusão ── */
+const accountCard = (c) => `<section class="card pad stack" data-account><div class="between"><h2>Aplicativo do cliente</h2><span class="tag ${c.bookingBlocked ? 'bad' : ''}">${c.bookingBlocked ? 'Bloqueado' : c.account === 'visitante' ? 'Sem senha' : c.account ? 'Tem conta' : 'Nunca entrou'}</span></div>
+  <p class="small soft">${c.bookingBlocked ? 'Esta pessoa não consegue marcar pelo aplicativo. A equipe ainda pode marcar para ela.' : c.account === 'senha' ? 'Entra com e-mail e senha. Se esqueceu, confirme quem é antes de enviar o link.' : c.account === 'visitante' ? 'Marcou só com nome e contato, sem senha. O contato não foi conferido. Se trocou de aparelho, confirme quem é antes de enviar o link.' : c.account ? 'Entra com a conta Google.' : 'Ainda não entrou no aplicativo.'}</p>
+  <div class="cluster">${['senha', 'visitante'].includes(c.account) ? `<button class="btn" data-reset>${icon('key')} ${c.account === 'senha' ? 'Link de nova senha' : 'Link para outro aparelho'}</button>` : ''}<button class="btn" data-block>${icon('ban')} ${c.bookingBlocked ? 'Liberar agendamento' : 'Bloquear agendamento'}</button>${can('clients.merge') && c.account !== 'demo' ? '<button class="btn quiet danger" data-erase>Excluir dados</button>' : ''}</div></section>`;
+function block(c, again) {
+  const on = !c.bookingBlocked;
+  const s = sheet({
+    title: on ? `Bloquear ${first(c.name)}?` : `Liberar ${first(c.name)}?`, form: true,
+    body: on ? `<p class="soft">A pessoa deixa de marcar pelo aplicativo e vê um aviso para falar com vocês.</p>${c.next ? checkbox('cancelUpcoming', 'Cancelar também os horários futuros', false, { hint: 'Os horários voltam a ficar livres.' }) : ''}` : '<p class="soft">A pessoa volta a marcar pelo aplicativo.</p>',
+    foot: `<button class="btn" type="button" data-close>Voltar</button><button class="btn ${on ? 'danger solid' : 'primary'}" type="submit">${on ? 'Bloquear' : 'Liberar'}</button>`,
+  });
+  onSubmit(s.el, async (f) => { const r = await api(`clients/${c.id}/block`, { method: 'POST', body: { blocked: on, cancelUpcoming: Boolean(f.cancelUpcoming?.checked) } }); s.close(true); toast(on ? `Cliente bloqueado.${r.cancelled ? ` ${plural(r.cancelled, 'horário cancelado', 'horários cancelados')}.` : ''}` : 'Cliente liberado.'); again(); });
+}
+async function erase(c) {
+  if (!await ask({ title: `Excluir os dados de ${first(c.name)}?`, text: 'Apaga cadastro, contatos, conta no aplicativo e cancela os horários futuros. Os atendimentos feitos continuam no financeiro, sem o nome. Não dá para desfazer.', yes: 'Excluir dados', danger: true })) return;
+  try { await api(`clients/${c.id}/erase`, { method: 'POST' }); toast('Dados excluídos.'); location.hash = '#/clientes'; } catch (err) { fail(err); }
 }
 
 /* ── Cadastros que podem ser da mesma pessoa ── */

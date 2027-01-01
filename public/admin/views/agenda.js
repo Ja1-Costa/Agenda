@@ -11,10 +11,10 @@ import { newBooking, reschedule } from './booking-form.js';
 const A = { day: null, mode: 'day', pro: '', service: '', cancelled: false, data: null, seq: 0 };
 const wide = matchMedia('(min-width: 1024px)');
 
-/** Quem só vê a própria agenda conclui, registra falta e bloqueia; marcar e remarcar é da recepção para cima. */
+/** Quem só vê a própria agenda conclui, remarca, cancela e bloqueia o que é dele; marcar é da recepção para cima. */
 const all = () => can('agenda.all'), edits = () => can('clients.edit');
 export const openAppt = (b, onChange) => detail(b, {
-  onChange, extra: !edits() ? {} : {
+  onChange, extra: !edits() ? { reschedule: (x) => reschedule(x, onChange) } : {
     client: true, reschedule: (x) => reschedule(x, onChange),
     remind: (x, s) => { s.close(true); contact({ clientId: x.customerId, reason: 'confirmation', bookingId: x.id, onDone: onChange }); },
   },

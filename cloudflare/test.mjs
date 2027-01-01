@@ -124,6 +124,15 @@ test('backup em planilha: baixa na hora, e o programado sai pelo relógio do Clo
   const f = await owner.get(`/api/staff/exports/${list.files[0].id}/file`); assert.deepEqual([f.status, f.buffer.length], [200, list.files[0].bytes]);
 });
 
+test('sem conta: marca só com nome e contato, guarda na agenda do celular, para no teto e vê o motivo do cancelamento', async () => {
+  const ok = (r) => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; }, b = cf.browser(), owner = cf.browser(); ok(await owner.post('/api/staff/auth/login', { login: 'Ja1', password: 'senha do dono' }));
+  ok(await b.post('/api/auth/guest', { name: 'Lia', contact: '11955554444' })); const { services, pros } = (await b.get('/api/catalog')).data, ids = [];
+  const book = async () => { const s = ok(await b.get(`/api/availability?pro=${pros[0].id}&service=${services[0].id}`)).days[10].slots.find((x) => x.status === 'free').start, h = await b.post('/api/holds', { proId: pros[0].id, serviceId: services[0].id, start: s }); return h.status === 200 ? b.post('/api/bookings', { holdId: h.data.holdId }) : h; };
+  for (let i = 0; i < 3; i++) ids.push(ok(await book()).id); assert.equal((await book()).data.code, 'too_many');
+  assert.match((await b.get(`/api/bookings/${ids[0]}/agenda.ics`)).buffer.toString(), /TRIGGER:-PT2H/); ok(await owner.post(`/api/staff/bookings/${ids[0]}/cancel`, { reason: 'Imprevisto' }));
+  assert.equal(ok(await b.get('/api/bookings')).bookings.find((x) => x.id === ids[0]).reason, 'Imprevisto'); ok(await b.del('/api/me')); assert.equal((await b.get('/api/bookings')).status, 401);
+});
+
 test('reiniciar não perde dados nem desconecta ninguém', async () => {
   const b = cf.browser(); await b.post('/api/staff/auth/login', { login: 'Ja1', password: 'senha do dono' });
   const before_ = (await b.get('/api/staff/clients')).data.total; await new Promise((k) => { setTimeout(k, 500); });

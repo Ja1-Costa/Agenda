@@ -106,7 +106,7 @@ export function finance(ctx, q, gapOf = () => null) {
   return {
     gap: gapOf(+from, +to),
     period: mode, from: dayKey(from), to: dayKey(addDays(to, -1)), days, projection,
-    realized, realizedCount: s.done.length, previous: money(p.done), ticket: s.done.length ? cents(realized / s.done.length) : null, commissions, house: cents(realized - commissions),
+    realized, realizedCount: s.done.length, previous: money(p.done), previousToDate: now < +to ? money(p.done.filter((b) => b.start < +prev + (now - +from))) : null, ticket: s.done.length ? cents(realized / s.done.length) : null, commissions, house: cents(realized - commissions),
     forecast: money(s.ahead), forecastCount: s.ahead.length, open: money(s.open), openCount: s.open.length, noShow: s.noShow.length, cancelled: cancelled(from, to), occupancy: occupancy(from, to),
     pros, services: [...services.values()].sort((a, b) => b.realized - a.realized).slice(0, 8),
   };

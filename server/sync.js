@@ -70,7 +70,7 @@ function eventBody(b, forClient) {
     description: [`Profissional: ${pro?.name || ''}`, !forClient && b.client_phone && `WhatsApp: ${b.client_phone}`, b.notes && `Observações: ${b.notes}`].filter(Boolean).join('\n'),
     start: { dateTime: new Date(b.start).toISOString(), timeZone: config.timezone },
     end: { dateTime: new Date(b.end).toISOString(), timeZone: config.timezone },
-    reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 60 }] },
+    reminders: { useDefault: false, overrides: (forClient ? [1440, 120] : [60]).map((minutes) => ({ method: 'popup', minutes })) },
     extendedProperties: { private: { app: 'agenda', instance: INSTANCE_ID, bookingId: b.id } },
   };
 }

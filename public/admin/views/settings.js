@@ -55,12 +55,14 @@ export const hours = {
     const s = T.cat.settings;
     el.innerHTML = `<div class="narrow page"><div class="page-head"><h1>Horários de funcionamento</h1></div><form class="form" novalidate>
       ${box('Aberto ao público', `<p class="small soft">Informativo para os clientes. Os horários que dá para agendar vêm do expediente de cada colaborador.</p>${hoursEditor(s.hours)}`)}
+      ${box('Limite por cliente', field('maxUpcoming', 'Horários futuros pelo aplicativo', { value: s.maxUpcoming, suffix: 'por pessoa', attrs: 'inputmode="numeric"', hint: 'Evita que alguém lote a agenda. Com 0, não há limite. A equipe marca quantos quiser.' }))}
       ${box('Cancelamento pelo cliente', field('cancelNoticeHours', 'Pode cancelar ou remarcar até', { value: s.cancelNoticeHours, suffix: 'horas antes', attrs: 'inputmode="numeric"', hint: 'Com 0, o cliente cancela ou remarca até a hora marcada. A equipe cancela sempre.' }))}${submit}</form></div>`;
     bindHours(el);
     onSubmit(el, (f) => {
-      const n = parseNumber(f.cancelNoticeHours.value);
+      const n = parseNumber(f.cancelNoticeHours.value), max = parseNumber(f.maxUpcoming.value);
+      if (!Number.isInteger(max)) throw invalid({ maxUpcoming: 'Informe um número' });
       if (!Number.isInteger(n)) throw invalid({ cancelNoticeHours: 'Informe um número de horas' });
-      return save({ hours: readHours(el), cancelNoticeHours: n }, 'Horários salvos.');
+      return save({ hours: readHours(el), cancelNoticeHours: n, maxUpcoming: max }, 'Horários salvos.');
     });
   },
 };
@@ -93,12 +95,12 @@ export const integrations = {
 };
 
 /** Link de primeiro acesso (ou de senha nova). Aparece uma vez: o servidor guarda só o hash. */
-export async function invite(path, name) {
+export async function invite(path, name, kind = 'acesso') {
   let x;
   try { x = await api(path, { method: 'POST' }); } catch (err) { fail(err); return; }
   const s = sheet({
-    title: `Link de acesso de ${name}`, sub: `Usuário: ${esc(x.login)}`,
-    body: `<p>Envie este link só para ${esc(name)}. Ele abre a tela em que a própria pessoa cria a senha.</p><code class="uri">${esc(x.url)}</code><div class="notice plain">${icon('info')}<span>Vale uma vez, até ${date.full(dayOf(x.expiresAt))}. Gerar outro cancela este.</span></div>`,
+    title: `${{ acesso: 'Link de acesso', senha: 'Nova senha', entrada: 'Acesso aos horários' }[kind]} de ${name}`, sub: x.login ? `Usuário: ${esc(x.login)}` : '',
+    body: `<p>Envie este link só para ${esc(name)}. ${kind === 'entrada' ? 'Ele abre os horários desta pessoa no aparelho dela.' : 'Ele abre a tela em que a própria pessoa cria a senha.'}</p><code class="uri">${esc(x.url)}</code><div class="notice plain">${icon('info')}<span>Vale uma vez, até ${date.full(dayOf(x.expiresAt))}. Gerar outro cancela este.</span></div>`,
     foot: '<button class="btn" data-close>Fechar</button><button class="btn primary" id="copy">Copiar link</button>',
   });
   $('#copy', s.el).onclick = async () => { try { await navigator.clipboard.writeText(x.url); toast('Link copiado.'); } catch { getSelection().selectAllChildren($('.uri', s.el)); toast('Selecione e copie o link.'); } };
@@ -111,6 +113,7 @@ async function accessList(el) {
   el.onclick = (e) => { const i = e.target.closest('[data-invite]'); if (i) { const p = list.find((x) => x.id === i.dataset.invite); busy(i, () => invite(`access/${p.id}/invite`, p.name || p.email)); return; } const b = e.target.closest('[data-e]'); if (!b) return; const a = list.find((x) => x.id === b.dataset.e); const s = sheet({ title: a.name || a.email, sub: esc(a.email), form: true, body: `${field('role', 'Perfil', { type: 'select', options: a.proId ? [...roles, ['professional', 'Só colaborador: a própria agenda']] : roles, value: a.role })}${toggle('active', 'Pode entrar', a.active, 'Ao desligar, a pessoa sai na hora.')}`, foot: '<button class="btn primary" type="submit">Salvar</button>' }); onSubmit(s.el, async (f) => { await api(`access/${a.id}`, { method: 'PATCH', body: { role: f.role.value, active: f.active.checked } }); s.close(true); toast('Acesso atualizado.'); again(); }); };
 }
 const ACTIONS = {
+  'client.blocked': 'Bloqueou um cliente no aplicativo', 'client.unblocked': 'Liberou um cliente no aplicativo', 'client.password_link': 'Gerou nova senha para um cliente', 'client.erased': 'Excluiu os dados de um cliente', 'client.erased_self': 'Um cliente excluiu a própria conta',
   'export.downloaded': 'Baixou o backup em planilha', 'export.scheduled': 'Backup em planilha gerado', 'export.plan': 'Mudou a programação do backup',
   'password.defined': 'Definiu a senha', 'password.changed': 'Trocou a senha', 'password.invited': 'Gerou um link de acesso', login: 'Entrou', logout: 'Saiu', 'login.denied': 'Tentou entrar sem acesso', 'booking.created': 'Criou um agendamento', 'booking.cancelled': 'Cancelou um atendimento', 'booking.rescheduled': 'Remarcou um atendimento', 'booking.completed': 'Marcou como realizado', 'booking.no_show': 'Registrou falta', 'booking.confirmed': 'Desfez uma baixa', 'booking.completed_bulk': 'Deu baixa em vários atendimentos', 'block.created': 'Bloqueou horário', 'block.deleted': 'Liberou horário',
   'client.created': 'Cadastrou um cliente', 'client.updated': 'Alterou um cliente', 'client.do_not_contact': 'Marcou para não contatar', 'service.created': 'Criou um serviço', 'service.updated': 'Alterou um serviço', 'product.created': 'Criou um produto', 'product.updated': 'Alterou um produto', 'category.saved': 'Alterou uma categoria', 'professional.created': 'Cadastrou um colaborador', 'professional.updated': 'Alterou um colaborador', 'staff.email_changed': 'Mudou o e-mail de acesso', 'staff.granted': 'Liberou um acesso', 'staff.changed': 'Alterou um acesso', 'settings.updated': 'Alterou configurações', 'crm.rules_saved': 'Alterou regras do CRM', 'crm.template_saved': 'Alterou uma mensagem', 'waitlist.removed': 'Tirou da lista de espera', 'mfa.enabled': 'Ativou a verificação em duas etapas', 'mfa.disabled': 'Desativou a verificação em duas etapas', 'session.revoked_others': 'Desconectou outros aparelhos', 'user.created': 'Conta criada no site',

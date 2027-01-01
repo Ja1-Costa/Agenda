@@ -31,7 +31,7 @@ Variáveis comuns ficam em `wrangler.jsonc`. Dois **segredos** ficam só no Clou
 
 - **Proprietário:** define a própria senha pelo link de primeiro acesso.
 - **Equipe:** o proprietário gera o link em *Permissões* ou na ficha do colaborador, e a pessoa cria a senha dela. Vale 7 dias e uma vez.
-- **Cliente:** cria a conta com e-mail e senha. O e-mail não é verificado, então ele nunca dá acesso a um cadastro que já existia.
+- **Cliente:** não precisa de senha. Informa nome e um contato, ou entra com o Google ([detalhes](../docs/PROTECAO.md)).
 - **Proprietário esqueceu a senha:** troque `FIRST_ACCESS_CODE` por outro valor e use o link com o código novo. A senha antiga e as sessões caem.
 
 ## Login com Google (opcional)

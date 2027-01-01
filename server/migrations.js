@@ -189,6 +189,21 @@ export const MIGRATIONS = [
   CREATE TABLE export_parts (export_id TEXT NOT NULL REFERENCES exports(id) ON DELETE CASCADE, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (export_id, n));
 `,
   },
+  {
+    version: 9,
+    name: '1.2: proteção da agenda, motivo do cancelamento e nova senha do cliente',
+    sql: `
+  ALTER TABLE bookings ADD COLUMN cancel_reason TEXT;
+  ALTER TABLE clients ADD COLUMN booking_blocked INTEGER NOT NULL DEFAULT 0;
+  -- Visitante: marca só com nome e um contato, sem senha. O acesso fica no aparelho
+  ALTER TABLE users ADD COLUMN guest INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN contact_email TEXT;
+  -- Agendamentos por conexão no último dia. Guarda um código, nunca o endereço de rede
+  CREATE TABLE booking_origins (origin TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE INDEX booking_origins_at ON booking_origins (origin, at);
+  CREATE TABLE site_resets (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+`,
+  },
 ];
 
 function V4_SQL() {

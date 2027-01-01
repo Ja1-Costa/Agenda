@@ -2,15 +2,18 @@
 // Invariante central: cada profissional tem no máximo UMA linha por bloco de 15 min em slot_units
 // (chave primária). Reservas temporárias, agendamentos e bloqueios disputam os mesmos blocos.
 import { audit } from './audit.js';
+import { mailOf } from './auth.js';
 import { findOrCreateClient } from './clients.js';
 import { config } from './config.js';
 import { commissionOf, commissionResolver, db, EST, getCategories, getPro, getPros, getService, getSettings, sha256, tx, uid } from './db.js';
 import { broadcast } from './events.js';
 import { busyIntervals, knownBusy } from './google.js';
+import { checkBooking, checkHold, countBooking } from './guard.js';
 import { HttpError } from './http-error.js';
 import { log } from './log.js';
 import { proScope, requirePerm } from './permissions.js';
 import { formatPhone, normalizePhone } from './phone.js';
+import { bookingIcs } from './ics.js';
 import { limit } from './ratelimit.js';
 import { whyNot } from './schedule.js';
 import { kick, scheduleDelete, scheduleUpsert, retryNow } from './sync.js';
@@ -180,10 +183,12 @@ function stillValid(proId, serviceId, start, end, { moving = null, staff = false
 /* ═════════════ Site: reserva temporária → confirmação ═════════════ */
 
 /** Trava o horário durante a confirmação. Atômico: o primeiro que chegar leva. O preço mostrado fica combinado. */
-export async function createHold(user, body) {
+export async function createHold(user, body, ip = '') {
   const f = parse(body, { proId: v.id(), serviceId: v.id(), start: timestamp(), expectedPrice: v.number(0, 1e6), rescheduleOf: v.nullable(v.id()), ref: v.nullable(v.text(100)) }, { required: ['proId', 'serviceId', 'start'] });
   limit(`hold:${user.id}`, 30, 10 * 60_000);
+  checkHold(ip);
   const old = f.rescheduleOf ? ownBookingForChange(user, f.rescheduleOf) : null;
+  if (!old) checkBooking(user, { ip });
   if (old && (f.serviceId !== old.service_id)) throw new HttpError(400, 'Para trocar de serviço, cancele e agende de novo');
   const pair = f.proId === 'any' ? loadPair(null, f.serviceId) : loadPair(f.proId, f.serviceId), { pro } = pair, svc = contracted(pair.svc, old);
   if (!old && f.expectedPrice !== undefined && f.expectedPrice !== svc.price) throw new HttpError(409, 'O preço deste serviço mudou. Confira o novo valor antes de continuar.', { code: 'price_changed', price: svc.price });
@@ -252,8 +257,11 @@ const resolveRef = (ref) => (ref ? db.prepare('SELECT * FROM tracking_links WHER
  * Converte a reserva em agendamento (ou move o agendamento, na remarcação).
  * Idempotente: repetir a mesma confirmação devolve o mesmo agendamento, sem criar outro.
  */
-export async function confirmHold(user, body) {
+export async function confirmHold(user, body, ip = '') {
   const f = parse(body, { holdId: v.id(), name: v.text(120, { min: 2, label: 'Nome' }), phone: optionalPhone(), notes: v.text(1000), consent: v.bool() }, { required: ['holdId'] });
+  // Visitante não tem conta: sem um contato, ninguém conseguiria falar com ele
+  if (user.guest && !('phone' in f)) f.phone = normalizePhone(user.phone);
+  if (user.guest && !f.phone && !user.contact_email) throw new HttpError(400, 'Informe um WhatsApp para contato', { code: 'validation', fields: { phone: 'Informe um WhatsApp para contato' } });
   limit(`confirm:${user.id}`, 60, 10 * 60_000);
   const release = (hold) => { tx(() => dropHold(hold.id)); broadcast({ type: 'slots', proId: hold.pro_id }); };
 
@@ -290,8 +298,9 @@ export async function confirmHold(user, body) {
     } catch (err) { return { gone: err, hold }; }
     const { pro, svc } = pair;
 
+    if (!b) try { checkBooking(user, { ip, phone: f.phone }); } catch (err) { return { gone: err, hold }; }
     if ('phone' in f) db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(formatPhone(f.phone) || null, user.id);
-    const client = findOrCreateClient({ userId: user.id, name: f.name || user.name, phone: f.phone, email: user.demo ? null : user.email, source: 'site', consent: f.consent === true && f.phone ? 'granted' : null, dropPhone: f.phone === null ? normalizePhone(user.phone) : null });
+    const client = findOrCreateClient({ userId: user.id, name: f.name || user.name, phone: f.phone, email: mailOf(user), source: 'site', consent: f.consent === true && f.phone ? 'granted' : null, dropPhone: f.phone === null ? normalizePhone(user.phone) : null });
     const consume = (bookingId) => {
       db.prepare('DELETE FROM holds WHERE id = ?').run(hold.id);
       db.prepare('INSERT INTO used_holds (hold_id, user_id, booking_id, used_at) VALUES (?,?,?,?)').run(hold.id, user.id, bookingId, now);
@@ -306,11 +315,12 @@ export async function confirmHold(user, body) {
       return { id: b.id, previous: b, proId: pro.id };
     }
 
+    countBooking(user, ip);
     const link = resolveRef(hold.ref_token);
     const id = uid('b_');
     db.prepare(`INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, client_id, customer_id, client_name, client_phone, client_email, notes,
       start, end, price, channel, created_by, created_at, hold_id, attribution_interaction, attribution_kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'site', ?,?,?,?,?)`)
-      .run(id, EST, pro.id, svc.id, svc.name, user.id, client.id, f.name || user.name, formatPhone(f.phone), user.demo ? null : user.email, f.notes || '',
+      .run(id, EST, pro.id, svc.id, svc.name, user.id, client.id, f.name || user.name, formatPhone(f.phone), mailOf(user), f.notes || '',
         hold.start, hold.end, hold.price, user.id, now, hold.id, link?.interaction_id || null, link ? (link.client_id === client.id ? 'link' : 'link_other') : null);
     const moved = db.prepare("UPDATE slot_units SET kind = 'booking', ref = ?, owner = ?, expires_at = NULL WHERE ref = ?").run(id, user.id, hold.id);
     if (moved.changes !== unitsOf(hold.start, hold.end).length) throw new HttpError(409, TAKEN, { code: 'slot_taken' });
@@ -395,13 +405,13 @@ const staffRead = (ctx, id) => staffView(ctx, db.prepare('SELECT * FROM bookings
 export function myBookings(user) {
   const hours = getSettings(EST).cancelNoticeHours;
   return db.prepare('SELECT * FROM bookings WHERE client_id = ? AND establishment_id = ? ORDER BY start DESC LIMIT 100').all(user.id, EST)
-    .map((b) => ({ ...toPublicBooking(b, false), canChange: b.status === 'confirmed' && b.start - Date.now() >= hours * 3600_000 }));
+    .map((b) => ({ ...toPublicBooking(b, false), ...(b.status === 'cancelled' && b.cancelled_by !== user.id ? { byTeam: true, reason: b.cancel_reason || '' } : {}), canChange: b.status === 'confirmed' && b.start - Date.now() >= hours * 3600_000 }));
 }
 
 /* ═════════════ Cancelamento ═════════════ */
-function doCancel(b, actorId) {
+function doCancel(b, actorId, reason = null) {
   const done = tx(() => {
-    const r = db.prepare("UPDATE bookings SET status = 'cancelled', cancelled_at = ?, cancelled_by = ? WHERE id = ? AND status = 'confirmed'").run(Date.now(), actorId, b.id);
+    const r = db.prepare("UPDATE bookings SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?, cancel_reason = ? WHERE id = ? AND status = 'confirmed'").run(Date.now(), actorId, reason, b.id);
     if (!r.changes) return false;
     db.prepare('DELETE FROM slot_units WHERE ref = ?').run(b.id);
     scheduleDelete(b);
@@ -411,6 +421,24 @@ function doCancel(b, actorId) {
   announce(b.pro_id);
   kick();
   return onSlotFreed(b);
+}
+/** Em série (exclusão ou bloqueio de um cliente): um que já mudou de situação não interrompe os outros. */
+export function cancelQuietly(b, actorId) { try { doCancel(b, actorId); return true; } catch (err) { if (err instanceof HttpError) return false; throw err; } }
+/** Para a agenda do celular do próprio cliente. */
+export function ownIcs(user, id) {
+  const b = db.prepare("SELECT * FROM bookings WHERE id = ? AND establishment_id = ? AND client_id = ? AND status = 'confirmed'").get(id, EST, user.id), s = getSettings(EST);
+  if (!b) throw new HttpError(404, 'Agendamento não encontrado');
+  return bookingIcs({ id: b.id, start: b.start, end: b.end, title: `${b.service_name} · ${s.name}`, place: [s.address, s.city].filter(Boolean).join(', '), description: `Com ${getPro(EST, b.pro_id)?.name || s.name}. Para remarcar ou cancelar: ${config.publicOrigin}/#/horarios`, host: new URL(config.publicOrigin).hostname });
+}
+/** A equipe tira (ou devolve) o direito de marcar pelo aplicativo, e pode liberar de uma vez o que a pessoa já tinha marcado. */
+export function blockClient(ctx, id, body) {
+  requirePerm(ctx, 'clients.edit');
+  const f = parse(body, { blocked: v.bool(), cancelUpcoming: v.bool() }, { required: ['blocked'] });
+  if (!db.prepare('UPDATE clients SET booking_blocked = ?, updated_at = ? WHERE id = ? AND establishment_id = ?').run(f.blocked ? 1 : 0, Date.now(), id, EST).changes) throw new HttpError(404, 'Cliente não encontrado');
+  const list = f.blocked && f.cancelUpcoming ? db.prepare("SELECT * FROM bookings WHERE customer_id = ? AND establishment_id = ? AND status = 'confirmed' AND start > ?").all(id, EST, Date.now()) : [];
+  const cancelled = list.filter((b) => cancelQuietly(b, ctx.user.id)).length;
+  audit(ctx, f.blocked ? 'client.blocked' : 'client.unblocked', id, { cancelled });
+  return { ok: true, cancelled };
 }
 export function cancelOwnBooking(user, id) { doCancel(ownBookingForChange(user, id), user.id); return { ok: true }; }
 
@@ -448,9 +476,9 @@ const staffExternal = (pro, slot, skip, moving = null) => (slot.end < Date.now()
 export async function staffCreateBooking(ctx, body) {
   requirePerm(ctx, 'clients.edit');
   const f = parse(body, {
-    proId: v.id(), serviceId: v.id(), start: timestamp(), clientId: v.nullable(v.id()), name: v.text(120, { min: 2, label: 'Nome' }), phone: phone(), consent: v.bool(),
+    proId: v.id(), serviceId: v.id(), start: timestamp(), clientId: v.nullable(v.id()), name: v.text(120, { min: 2, label: 'Nome' }), phone: optionalPhone(), consent: v.bool(),
     channel: v.oneOf(['telefone', 'presencial', 'painel']), notes: v.text(1000), interactionId: v.nullable(v.id()), offerId: v.nullable(v.id()), skipExternal: v.bool(), newClient: v.bool(),
-  }, { required: ['proId', 'serviceId', 'start', ...(body?.clientId ? [] : ['name', 'phone'])] });
+  }, { required: ['proId', 'serviceId', 'start', ...(body?.clientId ? [] : ['name'])] });
   const { pro, svc } = loadPair(f.proId, f.serviceId);
   checkPro(ctx, pro.id);
   const slot = staffSlot(pro, svc, f.start);
@@ -461,7 +489,7 @@ export async function staffCreateBooking(ctx, body) {
       releaseExpired();
       const { svc: current } = stillValid(pro.id, svc.id, slot.start, slot.end);
       const client = f.clientId ? db.prepare('SELECT * FROM clients WHERE id = ? AND establishment_id = ?').get(f.clientId, EST)
-        : findOrCreateClient({ name: f.name, phone: f.phone, source: channel === 'presencial' ? 'presencial' : 'telefone', consent: f.consent ? 'granted' : null, createNew: f.newClient });
+        : findOrCreateClient({ name: f.name, phone: f.phone, source: channel === 'presencial' ? 'presencial' : 'telefone', consent: f.consent && f.phone ? 'granted' : null, createNew: f.newClient });
       if (!client) throw new HttpError(404, 'Cliente não encontrado');
       const link = f.interactionId && db.prepare('SELECT id FROM crm_interactions WHERE id = ? AND establishment_id = ? AND client_id = ?').get(f.interactionId, EST, client.id);
       db.prepare(`INSERT INTO bookings (id, establishment_id, pro_id, service_id, service_name, client_id, customer_id, client_name, client_phone, client_email, notes, start, end, price,
@@ -484,9 +512,8 @@ export async function staffCreateBooking(ctx, body) {
   return staffRead(ctx, id);
 }
 
-/** Remarcação pela equipe (pode trocar o profissional). Atômica: ou move tudo ou nada. */
+/** Remarcação pela equipe. Atômica: ou move tudo ou nada. Quem vê a agenda toda pode trocar o profissional; o colaborador, só o horário do que é dele. */
 export async function staffReschedule(ctx, id, body) {
-  requirePerm(ctx, 'clients.edit');
   const f = parse(body, { proId: v.id(), start: timestamp(), skipExternal: v.bool() }, { required: ['start'] });
   const b = staffBooking(ctx, id);
   if (b.status !== 'confirmed') throw new HttpError(400, 'Só atendimentos confirmados podem ser remarcados');
@@ -520,7 +547,7 @@ export async function staffReschedule(ctx, id, body) {
 export function staffCancel(ctx, id, body) {
   const f = parse(body, { reason: v.text(200) });
   const b = staffBooking(ctx, id);
-  const offers = doCancel(b, ctx.user.id);
+  const offers = doCancel(b, ctx.user.id, f.reason || null);
   audit(ctx, 'booking.cancelled', b.id, { start: b.start, reason: f.reason });
   return { ok: true, waiting: offers.length };
 }

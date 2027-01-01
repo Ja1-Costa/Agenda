@@ -14,6 +14,7 @@ export async function render(el) {
     el.innerHTML = `<div class="narrow"><h1>Meus horários</h1><div class="card" style="margin-top:16px">${empty('calendar', 'Entre para ver, remarcar ou cancelar seus horários.', '<button class="btn primary" data-login>Entrar</button>')}</div></div>`;
     return;
   }
+  const team = (b) => (b.byTeam ? `<p class="small soft">Cancelado pelo estabelecimento.${b.reason ? ` Motivo: ${esc(b.reason)}` : ''}${service(b.serviceId) ? ` <a href="#/agendar/${esc(b.serviceId)}">Escolher outro horário</a>` : ''}</p>` : '');
   const page = (inner) => { el.innerHTML = `<div class="narrow stack" style="gap:var(--s4)"><h1>Meus horários</h1>${inner}</div>`; };
   page(loading(2));
   const nav = S.nav; // resposta que chega depois de trocar de tela é descartada
@@ -23,8 +24,8 @@ export async function render(el) {
   const card = (b, active) => {
     const day = dayOf(b.start), p = pro(b.proId), [cls, label] = STATUS[b.status];
     return `<li class="card pad stack"><div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${timeOf(b.start)} · ${esc(b.serviceName)}</p><p class="small soft">${p ? `${esc(p.name)} · ` : ''}${priceLabel(b.price)}</p>${active ? '' : `<span class="tag ${cls}">${label}</span>`}</div></div>
-      ${active ? (b.canChange ? `<div class="cols" style="grid-template-columns:${service(b.serviceId) ? '1fr 1fr' : '1fr'}">${service(b.serviceId) ? `<button class="btn" data-move="${esc(b.id)}">Remarcar</button>` : ''}<button class="btn" data-cancel="${esc(b.id)}">Cancelar</button></div>`
-        : `<p class="small muted">${b.start > now && S.cat.settings.cancelNoticeHours ? `Pelo aplicativo, dá para remarcar ou cancelar até ${S.cat.settings.cancelNoticeHours}h antes. Agora, fale com o estabelecimento.` : 'Para mudar este horário, fale com o estabelecimento.'}${S.cat.settings.whatsapp ? ` <a href="${esc(waUrl(S.cat.settings.whatsapp))}" target="_blank" rel="noopener">Abrir WhatsApp</a>` : ''}</p>`) : ''}</li>`;
+      ${active ? (b.canChange ? `<div class="cols" style="grid-template-columns:${service(b.serviceId) ? '1fr 1fr' : '1fr'}">${service(b.serviceId) ? `<button class="btn" data-move="${esc(b.id)}">Remarcar</button>` : ''}<button class="btn" data-cancel="${esc(b.id)}">Cancelar</button></div><a class="link small" href="/api/bookings/${esc(b.id)}/agenda.ics">${icon('bell')} Lembrar pelo celular</a>`
+        : `<p class="small muted">${b.start > now && S.cat.settings.cancelNoticeHours ? `Pelo aplicativo, dá para remarcar ou cancelar até ${S.cat.settings.cancelNoticeHours}h antes. Agora, fale com o estabelecimento.` : 'Para mudar este horário, fale com o estabelecimento.'}${S.cat.settings.whatsapp ? ` <a href="${esc(waUrl(S.cat.settings.whatsapp))}" target="_blank" rel="noopener">Abrir WhatsApp</a>` : ''}</p>`) : team(b)}</li>`;
   };
   page(`${next.length ? `<ul class="stack">${next.map((b) => card(b, true)).join('')}</ul>` : `<div class="card">${empty('calendar', 'Você não tem horários marcados.', '<a class="btn primary" href="#/agendar">Agendar horário</a>')}</div>`}
     ${past.length ? `<h2>Histórico</h2><ul class="stack tight">${past.slice(0, 30).map((b) => card(b, false)).join('')}</ul>` : ''}`);

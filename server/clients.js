@@ -1,5 +1,6 @@
 // Clientes do estabelecimento: cadastro sem duplicidade e ficha com a recorrência calculada.
 import { audit } from './audit.js';
+import { mailOf } from './auth.js';
 import { db, EST, getServices, getSettings, tx, uid } from './db.js';
 import { HttpError } from './http-error.js';
 import { contactHistory, contactState, forgetRefusal, hasRefused, rememberRefusal } from './contact-rules.js';
@@ -91,7 +92,9 @@ export function mergeClients(ctx, id, body) {
   const { otherId } = parse(body, { otherId: v.id() }, { required: ['otherId'] });
   tx(() => {
     const [keep, gone] = both(id, otherId);
-    if (keep.user_id && gone.user_id) throw new HttpError(409, 'Os dois cadastros têm conta própria no aplicativo: são pessoas ou contas diferentes e não podem ser juntados.', { code: 'two_accounts' });
+    // A mesma pessoa pode ter marcado sem conta em dois aparelhos: os horários continuam aparecendo em cada um
+    const guest = (c) => Boolean(c.user_id && db.prepare('SELECT 1 FROM users WHERE id = ? AND guest = 1').get(c.user_id));
+    if (keep.user_id && gone.user_id && !guest(keep) && !guest(gone)) throw new HttpError(409, 'Os dois cadastros têm conta própria no aplicativo: são pessoas ou contas diferentes e não podem ser juntados.', { code: 'two_accounts' });
     for (const [table, col] of [['bookings', 'customer_id'], ['crm_interactions', 'client_id'], ['tracking_links', 'client_id'], ['waitlist', 'client_id']]) db.prepare(`UPDATE ${table} SET ${col} = ? WHERE ${col} = ?`).run(keep.id, gone.id);
     const no = [keep, gone].some((c) => c.do_not_contact), denied = [keep, gone].some((c) => c.consent === 'denied');
     const consent = denied ? 'denied' : keep.consent !== 'unknown' ? keep.consent : gone.consent;
@@ -99,7 +102,7 @@ export function mergeClients(ctx, id, body) {
     if ((gone.do_not_contact || gone.consent === 'denied') && gone.phone_e164) rememberRefusal(gone.phone_e164);
     db.prepare('DELETE FROM clients WHERE id = ?').run(gone.id);
     db.prepare('UPDATE clients SET user_id = ?, email = ?, phone_e164 = ?, phone_raw = ?, consent = ?, consent_at = ?, do_not_contact = ?, notes = ?, created_at = ?, updated_at = ? WHERE id = ?')
-      .run(keep.user_id || gone.user_id, keep.email || gone.email, keep.phone_e164 || gone.phone_e164, keep.phone_raw || gone.phone_raw, consent, keep.consent === consent ? keep.consent_at : gone.consent_at, no || denied ? 1 : 0,
+      .run(gone.user_id && (!keep.user_id || (guest(keep) && !guest(gone))) ? gone.user_id : keep.user_id, keep.email || gone.email, keep.phone_e164 || gone.phone_e164, keep.phone_raw || gone.phone_raw, consent, keep.consent === consent ? keep.consent_at : gone.consent_at, no || denied ? 1 : 0,
         [keep.notes, gone.notes].filter(Boolean).join('\n'), Math.min(keep.created_at, gone.created_at), Date.now(), keep.id);
     audit(ctx, 'client.merged', keep.id, { from: gone.id, name: gone.name });
   });
@@ -169,7 +172,7 @@ export function getClient(ctx, id) {
   if (!row) throw new HttpError(404, 'Cliente não encontrado');
   const money = ctx.perms.has('finance.view');
   return {
-    ...summarize(row, { ...index, userId: ctx.user.id }, money), notes: row.client.notes, createdAt: row.client.created_at, minVisits: rules.minVisitsForHabit, duplicates: pairs(id).map((p) => brief(p.a === id ? p.b : p.a)),
+    ...summarize(row, { ...index, userId: ctx.user.id }, money), bookingBlocked: Boolean(row.client.booking_blocked), account: accountOf(row.client.user_id), notes: row.client.notes, createdAt: row.client.created_at, minVisits: rules.minVisitsForHabit, duplicates: pairs(id).map((p) => brief(p.a === id ? p.b : p.a)),
     history: db.prepare('SELECT * FROM bookings WHERE customer_id = ? AND establishment_id = ? ORDER BY start DESC LIMIT 100').all(id, EST)
       .map((b) => ({ id: b.id, start: b.start, status: b.status, serviceName: b.service_name, proId: b.pro_id, ...(money ? { price: b.price } : {}) })),
     contacts: db.prepare(`SELECT i.id, i.reason, i.status, i.result_note AS note, i.created_at AS createdAt, u.name AS by FROM crm_interactions i LEFT JOIN users u ON u.id = i.user_id
@@ -192,6 +195,9 @@ export function createClient(ctx, body) {
   audit(ctx, 'client.created', id);
   return { id };
 }
+
+/** Como a pessoa entra no aplicativo: 'visitante', 'senha', 'google' ou null (nunca entrou). */
+const accountOf = (userId) => { const u = userId && db.prepare("SELECT u.demo, u.guest, (SELECT 1 FROM credentials WHERE user_id = u.id AND area = 'site') AS pw FROM users u WHERE u.id = ?").get(userId); return !u ? null : u.guest ? 'visitante' : u.pw ? 'senha' : u.demo ? 'demo' : 'google'; };
 
 export function updateClient(ctx, id, body) {
   requirePerm(ctx, 'clients.edit');
@@ -223,7 +229,7 @@ export function updateClient(ctx, id, body) {
 export function setOwnConsent(user, body) {
   const { consent } = parse(body, { consent: v.oneOf(['granted', 'denied']) }, { required: ['consent'] });
   tx(() => {
-    const c = findOrCreateClient({ userId: user.id, name: user.name, email: user.demo ? null : user.email });
+    const c = findOrCreateClient({ userId: user.id, name: user.name, email: mailOf(user) });
     db.prepare('UPDATE clients SET consent = ?, consent_at = ?, do_not_contact = ?, updated_at = ? WHERE id = ?').run(consent, Date.now(), consent === 'denied' ? 1 : 0, Date.now(), c.id);
   });
   return { ok: true, consent };

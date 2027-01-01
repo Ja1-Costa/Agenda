@@ -19,13 +19,15 @@ export function finishSiteLogin(req, res, user) {
 }
 
 export function calendarOf(user) {
-  return { available: config.googleEnabled && Boolean(user.google_sub), status: user.calendar_status, error: user.calendar_status === 'error' ? user.calendar_error : null };
+  return { available: config.googleEnabled && !user.demo, status: user.calendar_status, error: user.calendar_status === 'error' ? user.calendar_error : null };
 }
 
+/** E-mail para falar com a pessoa. O do visitante foi digitado e nunca identifica ninguém. */
+export const mailOf = (user) => (user.guest ? user.contact_email : user.demo ? null : user.email);
 export function publicMe(user) {
   if (!user) return null;
   return {
-    id: user.id, name: user.name, email: user.demo ? null : user.email, picture: user.picture,
+    id: user.id, name: user.name, email: mailOf(user), guest: Boolean(user.guest), picture: user.picture,
     phone: user.phone || '', consent: ownClient(user)?.consent || 'unknown', demo: Boolean(user.demo), calendar: calendarOf(user),
   };
 }

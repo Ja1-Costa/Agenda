@@ -84,6 +84,7 @@ export const config = {
 
   holdMinutes: int(env.HOLD_MINUTES, 5, 1, 30),
   // De quanto em quanto tempo os atendimentos marcados são conferidos com os compromissos do Google
+  bookingsPerIp: int(env.BOOKINGS_PER_IP_DAY, 12, 1, 10_000), // contas novas, por dia, na mesma conexão
   exportCheckMs: testing ? 500 : 15_000,
   conflictCheckMs: int(env.CONFLICT_CHECK_SECONDS, 600, testing ? 1 : 60, 86400) * 1000,
   minNoticeMin: int(env.MIN_NOTICE_MIN, 30, 0, 10080),

@@ -70,3 +70,8 @@ body[data-page=inicio] main { max-width: none; padding: 0; }
 html { scroll-padding: calc(72px + var(--safe-t)) 0 calc(var(--nav-h) + 12px); }
 html:has(body.booking) { scroll-padding-bottom: 112px; }
 @media (min-width: 768px) { .powered { border-top: 1px solid var(--line); } }
+/* Vantagens do Google e textos longos */
+.perks { display: grid; gap: 8px; } .perks li { display: flex; gap: 10px; align-items: center; } .perks svg { flex: none; width: 18px; height: 18px; color: var(--brand-strong); }
+.or { text-align: center; }
+.plain-list { display: grid; gap: 8px; padding-left: 18px; list-style: disc; }
+#remind h2 { display: flex; gap: 8px; align-items: center; }

@@ -1,7 +1,7 @@
 // Agendamento em 4 etapas: serviço → profissional → data e hora → confirmação.
 // O login só é pedido na confirmação. Ao continuar, o servidor trava o horário por alguns minutos.
 import { api, date, dayOf, debounce, duration, esc, first, maskPhone, priceLabel, timeOf, toMin } from '../../shared/core.js';
-import { icon } from '../../shared/icons.js';
+import { googleLogo, icon } from '../../shared/icons.js';
 import { $, $$, avatar, busy, checkbox, closeSheet, empty, fail, failed, field, go, invalid, loading, onSubmit, seg, onSeg, sheet, toast } from '../../shared/ui.js';
 import { hooks, loadCatalog, pro, S, service, store } from '../state.js';
 import { jump, serviceMenu } from './home.js';
@@ -187,14 +187,14 @@ async function take() {
 /* ── Etapa 4 ── */
 function stepConfirm(el) {
   const s = service(B.serviceId), h = B.hold, p = pro(h.proId), day = dayOf(h.start), f = B.form || {};
-  const name = f.name ?? S.me.name, phone = f.phone ?? S.me.phone, known = !B.form && name && phone; // já conhecido: confirma com um toque
+  const name = f.name ?? S.me.name, phone = f.phone ?? S.me.phone, reach = phone || (S.me.guest && S.me.email), known = !B.form && name && reach; // já conhecido: confirma com um toque
   el.innerHTML = `<div class="stack narrow" style="margin-inline:0">
     <div class="countdown" id="count" role="timer">${icon('timer')}<span>Reservado para você por</span><b></b></div>
     <div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${esc(s.name)}</p><p class="small soft">${timeOf(h.start)} às ${timeOf(h.end)}${p ? ` · ${esc(p.name)}` : ''}</p><p class="small strong num">${priceLabel(h.price)}</p></div></div>
     <form class="form" id="confirm" novalidate>
-      <details class="who" ${known ? '' : 'open'}><summary ${known ? '' : 'hidden'}><span class="grow"><span class="small muted">Seus dados</span><span>${esc(name)}, ${esc(phone)}</span></span><span class="link">Alterar</span></summary><div class="form">
+      <details class="who" ${known ? '' : 'open'}><summary ${known ? '' : 'hidden'}><span class="grow"><span class="small muted">Seus dados</span><span>${esc(name)}, ${esc(reach)}</span></span><span class="link">Alterar</span></summary><div class="form">
       ${B.move ? '' : field('name', 'Nome', { value: name, attrs: 'autocomplete="name" maxlength="120"' })}
-      ${field('phone', 'WhatsApp', { type: 'tel', value: phone, optional: true, attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"', hint: 'Só para a equipe falar com você sobre o horário.' })}
+      ${field('phone', 'WhatsApp', { type: 'tel', value: phone, optional: !(S.me.guest && !S.me.email), attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"', hint: 'Só para a equipe falar com você sobre o horário.' })}
       ${B.move ? '' : field('notes', 'Observação', { value: f.notes, optional: true, attrs: 'maxlength="1000"' })}</div></details>
       ${B.move || S.me.consent !== 'unknown' ? '' : `<div data-consent ${phone ? '' : 'hidden'}>${checkbox('consent', 'Aceito receber avisos pelo WhatsApp', f.consent, { hint: 'Você muda isso quando quiser, no perfil.' })}</div>`}
     </form></div>`;
@@ -222,6 +222,7 @@ async function confirm(form) {
   const bad = {};
   if (form.name && typeof form.name === 'object' && form.elements.name?.value.trim().length < 2) bad.name = 'Informe seu nome';
   const typed = form.phone.value.trim();
+  if (!typed && S.me.guest && !S.me.email) bad.phone = 'Informe um WhatsApp para contato';
   if (typed && typed.replace(/\D/g, '').length < 10) bad.phone = 'Confira o número com DDD ou deixe em branco';
   if (Object.keys(bad).length) { $('details', form).open = true; throw invalid(bad); }
   const el = form.elements, body = { holdId: B.hold.holdId, phone: typed };
@@ -263,8 +264,12 @@ function done() {
   const gcal = `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: `${b.serviceName} · ${st.name}`, dates: `${iso(b.start)}/${iso(b.end)}`, location: [st.address, st.city].filter(Boolean).join(', ') })}`;
   view.innerHTML = `<div class="stack narrow" style="gap:var(--s5)"><div class="stack tight"><span class="done-mark">${icon('check')}</span><h1>${b.moved ? 'Horário remarcado' : 'Horário confirmado'}</h1><p class="soft">Esperamos você, ${esc(first(b.clientName))}.</p></div>
     <div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${date.long(day)}, ${timeOf(b.start)}</p><p class="small soft">${esc(b.serviceName)}${p ? ` com ${esc(p.name)}` : ''}</p><p class="small strong">${priceLabel(b.price)}</p></div></div>
-    ${S.me.calendar.status === 'linked' ? `<p class="small soft">${icon('calendar')} O horário vai aparecer no seu Google Agenda.</p>` : ''}
-    <div class="cols"><a class="btn primary" href="#/horarios">Ver meus horários</a>${S.me.calendar.status === 'linked' ? '' : `<a class="btn" target="_blank" rel="noopener" href="${esc(gcal)}">${icon('calendar')} Pôr na minha agenda</a>`}</div></div>`;
+    ${S.me.calendar.status === 'linked' ? `<p class="small soft">${icon('calendar')} O horário vai aparecer no seu Google Agenda, com aviso no celular.</p>` : `<section class="card pad stack" id="remind"><div class="stack tight"><h2>${icon('bell')} Para não esquecer</h2>
+      <p class="small soft">${S.me.calendar.available ? 'Conecte o Google Agenda: seus horários entram sozinhos, mudam se você remarcar, e o celular avisa um dia e duas horas antes. É opcional.' : 'Guarde na agenda do celular: ele avisa um dia e duas horas antes.'}</p></div>
+      ${S.me.calendar.available ? `<button class="btn block" data-connect>${googleLogo} Conectar Google Agenda</button><p class="small muted">Ou guarde só este horário:</p>` : ''}
+      <div class="cluster"><a class="btn" href="/api/bookings/${esc(b.id)}/agenda.ics">${icon('calendar')} Agenda do celular</a>${S.me.calendar.available ? '' : `<a class="btn" target="_blank" rel="noopener" href="${esc(gcal)}">Google Agenda</a>`}</div></section>`}
+    <a class="btn primary" href="#/horarios">Ver meus horários</a></div>`;
+  $('[data-connect]', view)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { try { location.href = (await api('/api/me/calendar/connect', { method: 'POST', body: { next: '#/horarios' } })).url; } catch (err) { fail(err); } }));
   history.replaceState({ step: 1, depth: 0 }, '', '#/agendar');
   B = { ...blank() }; // a tela fica; o estado recomeça limpo
 }

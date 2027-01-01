@@ -8,6 +8,7 @@ import { config } from './config.js';
 import { db, EST, getPro, sha256, token, tx, uid } from './db.js';
 import { HttpError } from './http-error.js';
 import { requirePerm } from './permissions.js';
+import { formatPhone, normalizePhone } from './phone.js';
 import { clientIp, limit } from './ratelimit.js';
 import { createSession, revokeSessions } from './sessions.js';
 import { finishStaffLogin } from './staff-auth.js';
@@ -107,6 +108,33 @@ export function createInvite(ctx, { staffId = null, proId = null }) {
   return { url: `${config.adminOrigin}/admin/?acesso=${code}`, expiresAt, login: s.email };
 }
 
+/** Senha nova para quem esqueceu, ou acesso em outro aparelho para quem marcou sem conta. A equipe confere quem é, gera o link e nunca vê a senha. Vale um dia, uma vez. */
+export function createSiteReset(ctx, clientId) {
+  requirePerm(ctx, 'clients.edit');
+  only();
+  const u = db.prepare("SELECT u.id, u.guest, c.login FROM clients k JOIN users u ON u.id = k.user_id LEFT JOIN credentials c ON c.user_id = u.id AND c.area = 'site' WHERE k.id = ? AND k.establishment_id = ? AND (u.guest = 1 OR c.login IS NOT NULL)").get(clientId, EST);
+  if (!u) throw new HttpError(404, 'Este cliente não usa senha no aplicativo');
+  const code = token(18), expiresAt = Date.now() + DAY;
+  tx(() => {
+    db.prepare('DELETE FROM site_resets WHERE user_id = ? OR expires_at < ?').run(u.id, Date.now());
+    db.prepare('INSERT INTO site_resets (code_hash, user_id, expires_at) VALUES (?,?,?)').run(sha256(code), u.id, expiresAt);
+  });
+  audit(ctx, 'client.password_link', clientId);
+  return { url: `${config.publicOrigin}/?${u.guest ? 'entrar' : 'senha'}=${code}`, expiresAt, login: u.login || null };
+}
+export function siteReset(req, res, body) {
+  only();
+  limit(`nova-senha:${clientIp(req)}`, 20, 10 * 60_000);
+  const code = typeof body?.code === 'string' && body.code.length <= 100 ? sha256(body.code) : '';
+  const row = db.prepare("SELECT r.*, c.login, u.guest FROM site_resets r JOIN users u ON u.id = r.user_id LEFT JOIN credentials c ON c.user_id = r.user_id AND c.area = 'site' WHERE r.code_hash = ? AND r.expires_at > ?").get(code, Date.now());
+  if (!row) throw new HttpError(400, 'Este link já foi usado ou venceu. Peça outro ao estabelecimento.', { code: 'reset_invalid' });
+  if (row.guest) { db.prepare('DELETE FROM site_resets WHERE user_id = ?').run(row.user_id); return enter(req, res, db.prepare('SELECT * FROM users WHERE id = ?').get(row.user_id)); }
+  const f = parse({ password: body.password }, { password: secret() }, { required: ['password'] });
+  tx(() => { savePassword(row.user_id, 'site', row.login, f.password); db.prepare('DELETE FROM site_resets WHERE user_id = ?').run(row.user_id); });
+  revokeSessions({ userId: row.user_id, kind: 'site' });
+  return enter(req, res, db.prepare('SELECT * FROM users WHERE id = ?').get(row.user_id));
+}
+
 export function changePassword(ctx, body) {
   only();
   const f = parse(body, { current: typed(), password: secret() }, { required: ['current', 'password'] });
@@ -141,6 +169,24 @@ export function siteLogin(req, res, body) {
   only();
   const f = parse(body, { email: v.email(), password: typed() }, { required: ['email', 'password'] });
   return enter(req, res, verify(req, 'site', f.email, f.password));
+}
+/** Sem conta: nome e um contato. Cria um acesso só deste aparelho; nunca mostra o que já existia com o mesmo contato. */
+export function siteGuest(req, res, body) {
+  only();
+  limit(`conta:${clientIp(req)}`, 20, 60 * 60_000);
+  const contact = () => (x) => {
+    const s = typeof x === 'string' ? x.trim() : '';
+    if (!s) return { error: 'Informe um WhatsApp ou e-mail' };
+    if (s.includes('@')) return v.email()(s);
+    return s.length <= 30 && normalizePhone(s) ? { value: normalizePhone(s) } : { error: 'Confira o número, com DDD, ou use um e-mail' };
+  };
+  const f = parse(body, { name: v.text(80, { min: 2, label: 'Nome' }), contact: contact() }, { required: ['name', 'contact'] }), id = uid('u_'), now = Date.now(), mail = f.contact.includes('@');
+  tx(() => {
+    // Quem informou os dados, não marcou nada e já saiu não fica guardado
+    db.prepare('DELETE FROM users WHERE guest = 1 AND created_at < ? AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = users.id AND s.expires_at > ?) AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.client_id = users.id) AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.user_id = users.id)').run(now - DAY, now);
+    db.prepare("INSERT INTO users (id, email, name, role, phone, guest, contact_email, created_at) VALUES (?,?,?, 'client', ?, 1, ?, ?)").run(id, `${id}@visitante.local`, f.name, mail ? null : formatPhone(f.contact), mail ? f.contact : null, now);
+  });
+  return enter(req, res, db.prepare('SELECT * FROM users WHERE id = ?').get(id));
 }
 export function siteRegister(req, res, body) {
   only();

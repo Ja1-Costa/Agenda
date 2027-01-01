@@ -18,6 +18,7 @@ import { stream } from './events.js';
 import { disconnectCalendar } from './google.js';
 import { HttpError } from './http-error.js';
 import { destroySession } from './sessions.js';
+import { eraseClient, eraseOwn } from './erase.js';
 import { exportFile, exportNotice, exportNow, exportStatus, runScheduled, savePlan } from './exports.js';
 import { backupNotice, backupStatus, createBackup } from './manual-backup.js';
 import { reconcilePending, reconcileSoon } from './reconcile.js';
@@ -78,11 +79,15 @@ S('POST', 'auth/logout', ({ req, res }) => site.logout(req, res));
 S('PUT', 'me/consent', ({ user, body }) => clients.setOwnConsent(user, body), true);
 S('POST', 'me/calendar/connect', ({ req, res, user, body }) => ({ url: oauth.begin(req, res, { purpose: 'calendar', area: 'site', user, next: body.next }) }), true);
 S('POST', 'me/calendar/disconnect', async ({ user }) => { await disconnectCalendar(user); return { ok: true }; }, true);
-S('POST', 'holds', ({ user, body }) => booking.createHold(user, body), true);
+S('POST', 'holds', ({ req, user, body }) => booking.createHold(user, body, clientIp(req)), true);
 S('DELETE', 'holds/:id', ({ user, params }) => booking.releaseHold(user, params.id), true);
-S('POST', 'bookings', ({ user, body }) => booking.confirmHold(user, body), true);
+S('POST', 'bookings', ({ req, user, body }) => booking.confirmHold(user, body, clientIp(req)), true);
 S('GET', 'bookings', ({ user }) => ({ bookings: booking.myBookings(user) }), true);
 S('DELETE', 'bookings/:id', ({ user, params }) => booking.cancelOwnBooking(user, params.id), true);
+S('GET', 'bookings/:id/agenda.ics', ({ res, user, params }) => { const ics = booking.ownIcs(user, params.id); res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'attachment; filename="horario.ics"', 'Cache-Control': 'no-store', ...SECURITY }).end(ics); }, true);
+S('POST', 'auth/guest', ({ req, res, body }) => local.siteGuest(req, res, body));
+S('POST', 'auth/reset', ({ req, res, body }) => local.siteReset(req, res, body));
+S('DELETE', 'me', ({ req, res, user }) => eraseOwn(req, res, user), true);
 S('POST', 'waitlist', ({ user, body }) => waitlist.publicJoin(user, body), true);
 
 /* ── Equipe ── */
@@ -143,6 +148,9 @@ T('GET', 'clients/duplicates', ({ ctx }) => clients.listDuplicates(ctx));
 T('POST', 'clients/:id/merge', ({ ctx, params, body }) => clients.mergeClients(ctx, params.id, body));
 T('POST', 'clients/:id/distinct', ({ ctx, params, body }) => clients.markDistinct(ctx, params.id, body));
 T('GET', 'clients/:id', ({ ctx, params }) => clients.getClient(ctx, params.id));
+T('POST', 'clients/:id/block', ({ ctx, params, body }) => booking.blockClient(ctx, params.id, body));
+T('POST', 'clients/:id/reset', ({ ctx, params }) => local.createSiteReset(ctx, params.id));
+T('POST', 'clients/:id/erase', ({ ctx, params }) => eraseClient(ctx, params.id));
 T('PATCH', 'clients/:id', ({ ctx, params, body }) => clients.updateClient(ctx, params.id, body));
 
 T('GET', 'crm/returns', ({ ctx, query }) => crm.returns(ctx, query));

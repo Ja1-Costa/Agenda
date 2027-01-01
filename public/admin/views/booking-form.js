@@ -2,7 +2,7 @@
 import { addDays, date, dayOf, debounce, duration, esc, maskPhone, priceLabel, timeOf, todayKey } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, $$, avatar, checkbox, decide, fail, field, invalid, onSubmit, sheet, toast } from '../../shared/ui.js';
-import { api, proOf, svcOf, T } from '../session.js';
+import { api, can, proOf, svcOf, T } from '../session.js';
 
 /** Dias + horários livres de um colaborador. Devolve o instante escolhido em get(). */
 function picker(root, { service, pro, day, ignore = '' }) {
@@ -51,7 +51,7 @@ export function newBooking({ client = null, serviceId = null, proId = null, day 
   const drawClient = () => {
     $('.error', who.parentElement)?.remove();
     if (state.client) who.innerHTML = `<div class="card row" style="border-bottom:1px solid var(--line)">${avatar(state.client)}<span class="grow"><span class="title">${esc(state.client.name)}</span><span class="small muted">${esc(state.client.phone || 'Sem WhatsApp')}</span></span><button type="button" class="btn quiet" data-swap>Trocar</button></div>`;
-    else if (state.mode === 'new') who.innerHTML = `<div class="stack">${field('name', 'Nome', { attrs: 'autocomplete="off" maxlength="120"', value: state.typed || '' })}${field('phone', 'WhatsApp', { type: 'tel', attrs: 'inputmode="tel" autocomplete="off" placeholder="(11) 90000-0000"' })}${checkbox('consent', 'Autorizou receber mensagens')}<button type="button" class="link" data-search>Buscar cliente cadastrado</button></div>`;
+    else if (state.mode === 'new') who.innerHTML = `<div class="stack">${field('name', 'Nome', { attrs: 'autocomplete="off" maxlength="120"', value: state.typed || '' })}${field('phone', 'WhatsApp', { type: 'tel', optional: true, attrs: 'inputmode="tel" autocomplete="off" placeholder="(11) 90000-0000"' })}${checkbox('consent', 'Autorizou receber mensagens')}<button type="button" class="link" data-search>Buscar cliente cadastrado</button></div>`;
     else who.innerHTML = `<div class="stack tight"><div class="search">${icon('search')}<input class="input" id="q" type="search" placeholder="Nome ou WhatsApp" autocomplete="off" aria-label="Buscar cliente" /></div><div id="found"></div><button type="button" class="btn" data-new>${icon('user-plus')} Cliente novo</button></div>`;
     $('[name=phone]', who)?.addEventListener('input', (e) => { e.target.value = maskPhone(e.target.value); });
     $('#q', who)?.addEventListener('input', find);
@@ -104,7 +104,7 @@ export function newBooking({ client = null, serviceId = null, proId = null, day 
 }
 
 export function reschedule(b, onDone) {
-  const sv = svcOf(b.serviceId), list = T.cat.pros.filter((p) => p.id === b.proId || (p.active && p.services.includes(b.serviceId)));
+  const sv = svcOf(b.serviceId), list = T.cat.pros.filter((p) => p.id === b.proId || (can('agenda.all') && p.active && p.services.includes(b.serviceId)));
   const s = sheet({
     title: 'Remarcar', sub: `${esc(b.clientName)} · ${esc(b.serviceName)} (${duration((b.end - b.start) / 60000)}). Atual: ${date.near(dayOf(b.start))}, ${timeOf(b.start)}. O valor e a duração combinados não mudam.`, form: true,
     body: `<div class="cols">${field('proId', 'Colaborador', { type: 'select', options: list.map((p) => [p.id, p.name]), value: b.proId })}${field('day', 'Nova data', { type: 'date', value: dayOf(b.start) < todayKey() ? todayKey() : dayOf(b.start), attrs: `min="${todayKey()}"` })}</div><div class="field" data-field="start"><span class="label">Novo horário</span><div data-picker></div></div>`,

@@ -22,7 +22,7 @@ const client = async (extra = {}) => ok(await owner.post('/api/staff/clients', {
 /** Tudo o que importa no banco, para provar que nada mudou. */
 const picture = (file = server.dbFile) => { const d = new DatabaseSync(file, { readOnly: true }); try { return JSON.stringify(['clients', 'bookings', 'slot_units', 'staff', 'services', 'settings', 'users', 'sessions', 'crm_interactions'].map((t) => d.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all())); } finally { d.close(); } };
 const leftovers = () => readdirSync(server.dir).filter((f) => /agenda-tmp|restaurando|parcial/.test(f));
-before(async () => { google = await startFakeGoogle(); r = await realServer(google); ({ server, owner } = r); });
+before(async () => { google = await startFakeGoogle(); r = await realServer(google); ({ server, owner } = r); await owner.put('/api/staff/settings', { maxUpcoming: 0 }); });
 after(async () => { await server.stop(); await google.stop(); });
 
 /* ═════ Autenticação ═════ */
@@ -281,7 +281,7 @@ test('banco atual de versão anterior: recusa, carência e acesso retirado tamb�
   server.db((d) => d.exec("UPDATE staff SET active = 0 WHERE email = 'antigo@exemplo.com'"));
   await server.halt();
   // Volta o banco atual à estrutura da versão 5
-  const d = new DatabaseSync(server.dbFile); d.exec("PRAGMA foreign_keys = OFF; DROP TABLE contact_carry; DROP TABLE reconcile_state; DROP TABLE restore_items; DROP TABLE restored_sessions; ALTER TABLE external_busy DROP COLUMN booking_id; DELETE FROM instance WHERE key = 'id'; DELETE FROM schema_migrations WHERE version >= 6; DROP TABLE credentials; DROP TABLE first_access; DROP TABLE export_parts; DROP TABLE exports"); d.close();
+  const d = new DatabaseSync(server.dbFile); d.exec("PRAGMA foreign_keys = OFF; DROP TABLE contact_carry; DROP TABLE reconcile_state; DROP TABLE restore_items; DROP TABLE restored_sessions; ALTER TABLE external_busy DROP COLUMN booking_id; DELETE FROM instance WHERE key = 'id'; DELETE FROM schema_migrations WHERE version >= 6; DROP TABLE credentials; DROP TABLE first_access; DROP TABLE export_parts; DROP TABLE exports; DROP TABLE site_resets; DROP TABLE booking_origins; ALTER TABLE bookings DROP COLUMN cancel_reason; ALTER TABLE clients DROP COLUMN booking_blocked; ALTER TABLE users DROP COLUMN guest; ALTER TABLE users DROP COLUMN contact_email"); d.close();
   const x = await cli(['restore', file, ...KEEP]); assert.equal(x.code, 0, x.text); assert.match(x.text, /Mantidos do banco anterior/); assert.match(x.text, /Continuam sem acesso.*antigo@exemplo.com/);
   await server.start(server.port); await login();
   const go = async (id) => (await owner.post('/api/staff/crm/contacts', { clientId: id })).data.code;
@@ -290,7 +290,7 @@ test('banco atual de versão anterior: recusa, carência e acesso retirado tamb�
 });
 
 test('backup feito por uma versão anterior, sem identificação da instância, é reconhecido pela empresa', async () => {
-  const file = await save(), d = new DatabaseSync(file); d.exec("PRAGMA foreign_keys = OFF; DROP TABLE contact_carry; DROP TABLE reconcile_state; DROP TABLE restore_items; DROP TABLE restored_sessions; ALTER TABLE external_busy DROP COLUMN booking_id; DELETE FROM instance WHERE key = 'id'; DELETE FROM schema_migrations WHERE version >= 6; DROP TABLE credentials; DROP TABLE first_access; DROP TABLE export_parts; DROP TABLE exports"); d.close();
+  const file = await save(), d = new DatabaseSync(file); d.exec("PRAGMA foreign_keys = OFF; DROP TABLE contact_carry; DROP TABLE reconcile_state; DROP TABLE restore_items; DROP TABLE restored_sessions; ALTER TABLE external_busy DROP COLUMN booking_id; DELETE FROM instance WHERE key = 'id'; DELETE FROM schema_migrations WHERE version >= 6; DROP TABLE credentials; DROP TABLE first_access; DROP TABLE export_parts; DROP TABLE exports; DROP TABLE site_resets; DROP TABLE booking_origins; ALTER TABLE bookings DROP COLUMN cancel_reason; ALTER TABLE clients DROP COLUMN booking_blocked; ALTER TABLE users DROP COLUMN guest; ALTER TABLE users DROP COLUMN contact_email"); d.close();
   const id = server.db((q) => q.prepare("SELECT value FROM instance WHERE key = 'id'").get().value);
   const x = await restore(file); assert.equal(x.code, 0, x.text);
   assert.equal(server.db((q) => q.prepare("SELECT value FROM instance WHERE key = 'id'").get().value), id, 'a identificação da instância não muda');

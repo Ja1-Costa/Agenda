@@ -35,7 +35,7 @@ export function render(el) {
     <section><h2>Serviços</h2>${services.length ? serviceMenu() : '<p class="soft">Os serviços ainda não foram publicados.</p>'}</section>
     ${pros.length ? `<section><h2>Profissionais</h2><ul class="team">${pros.map((p) => `<li>${avatar(p, 'lg')}<span class="title">${esc(p.name)}</span><span class="small muted">${esc(p.title)}</span></li>`).join('')}</ul></section>` : ''}
     ${products.length ? `<section><h2>Produtos</h2><p class="small muted">À venda no local. Não é preciso agendar.</p><ul class="list goods">${products.map((p) => `<li>${p.photo ? `<img src="/media/${esc(p.photo)}" alt="" loading="lazy" />` : `<span class="ph">${icon('box')}</span>`}<span class="grow"><span class="title">${esc(p.name)}</span>${p.description ? `<span class="small muted">${esc(p.description)}</span>` : ''}</span><b class="num">${money(p.price)}</b></li>`).join('')}</ul></section>` : ''}
-    <section><h2>Contato</h2><ul class="list reach">${reach}<li><details><summary>${icon('clock')}<span class="grow">${open ? `Hoje, das ${open[0]} às ${open[1]}` : 'Fechado hoje'}</span>${icon('down')}</summary><dl class="kv">${WEEK.map((d) => `<div><dt>${WEEKDAYS[d]}</dt><dd class="num">${s.hours[d] ? `${s.hours[d][0]} às ${s.hours[d][1]}` : 'Fechado'}</dd></div>`).join('')}</dl></details></li></ul></section></div>`;
+    <section><h2>Contato</h2><ul class="list reach">${reach}<li><details><summary>${icon('clock')}<span class="grow">${open ? `Hoje, das ${open[0]} às ${open[1]}` : 'Fechado hoje'}</span>${icon('down')}</summary><dl class="kv">${WEEK.map((d) => `<div><dt>${WEEKDAYS[d]}</dt><dd class="num">${s.hours[d] ? `${s.hours[d][0]} às ${s.hours[d][1]}` : 'Fechado'}</dd></div>`).join('')}</dl></details></li>${link('#/privacidade', 'shield', 'Privacidade', false)}</ul></section></div>`;
   el.onclick = (e) => { if (jump(e)) return; const b = e.target.closest('[data-service]'); if (b) location.hash = `#/agendar/${b.dataset.service}`; };
   if (S.me) next(el);
 }
@@ -45,6 +45,8 @@ async function next(el) {
   let list;
   try { list = (await api('/api/bookings')).bookings; } catch { return; }
   if (nav !== S.nav) return;
+  const lost = list.filter((x) => x.byTeam && x.start > Date.now() && !list.some((y) => y.status === 'confirmed' && y.serviceId === x.serviceId && y.end > Date.now())).sort((a, c) => a.start - c.start)[0];
+  if (lost) $('#next', el)?.insertAdjacentHTML('beforebegin', `<div class="notice warn" data-lost>${icon('info')}<div class="grow stack tight"><p class="strong">Seu horário foi cancelado pelo estabelecimento</p><p class="small">${esc(lost.serviceName)}, ${date.near(dayOf(lost.start)).toLowerCase()} às ${timeOf(lost.start)}.${lost.reason ? ` Motivo: ${esc(lost.reason)}` : ''}</p><a class="strong" href="#/agendar/${esc(lost.serviceId)}">Escolher outro horário</a></div></div>`);
   const b = list.filter((x) => x.status === 'confirmed' && x.end > Date.now()).sort((a, c) => a.start - c.start)[0], box = $('#next', el);
   if (!b || !box) return;
   const day = dayOf(b.start);

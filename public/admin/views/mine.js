@@ -4,9 +4,10 @@ import { icon } from '../../shared/icons.js';
 import { $, busy, empty, fail, loading, toast } from '../../shared/ui.js';
 import { detail, greet, mainActions, row, setStatus } from '../appointments.js';
 import { api } from '../session.js';
+import { reschedule } from './booking-form.js';
 
 const dayHead = (list, i) => (i === 0 || dayOf(list[i - 1].start) !== dayOf(list[i].start) ? `<li class="day-head">${date.near(dayOf(list[i].start))}</li>` : '');
-const bindAppts = (el, find, onChange) => el.addEventListener('click', (e) => { const b = e.target.closest('[data-appt]'); if (b) detail(find(b.dataset.appt), { onChange }); });
+const bindAppts = (el, find, onChange) => el.addEventListener('click', (e) => { const b = e.target.closest('[data-appt]'); if (b) detail(find(b.dataset.appt), { onChange, extra: { reschedule: (x) => reschedule(x, onChange) } }); });
 
 /* ── Início ── */
 export const today = {

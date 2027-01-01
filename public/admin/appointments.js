@@ -59,9 +59,32 @@ async function syncRow(b, box, onChange) {
   $('[data-again]', box)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { try { await api(`bookings/${b.id}/sync`, { method: 'POST' }); toast('Nova tentativa em andamento.'); setTimeout(() => syncRow(b, box, onChange), 1500); } catch (err) { fail(err); } }));
 }
 
-export async function cancel(b, onChange) {
-  if (!await ask({ title: 'Cancelar atendimento?', text: `${b.clientName}, ${date.near(dayOf(b.start))} às ${timeOf(b.start)}. O horário volta a ficar livre.`, yes: 'Cancelar atendimento', danger: true })) return;
-  try { const r = await api(`bookings/${b.id}/cancel`, { method: 'POST', body: {} }); toast(r.waiting ? `Cancelado. ${r.waiting === 1 ? 'Há 1 cliente' : `Há ${r.waiting} clientes`} na lista de espera para este horário.` : 'Atendimento cancelado.'); onChange(); } catch (err) { fail(err); }
+export function cancel(b, onChange) {
+  const s = sheet({
+    title: 'Cancelar atendimento?', sub: `${esc(b.clientName)}, ${date.near(dayOf(b.start))} às ${timeOf(b.start)}. O horário volta a ficar livre e sai do Google Agenda de quem conectou.`, form: true,
+    body: field('reason', 'Motivo', { optional: true, attrs: 'maxlength="200" autocomplete="off"', hint: 'O cliente vê o motivo no aplicativo e na mensagem.' }),
+    foot: '<button class="btn" type="button" data-close>Voltar</button><button class="btn danger solid" type="submit" data-yes>Cancelar atendimento</button>',
+  });
+  onSubmit(s.el, async (f) => {
+    const reason = f.reason.value.trim(), r = await api(`bookings/${b.id}/cancel`, { method: 'POST', body: { reason } });
+    s.close(true); toast(r.waiting ? `Cancelado. ${r.waiting === 1 ? 'Há 1 cliente' : `Há ${r.waiting} clientes`} na lista de espera para este horário.` : 'Atendimento cancelado.');
+    onChange();
+    if (b.start > Date.now()) apologize(b, reason);
+  });
+}
+/** Pedido de desculpas com convite para remarcar. Abre a conversa com o texto pronto; quem envia é a pessoa. */
+export const sorryText = (b, reason) => `Oi, ${first(b.clientName)}! Aqui é da ${T.cat.settings.name}. 😊\n\nTivemos um imprevisto e precisamos cancelar o seu horário de ${b.serviceName}, ${date.long(dayOf(b.start)).toLowerCase()}, às ${timeOf(b.start)}.${reason ? ` Motivo: ${reason.replace(/[.\s]+$/, '')}.` : ''}\n\nDesculpa pelo desencontro! Queremos muito receber você. Bora escolher um novo horário? É rapidinho por aqui:\n${T.cat.siteUrl}/#/agendar\n\nSe preferir, é só responder esta mensagem que a gente encontra um horário bom para você.`;
+function apologize(b, reason) {
+  const phone = b.clientPhone;
+  const s = sheet({
+    title: phone ? `Avise ${first(b.clientName)}` : `${first(b.clientName)} ainda não sabe`, size: '',
+    body: phone ? `${field('text', 'Mensagem', { type: 'textarea', value: sorryText(b, reason), attrs: 'rows="11" maxlength="1500"' })}<p class="small muted">Você pode mudar o texto. O WhatsApp abre com a mensagem pronta, e você toca em enviar.</p>`
+      : `<div class="notice warn">${icon('info')}<span>Este cliente não deixou WhatsApp. O cancelamento aparece para ele no aplicativo${b.customerId ? ', mas só quando abrir' : ''}. Se tiver outro contato, avise para ele não vir à toa.</span></div>`,
+    foot: phone ? `<button class="btn" data-close>Agora não</button><a class="btn wa" id="send" target="_blank" rel="noopener">${icon('whatsapp')} WhatsApp</a>` : '<button class="btn primary" data-close>Entendi</button>',
+  });
+  if (!phone) return;
+  const text = $('[name=text]', s.el), a = $('#send', s.el), sync = () => { a.href = waUrl(phone, text.value); };
+  sync(); text.addEventListener('input', sync); a.addEventListener('click', () => setTimeout(() => s.close(true), 300));
 }
 
 const quarter = (() => { const o = []; for (let m = 0; m < 1440; m += 15) { const t = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; o.push([t, t]); } return o; })();

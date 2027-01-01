@@ -1,6 +1,7 @@
 // Lista de espera: quando um horário é liberado, aponta os clientes compatíveis para a equipe.
 // Nada é reservado automaticamente: o contato é individual e a reserva passa pela mesma trava.
 import { audit } from './audit.js';
+import { mailOf } from './auth.js';
 import { findOrCreateClient } from './clients.js';
 import { contactHistory, contactState } from './contact-rules.js';
 import { db, EST, getPro, getService, getSettings, tx, uid } from './db.js';
@@ -79,7 +80,7 @@ export function publicJoin(user, body) {
   const f = parse(body, { ...FIELDS, phone: v.text(30) }, { required: ['serviceId', 'dateFrom', 'dateTo', 'phone'] });
   const e164 = normalizePhone(f.phone);
   if (!e164) throw new HttpError(400, 'Informe um WhatsApp válido, com DDD', { fields: { phone: 'WhatsApp inválido' } });
-  return tx(() => insert(findOrCreateClient({ userId: user.id, name: user.name, phone: e164, email: user.demo ? null : user.email }).id, f, 'site', user.id));
+  return tx(() => insert(findOrCreateClient({ userId: user.id, name: user.name, phone: e164, email: mailOf(user) }).id, f, 'site', user.id));
 }
 
 export function removeFromWaitlist(ctx, id) {

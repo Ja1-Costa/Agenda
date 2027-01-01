@@ -31,7 +31,8 @@ async function load() {
   const week = d.period === 'week';
   $('#label').textContent = week ? `${date.short(d.from)} a ${date.short(d.to)}` : date.month(d.from);
   const max = Math.max(1, ...d.days.map((x) => Math.max(x.realized + x.forecast, x.previous))), pct = (v) => `${(v / max) * 100}%`;
-  const vs = d.previous ? `${d.realized >= d.previous ? '+' : '−'}${percent(Math.abs(d.realized / d.previous - 1))} sobre ${week ? 'a semana' : 'o mês'} anterior (${money(d.previous)})` : `Sem valores ${week ? 'na semana' : 'no mês'} anterior`;
+  const base = d.previousToDate ?? d.previous, until = d.previousToDate === null ? '' : ' até este ponto'; // período em andamento: compara com o mesmo trecho do anterior
+  const vs = base ? `${d.realized >= base ? '+' : '−'}${percent(Math.abs(d.realized / base - 1))} sobre ${week ? 'a semana' : 'o mês'} anterior${until} (${money(base)})` : d.previous ? `${week ? 'A semana' : 'O mês'} anterior não tinha valores até este ponto` : `Sem valores ${week ? 'na semana' : 'no mês'} anterior`;
   const step = d.days.length > 14 ? 5 : 1;
   box.innerHTML = `<div class="page">${gapNotice(d.gap)}
     <div class="stats"><div class="stat amount"><span>Serviços realizados</span><b>${money(d.realized)}</b><span class="muted">${plural(d.realizedCount, 'atendimento')}. ${vs}</span></div>

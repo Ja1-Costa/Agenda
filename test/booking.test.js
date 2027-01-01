@@ -193,6 +193,7 @@ test('por padrão, o cliente cancela até a hora marcada; depois que começa, n�
 
 test('WhatsApp do cliente é opcional: em branco agenda, errado avisa, apagar remove do cadastro', async () => {
   const [a] = await visitors(server, 1), times = await laterSlots(a, 'bia', 'avaliacao', 5);
+  await owner.put('/api/staff/settings', { maxUpcoming: 0 });
   const hold = async (start) => (await a.post('/api/holds', { proId: 'bia', serviceId: 'avaliacao', start })).data.holdId;
   const saved = () => server.db((d) => d.prepare('SELECT c.phone_e164 AS p, c.consent FROM clients c JOIN bookings b ON b.customer_id = c.id WHERE b.id = ?').get(first.id));
   const h = await hold(times[0]);
