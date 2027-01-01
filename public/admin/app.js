@@ -8,6 +8,7 @@ import { api, can, logout, start, T } from './session.js';
 import { quickSearch } from './search.js';
 import * as agenda from './views/agenda.js';
 import { newBooking } from './views/booking-form.js';
+import * as backup from './views/backup.js';
 import * as categories from './views/categories.js';
 import * as clients from './views/clients.js';
 import * as commissions from './views/commissions.js';
@@ -48,6 +49,7 @@ const routes = {
   identidade: { view: settings.identity, label: 'Identidade', icon: 'palette', show: has('settings.manage') },
   horarios: { view: settings.hours, label: 'Horários de funcionamento', icon: 'clock', show: has('settings.manage') },
   permissoes: { view: settings.access, label: 'Permissões', icon: 'shield', show: has('staff.manage') },
+  backup: { view: backup, label: 'Backup', icon: 'download', show: has('staff.manage') },
   integracoes: { view: settings.integrations, label: 'Integrações', icon: 'sync', show: has('settings.manage') },
   mais: { view: more, label: 'Mais', icon: 'more', bottom: true },
   conta: { view: account, label: 'Minha conta', icon: 'user', parent: 'mais' },
@@ -62,7 +64,7 @@ await start({
     ['', ['inicio']],
     ['Gestão', ['agenda', 'crm', 'financeiro', 'comissoes', 'historico']],
     ['Cadastros', ['clientes', 'servicos', 'produtos', 'colaboradores', 'categorias'], { fold: true, icon: 'grid' }],
-    ['Configurações', ['identidade', 'horarios', 'permissoes', 'integracoes'], { fold: true, icon: 'settings' }],
+    ['Configurações', ['identidade', 'horarios', 'permissoes', 'backup', 'integracoes'], { fold: true, icon: 'settings' }],
   ],
 });
 if (T.me) Object.keys(COUNT).forEach(count);

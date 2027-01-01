@@ -26,6 +26,7 @@ const RULES = {
   'GET crm/returns': FRONT, 'POST crm/contacts': FRONT, 'POST crm/contacts/register': FRONT, 'POST crm/contacts/:id/open': FRONT, 'PATCH crm/contacts/:id': FRONT, 'GET crm/templates': ADMIN, 'PUT crm/templates/:id': ADMIN, 'PUT crm/rules': ADMIN,
   'GET waitlist': FRONT, 'POST waitlist': FRONT, 'DELETE waitlist/:id': FRONT,
   'GET categories': ADMIN, 'POST categories': ADMIN, 'PATCH categories/:id': ADMIN, 'POST services': ADMIN, 'PATCH services/:id': ADMIN, 'GET products': ADMIN, 'POST products': ADMIN, 'PATCH products/:id': ADMIN, 'GET pros': ADMIN, 'POST pros': ADMIN, 'PATCH pros/:id': ADMIN,
+  'GET exports': OWNER_ONLY, 'PUT exports/plan': OWNER_ONLY, 'POST exports/now': OWNER_ONLY, 'GET exports/:id/file': OWNER_ONLY,
   'GET access': OWNER_ONLY, 'POST access': OWNER_ONLY, 'PATCH access/:id': OWNER_ONLY, 'PUT settings': ADMIN, 'GET integrations': ADMIN, 'POST media': ADMIN, 'GET audit': ADMIN,
 };
 const PUBLIC = ['GET me', 'GET auth/options', 'POST auth/demo', 'POST auth/logout', 'POST auth/login', 'POST auth/first', 'POST auth/password'];

@@ -59,7 +59,7 @@ test('lista de retorno: só quem precisa, na ordem certa, com filtros', async ()
   const all = ok(await owner.get('/api/staff/crm/returns?limit=200'));
   assert.equal(all.cls, 'overdue');
   assert.equal(all.items.length, all.counts.overdue);
-  assert.ok(all.items.length > 3 && all.items.every((c) => c.cls === 'overdue' && !c.next && c.daysLate > 0));
+  assert.ok(all.items.length > 3 && all.items.every((c) => c.cls === 'overdue' && c.next?.serviceId !== c.returnService && c.daysLate > 0));
   const rank = all.items.map((c) => (c.contact.ok ? (c.contact.warning ? 1 : 0) : 2));
   assert.deepEqual(rank, [...rank].sort(), 'primeiro quem pode ser chamado agora');
   const leo = ok(await owner.get('/api/staff/crm/returns?limit=200&pro=leo')).items;

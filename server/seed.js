@@ -117,7 +117,7 @@ export function seedDemo(db) {
   for (const off of [128, 98, 68, 38]) book(joao, 'rafael', 'padrao', plus(today, -off), { status: 'completed' });
   const cAna = client({ name: 'Ana Ribeiro', userId: ana, consent: 'granted' });
   visits(cAna, 'leo', 'rapido', 21, 12, 5);
-  book(cAna, 'leo', 'rapido', plus(today, 2), { source: 'site' });
+  book(cAna, 'leo', 'rapido', plus(today, pro.leo.hours[plus(today, 2).getDay()] ? 2 : 3), { source: 'site' }); // pula o dia em que ele não atende
   const cBruno = client({ name: 'Bruno Almeida', userId: bruno, consent: 'granted' });
   book(cBruno, 'bia', 'avaliacao', plus(today, -30), { status: 'completed' });
 

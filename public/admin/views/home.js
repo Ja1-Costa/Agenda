@@ -22,7 +22,7 @@ async function load() {
   if (!box) return;
   const f = d.finance, late = r?.items || [], t = d.today;
   const today = [t.ahead && `${t.ahead} por atender`, t.open && `${t.open} sem baixa`, t.noShow && plural(t.noShow, 'falta')].filter(Boolean).join(' · ') || (t.total ? 'todos atendidos' : 'sem horários');
-  box.innerHTML = `<div class="page">${d.restored ? restoredNotice(d.restored) : ''}${d.backup ? backupNotice(d.backup) : ''}${attention(a.items)}${firstSteps(d.setup)}
+  box.innerHTML = `<div class="page">${d.restored ? restoredNotice(d.restored) : ''}${d.backup ? backupNotice(d.backup) : ''}${d.copy ? copyNotice(d.copy) : ''}${attention(a.items)}${firstSteps(d.setup)}
     <div class="stats four">
       <a class="stat" href="#/agenda"><span>Atendimentos hoje</span><b>${t.total}</b><span class="muted">${today}</span></a>
       ${f ? `<a class="stat" href="#/financeiro"><span>Realizado no mês</span><b>${money(f.realized)}</b><span class="muted">${plural(f.realizedCount, 'atendimento')}</span></a>
@@ -43,6 +43,7 @@ async function load() {
 let showAll = false;
 const span = (x) => { const at = (ms) => `${date.short(dayOf(ms))} às ${timeOf(ms)}`; return dayOf(x.start) === dayOf(x.end) && dayOf(x.start) === dayOf(x.booking.start) ? `${timeOf(x.start)} a ${timeOf(x.end)}` : `${at(x.start)} a ${at(x.end)}`; };
 const restoredNotice = (x) => `<div class="notice plain">${icon('info')}<div class="grow stack tight"><p class="strong">Backup de ${date.full(dayOf(x.backupAt))}, ${timeOf(x.backupAt)}, restaurado</p><p class="small">${esc(x.text)}${x.carried ? '' : ' Confira também as Permissões e as recusas de contato registradas depois dessa data.'}</p><div class="cluster"><a class="btn" href="#/agenda">Conferir agenda</a><button class="btn" data-restored>Já conferi</button></div></div></div>`;
+const copyNotice = (c) => `<a class="notice ${c.failed ? 'warn' : 'plain'}" href="#/backup">${icon(c.failed ? 'info' : 'download')}<span class="grow">${c.failed ? 'O último backup em planilha falhou. Toque para gerar agora.' : `O backup em planilha de ${date.full(dayOf(c.createdAt))} está pronto para baixar.`}</span>${icon('right')}</a>`;
 export const backupNotice = (b) => `<div class="notice warn" data-backup>${icon('info')}<div class="grow stack tight"><p class="small">${b.failed ? esc(b.message) : b.lastValidAt ? 'Faz mais de dois dias que não há um novo backup. Recomendamos gerar um agora.' : 'Ainda não há backup dos seus dados. Recomendamos gerar um agora.'}</p>${b.lastValidAt ? `<p class="small">Último backup válido: ${date.full(dayOf(b.lastValidAt))}, ${timeOf(b.lastValidAt)}.</p>` : ''}<div><button class="btn" data-new-backup>Gerar novo backup</button></div></div></div>`;
 /** Liga o botão "Gerar novo backup" onde ele aparecer. */
 export function bindBackup(box, done) {

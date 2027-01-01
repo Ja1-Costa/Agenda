@@ -9,6 +9,8 @@
   "assets": { "directory": "./dist/public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/auth/*", "/media/*", "/healthz"] },
   "durable_objects": { "bindings": [{ "name": "SERVIDOR", "class_name": "Estabelecimento" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Estabelecimento"] }],
+  // Acorda o servidor a cada 15 minutos: tarefas com hora marcada (backup em planilha) não dependem de alguém abrir o site
+  "triggers": { "crons": ["*/15 * * * *"] },
   "observability": { "enabled": true },
   // Segredos, fora do repositório: TOKEN_ENCRYPTION_KEY, FIRST_ACCESS_CODE e, para o login com Google,
   // GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET. Os dois do Google precisam ser do tipo Secret: variável de texto some na próxima publicação

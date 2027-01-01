@@ -51,9 +51,11 @@ export class Estabelecimento extends DurableObject {
 }
 
 const SERVER = /^\/(api|auth|media|painel|equipe)(\/|$)|^\/(brand\.css|healthz|admin)$|^\/manifest-(site|admin)\.webmanifest$/;
+const server = (env) => env.SERVIDOR.get(env.SERVIDOR.idFromName('principal'), { locationHint: 'sam' });
 export default {
   async fetch(request, env) {
     if (!SERVER.test(new URL(request.url).pathname)) return env.ASSETS.fetch(request);
-    return env.SERVIDOR.get(env.SERVIDOR.idFromName('principal'), { locationHint: 'sam' }).fetch(request);
+    return server(env).fetch(request);
   },
+  async scheduled(_event, env) { await server(env).fetch(new URL('/healthz', env.PUBLIC_URL).href); },
 };

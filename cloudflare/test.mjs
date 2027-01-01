@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Browser, startServer } from '../test/helpers.js';
+import { Browser, startServer, until } from '../test/helpers.js';
 
 const HOST = 'barber-shop.jaovitorccosta.workers.dev', CODE = 'codigo-de-teste-0123456789', KEY = 'k'.repeat(40);
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -111,6 +111,17 @@ test('avisos em tempo real chegam, e as telas saem com os cabeçalhos de seguran
   assert.match(s.text(), /"type":"catalog"/); s.close();
   for (const p of ['/', '/admin/']) { const r = await b.get(p); assert.equal(r.status, 200); assert.match(r.headers['content-security-policy'], /default-src 'self'/); assert.equal(r.headers['x-frame-options'], 'DENY'); }
   for (const [p, st] of [['/admin/app.js', 200], ['/shared/inter.woff2', 200], ['/server/index.js', 404], ['/nada', 404], ['/api/staff/clients', 401]]) assert.equal((await b.get(p)).status, st, p);
+});
+
+test('backup em planilha: baixa na hora, e o programado sai pelo relógio do Cloudflare, sem ninguém no site', async () => {
+  const owner = cf.browser(), ok = (r) => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; }; ok(await owner.post('/api/staff/auth/login', { login: 'Ja1', password: 'senha do dono' }));
+  const a = ok(await owner.get('/api/staff/exports')); assert.equal(a.plan.every, 'off');
+  const x = await owner.post('/api/staff/exports/now'); assert.equal(x.status, 200); assert.equal(x.buffer.subarray(0, 2).toString(), 'PK');
+  ok(await owner.put('/api/staff/exports/plan', { every: 'daily', hour: 6 })); await new Promise((r) => { setTimeout(r, 16_000); });
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/cdn-cgi/handler/scheduled`)).status, 200);
+  const list = await until(async () => { const r = ok(await owner.get('/api/staff/exports')); return r.files.length && r; }, { what: 'cópia programada' });
+  assert.ok(list.plan.nextAt > Date.now()); assert.equal(new Date(list.plan.nextAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }), '06:00');
+  const f = await owner.get(`/api/staff/exports/${list.files[0].id}/file`); assert.deepEqual([f.status, f.buffer.length], [200, list.files[0].bytes]);
 });
 
 test('reiniciar não perde dados nem desconecta ninguém', async () => {

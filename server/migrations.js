@@ -180,6 +180,15 @@ export const MIGRATIONS = [
   CREATE TABLE first_access (code_hash TEXT PRIMARY KEY, staff_id TEXT NOT NULL REFERENCES staff(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
 `,
   },
+  {
+    version: 8,
+    name: '1.2: backup em planilha',
+    sql: `
+  -- Cópias programadas dos dados, à espera do download. Em partes, porque o Cloudflare limita cada linha a 2 MB
+  CREATE TABLE exports (id TEXT PRIMARY KEY, establishment_id TEXT NOT NULL, created_at INTEGER NOT NULL, bytes INTEGER NOT NULL, downloaded_at INTEGER);
+  CREATE TABLE export_parts (export_id TEXT NOT NULL REFERENCES exports(id) ON DELETE CASCADE, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (export_id, n));
+`,
+  },
 ];
 
 function V4_SQL() {

@@ -42,6 +42,10 @@ Variáveis comuns ficam em `wrangler.jsonc`. Dois **segredos** ficam só no Clou
 
 O proprietário `Ja1` entra só com senha, porque o usuário dele não é um e-mail.
 
+## Backup em planilha
+
+Em *Configurações › Backup*, o proprietário baixa os dados na hora ou programa (todo dia, semana ou mês). O Worker acorda a cada 15 minutos (`triggers.crons`), então o programado sai mesmo sem ninguém no site, em até 15 minutos depois da hora escolhida.
+
 ## Voltar no tempo
 
 O Cloudflare guarda as mudanças do objeto durável dos últimos 30 dias (*point-in-time recovery*). O comando de backup e restauração do produto (`npm run backup`) não se aplica aqui, e a volta no tempo ainda **não foi ensaiada**.
