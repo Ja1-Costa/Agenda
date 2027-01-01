@@ -7,7 +7,7 @@ Para o estabelecimento ter os próprios dados fora do sistema, inclusive se deix
 
 ## O que vai
 
-Uma aba por assunto: clientes, agendamentos (com valor e comissão), serviços, produtos, categorias, colaboradores, comissões, folgas e bloqueios, lista de espera, contatos feitos, mensagens e dados do estabelecimento. O **código do cliente** liga cada atendimento ao cadastro.
+Uma aba por assunto: clientes, agendamentos (com valor e comissão), serviços, produtos e adicionais, categorias, colaboradores, comissões, folgas e bloqueios, lista de espera, contatos feitos, mensagens e dados do estabelecimento. O **código do cliente** liga cada atendimento ao cadastro.
 
 Não vão: fotos, senhas, sessões, autorizações do Google e o registro de atividades.
 

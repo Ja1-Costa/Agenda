@@ -29,7 +29,7 @@ test('a planilha traz tudo o que está no banco, com valor, data e situação ce
   const r = await owner.post(`${U}/now`); assert.equal(r.status, 200);
   assert.match(r.headers['content-type'], /spreadsheetml/); assert.match(r.headers['content-disposition'], /^attachment; filename="backup-[a-z0-9-]+-\d{4}-\d\d-\d\d\.xlsx"$/); assert.equal(r.headers['cache-control'], 'no-store');
   const x = read(r.buffer), count = (t) => server.db((d) => d.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n);
-  for (const [sheet, t] of [['Clientes', 'clients'], ['Agendamentos', 'bookings'], ['Serviços', 'services'], ['Produtos', 'products'], ['Categorias', 'categories'], ['Colaboradores', 'professionals'], ['Lista de espera', 'waitlist'], ['Contatos feitos', 'crm_interactions'], ['Mensagens', 'message_templates']]) assert.equal(x[sheet].length - 1, count(t), sheet);
+  for (const [sheet, t] of [['Clientes', 'clients'], ['Agendamentos', 'bookings'], ['Serviços', 'services'], ['Produtos e adicionais', 'products'], ['Categorias', 'categories'], ['Colaboradores', 'professionals'], ['Lista de espera', 'waitlist'], ['Contatos feitos', 'crm_interactions'], ['Mensagens', 'message_templates']]) assert.equal(x[sheet].length - 1, count(t), sheet);
   const mine = table(x.Agendamentos).find((a) => a['Código'] === b.id), d = new Date(start);
   assert.deepEqual([mine.Cliente, mine.Valor, mine['Situação'], mine['Marcado por']], ['=HYPERLINK("http://x")', b.price, 'Confirmado', 'Aplicativo do cliente']);
   assert.equal(mine['Observações'], 'Linha 1\nemoji 💈 e controle');
