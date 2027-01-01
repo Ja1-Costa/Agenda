@@ -290,7 +290,7 @@ export function updateSettings(ctx, body) {
     phone: v.text(30), whatsapp: (x) => (x === '' ? { value: '' } : normalizePhone(x) ? { value: normalizePhone(x) } : { error: 'WhatsApp inválido. Use DDD + número.' }),
     email: (x) => (x === '' ? { value: '' } : v.email()(x)), address: v.text(160), city: v.text(80), mapUrl: optionalUrl,
     instagram: handle(['instagram.com']), facebook: handle(['facebook.com', 'fb.com']), tiktok: handle(['tiktok.com']), website: optionalUrl,
-    hours: week, defaultCommission: v.number(0, 100, { message: 'Comissão de 0 a 100%' }), cancelNoticeHours: v.int(0, 168, 'Use de 0 a 168 horas'), maxUpcoming: v.int(0, 50, 'Use de 0 a 50'),
+    hours: week, defaultCommission: v.number(0, 100, { message: 'Comissão de 0 a 100%' }), cancelNoticeHours: v.int(0, 168, 'Use de 0 a 168 horas'), maxUpcoming: v.int(0, 50, 'Use de 0 a 50'), requirePhone: v.bool(),
   });
   if ('defaultCommission' in f) requirePerm(ctx, 'commissions.manage');
   const cur = getSettings(EST);

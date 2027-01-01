@@ -6,6 +6,8 @@
 - **Sem Google:** só nome e um contato, WhatsApp ou e-mail. Sem usuário nem senha. Os horários ficam naquele aparelho; em outro, a equipe envia um link pela ficha.
 - **Com senha:** só quem já tinha criado uma.
 
+Em *Horários de funcionamento*, **Exigir WhatsApp para agendar** torna o número obrigatório no aplicativo, com ou sem Google. Vem desligado. Não vale para remarcar nem para a equipe.
+
 O contato digitado **não é conferido**. Por isso ele nunca mostra horários que já existiam com o mesmo número ou e-mail.
 
 ## Um cadastro por pessoa

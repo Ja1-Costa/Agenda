@@ -93,6 +93,15 @@ test('sem conta: nome e WhatsApp ou e-mail bastam; não vê nada de quem já usa
   assert.equal(ok(await b.get('/api/bookings')).bookings.length, 1, 'juntar os cadastros não tira o horário do aparelho');
 });
 
+test('exigir WhatsApp: vale com e sem Google, não prende quem quer remarcar, e a equipe segue livre', async () => {
+  const before = await account('10.8.0.1'), old = ok(await book(before)); ok(await owner.put(`${S}settings`, { requirePhone: true })); assert.equal(ok(await server.browser().get('/api/catalog')).settings.requirePhone, true);
+  const g = server.browser(); for (const contact of ['x@exemplo.com', '']) assert.ok((await g.post('/api/auth/guest', { name: 'Nina', contact })).data.fields.contact); ok(await g.post('/api/auth/guest', { name: 'Nina', contact: '11955556666' })); ok(await book(g));
+  const a = server.browser(); await googleLogin(google, a, { email: 'com.google@exemplo.com' }); const h = ok(await hold(a)); for (const body of [{}, { phone: '' }, { phone: null }]) { const r = await a.post('/api/bookings', { holdId: h.holdId, ...body }); assert.equal(r.status, 400); assert.ok(r.data.fields.phone); }
+  ok(await a.post('/api/bookings', { holdId: h.holdId, phone: '11955556667' })); ok(await book(a), 'da segunda vez, vale o número já informado');
+  const move = ok(await hold(before, { rescheduleOf: old.id })); ok(await before.post('/api/bookings', { holdId: move.holdId })); ok(await owner.post(`${S}bookings`, { proId: pro, serviceId: svc, start: (await times(before))[0], name: 'Balcão Sem Número' }));
+  assert.equal((await owner.put(`${S}settings`, { requirePhone: 'sim' })).status, 400); ok(await owner.put(`${S}settings`, { requirePhone: false })); ok(await server.browser().post('/api/auth/guest', { name: 'Nina', contact: 'x@exemplo.com' }));
+});
+
 test('excluir a conta: dados somem, futuros são cancelados, o financeiro não muda, e a recusa de contato continua valendo', async () => {
   const a = await account('10.7.0.1'), past = ok(await book(a, { phone: '11955557777', notes: 'segredo' })), next = ok(await book(a)), id = clientOf(a);
   server.db((d) => d.prepare('UPDATE bookings SET start = ?, end = ? WHERE id = ?').run(Date.now() - 3600_000, Date.now() - 1800_000, past.id)); ok(await owner.patch(`${S}bookings/${past.id}`, { status: 'completed' }));

@@ -153,6 +153,7 @@ export const DEFAULT_SETTINGS = {
   instagram: '', facebook: '', tiktok: '', website: '',
   hours: { 0: null, 1: ['09:00', '19:00'], 2: ['09:00', '19:00'], 3: ['09:00', '19:00'], 4: ['09:00', '19:00'], 5: ['09:00', '19:00'], 6: ['09:00', '17:00'] },
   defaultCommission: 40,
+  requirePhone: false, // exigir WhatsApp de quem marca pelo aplicativo
   maxUpcoming: 3, // horários futuros por cliente, pelo aplicativo; 0 = sem limite
   cancelNoticeHours: 0, // o cliente cancela até a hora marcada; cada estabelecimento pode exigir antecedência
   crm: DEFAULT_CRM,

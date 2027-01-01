@@ -55,6 +55,7 @@ export const hours = {
     const s = T.cat.settings;
     el.innerHTML = `<div class="narrow page"><div class="page-head"><h1>Horários de funcionamento</h1></div><form class="form" novalidate>
       ${box('Aberto ao público', `<p class="small soft">Informativo para os clientes. Os horários que dá para agendar vêm do expediente de cada colaborador.</p>${hoursEditor(s.hours)}`)}
+      ${box('Dados de quem agenda', toggle('requirePhone', 'Exigir WhatsApp para agendar', s.requirePhone, 'Vale para todos pelo aplicativo, com ou sem Google. Desligado, o cliente pode deixar só o e-mail. A equipe sempre pode marcar sem número.'))}
       ${box('Limite por cliente', field('maxUpcoming', 'Horários futuros pelo aplicativo', { value: s.maxUpcoming, suffix: 'por pessoa', attrs: 'inputmode="numeric"', hint: 'Evita que alguém lote a agenda. Com 0, não há limite. A equipe marca quantos quiser.' }))}
       ${box('Cancelamento pelo cliente', field('cancelNoticeHours', 'Pode cancelar ou remarcar até', { value: s.cancelNoticeHours, suffix: 'horas antes', attrs: 'inputmode="numeric"', hint: 'Com 0, o cliente cancela ou remarca até a hora marcada. A equipe cancela sempre.' }))}${submit}</form></div>`;
     bindHours(el);
@@ -62,7 +63,7 @@ export const hours = {
       const n = parseNumber(f.cancelNoticeHours.value), max = parseNumber(f.maxUpcoming.value);
       if (!Number.isInteger(max)) throw invalid({ maxUpcoming: 'Informe um número' });
       if (!Number.isInteger(n)) throw invalid({ cancelNoticeHours: 'Informe um número de horas' });
-      return save({ hours: readHours(el), cancelNoticeHours: n, maxUpcoming: max }, 'Horários salvos.');
+      return save({ hours: readHours(el), cancelNoticeHours: n, maxUpcoming: max, requirePhone: f.requirePhone.checked }, 'Horários salvos.');
     });
   },
 };

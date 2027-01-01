@@ -189,7 +189,7 @@ async function take() {
 /* ── Etapa 4 ── */
 function stepConfirm(el) {
   const s = service(B.serviceId), h = B.hold, p = pro(h.proId), day = dayOf(h.start), f = B.form || {};
-  const name = f.name ?? S.me.name, phone = f.phone ?? S.me.phone, reach = phone || (S.me.guest && S.me.email), known = !B.form && name && reach; // já conhecido: confirma com um toque
+  const name = f.name ?? S.me.name, phone = f.phone ?? S.me.phone, must = !B.move && S.cat.settings.requirePhone, reach = phone || (!must && S.me.guest && S.me.email), known = !B.form && name && reach; // já conhecido: confirma com um toque
   const menu = B.move ? [] : S.cat.products.filter((x) => x.withBooking);
   B.items = B.items.map((i) => ({ ...i, ...menu.find((x) => x.id === i.id && x.price === i.price) })).filter((i) => menu.some((x) => x.id === i.id && x.price === i.price)); // rascunho antigo: só o que continua igual
   el.innerHTML = `<div class="stack narrow" style="margin-inline:0">
@@ -199,7 +199,7 @@ function stepConfirm(el) {
     <form class="form" id="confirm" novalidate>
       <details class="who" ${known ? '' : 'open'}><summary ${known ? '' : 'hidden'}><span class="grow"><span class="small muted">Seus dados</span><span>${esc(name)}, ${esc(reach)}</span></span><span class="link">Alterar</span></summary><div class="form">
       ${B.move ? '' : field('name', 'Nome', { value: name, attrs: 'autocomplete="name" maxlength="120"' })}
-      ${field('phone', 'WhatsApp', { type: 'tel', value: phone, optional: !(S.me.guest && !S.me.email), attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"', hint: 'Por ele a equipe avisa você se precisar desmarcar ou remarcar, ou se houver um imprevisto.' })}
+      ${field('phone', 'WhatsApp', { type: 'tel', value: phone, optional: !must && !(S.me.guest && !S.me.email), attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"', hint: 'Por ele a equipe avisa você se precisar desmarcar ou remarcar, ou se houver um imprevisto.' })}
       ${B.move ? '' : field('notes', 'Observação', { value: f.notes, optional: true, attrs: 'maxlength="1000"' })}</div></details>
       ${B.move || S.me.consent !== 'unknown' ? '' : `<div data-consent ${phone ? '' : 'hidden'}>${checkbox('consent', 'Aceito receber avisos pelo WhatsApp', f.consent, { hint: 'Você muda isso quando quiser, no perfil.' })}</div>`}
     </form>
@@ -231,8 +231,9 @@ async function confirm(form) {
   const bad = {};
   if (form.name && typeof form.name === 'object' && form.elements.name?.value.trim().length < 2) bad.name = 'Informe seu nome';
   const typed = form.phone.value.trim();
-  if (!typed && S.me.guest && !S.me.email) bad.phone = 'Informe um WhatsApp para contato';
-  if (typed && typed.replace(/\D/g, '').length < 10) bad.phone = 'Confira o número com DDD ou deixe em branco';
+  if (!typed && !B.move && S.cat.settings.requirePhone) bad.phone = 'Informe seu WhatsApp, com DDD';
+  else if (!typed && S.me.guest && !S.me.email) bad.phone = 'Informe um WhatsApp para contato';
+  if (typed && typed.replace(/\D/g, '').length < 10) bad.phone = S.cat.settings.requirePhone ? 'Confira o número, com DDD' : 'Confira o número com DDD ou deixe em branco';
   if (Object.keys(bad).length) { $('details', form).open = true; throw invalid(bad); }
   const el = form.elements, body = { holdId: B.hold.holdId, phone: typed, ...(B.items.length && !B.move ? { items: orderBody(B.items) } : {}) };
   if (el.name) body.name = el.name.value;

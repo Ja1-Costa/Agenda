@@ -5,7 +5,7 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { audit } from './audit.js';
 import { publicMe } from './auth.js';
 import { config } from './config.js';
-import { db, EST, getPro, sha256, token, tx, uid } from './db.js';
+import { db, EST, getPro, getSettings, sha256, token, tx, uid } from './db.js';
 import { HttpError } from './http-error.js';
 import { requirePerm } from './permissions.js';
 import { formatPhone, normalizePhone } from './phone.js';
@@ -178,9 +178,10 @@ export function siteGuest(req, res, body) {
   limit(`conta:${clientIp(req)}`, 20, 60 * 60_000);
   const contact = () => (x) => {
     const s = typeof x === 'string' ? x.trim() : '';
-    if (!s) return { error: 'Informe um WhatsApp ou e-mail' };
-    if (s.includes('@')) return v.email()(s);
-    return s.length <= 30 && normalizePhone(s) ? { value: normalizePhone(s) } : { error: 'Confira o número, com DDD, ou use um e-mail' };
+    const only = getSettings(EST).requirePhone;
+    if (!s) return { error: only ? 'Informe seu WhatsApp' : 'Informe um WhatsApp ou e-mail' };
+    if (s.includes('@')) return only ? { error: 'Informe um WhatsApp, com DDD. Aqui o e-mail não basta' } : v.email()(s);
+    return s.length <= 30 && normalizePhone(s) ? { value: normalizePhone(s) } : { error: only ? 'Confira o número, com DDD' : 'Confira o número, com DDD, ou use um e-mail' };
   };
   const f = parse(body, { name: v.text(80, { min: 2, label: 'Nome' }), contact: contact() }, { required: ['name', 'contact'] }), id = uid('u_'), now = Date.now(), mail = f.contact.includes('@');
   tx(() => {

@@ -299,6 +299,8 @@ export async function confirmHold(user, body, ip = '') {
     } catch (err) { return { gone: err, hold }; }
     const { pro, svc } = pair;
 
+    // Exigência do estabelecimento. Remarcar não passa por aqui: quem já tem horário nunca fica preso a ele
+    if (!b && getSettings(EST).requirePhone && !('phone' in f ? f.phone : normalizePhone(user.phone))) throw new HttpError(400, 'Informe seu WhatsApp, com DDD', { code: 'validation', fields: { phone: 'Informe seu WhatsApp, com DDD' } });
     if (!b) try { checkBooking(user, { ip, phone: f.phone }); } catch (err) { return { gone: err, hold }; }
     if ('phone' in f) db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(formatPhone(f.phone) || null, user.id);
     const client = findOrCreateClient({ userId: user.id, name: f.name || user.name, phone: f.phone, email: mailOf(user), source: 'site', consent: f.consent === true && f.phone ? 'granted' : null, dropPhone: f.phone === null ? normalizePhone(user.phone) : null });
