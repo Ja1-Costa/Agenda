@@ -204,6 +204,18 @@ export const MIGRATIONS = [
   CREATE TABLE site_resets (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
 `,
   },
+  {
+    version: 10,
+    name: '1.2: pedido junto com o horário',
+    sql: `
+  ALTER TABLE products ADD COLUMN with_booking INTEGER NOT NULL DEFAULT 1;
+  -- Nome e preço ficam como foram combinados, mesmo que o produto mude depois
+  CREATE TABLE booking_items (
+    booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE, product_id TEXT NOT NULL,
+    name TEXT NOT NULL, price REAL NOT NULL, qty INTEGER NOT NULL CHECK (qty BETWEEN 1 AND 10), PRIMARY KEY (booking_id, product_id)
+  );
+`,
+  },
 ];
 
 function V4_SQL() {

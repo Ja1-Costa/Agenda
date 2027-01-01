@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { config } from './config.js';
 import { db, EST, getPro, getSettings, INSTANCE_ID, uid } from './db.js';
 import { broadcast } from './events.js';
+import { orderOf, orderText } from './orders.js';
 import { proUser } from './pro-user.js';
 import { needsReconcile, reconcileSoon } from './reconcile.js';
 import { checkConflict } from './alerts.js';
@@ -62,12 +63,13 @@ export function requeueFor(userId) {
 }
 
 function eventBody(b, forClient) {
+  const items = orderOf(b.id);
   const pro = getPro(EST, b.pro_id);
   const s = getSettings(EST);
   return {
     summary: forClient ? `${b.service_name} · ${s.name}` : `${b.service_name} · ${b.client_name}`,
     location: s.address ? `${s.address}${s.city ? `, ${s.city}` : ''}` : undefined,
-    description: [`Profissional: ${pro?.name || ''}`, !forClient && b.client_phone && `WhatsApp: ${b.client_phone}`, b.notes && `Observações: ${b.notes}`].filter(Boolean).join('\n'),
+    description: [`Profissional: ${pro?.name || ''}`, !forClient && b.client_phone && `WhatsApp: ${b.client_phone}`, items.length && `Pedido: ${orderText(items)}`, b.notes && `Observações: ${b.notes}`].filter(Boolean).join('\n'),
     start: { dateTime: new Date(b.start).toISOString(), timeZone: config.timezone },
     end: { dateTime: new Date(b.end).toISOString(), timeZone: config.timezone },
     reminders: { useDefault: false, overrides: (forClient ? [1440, 120] : [60]).map((minutes) => ({ method: 'popup', minutes })) },

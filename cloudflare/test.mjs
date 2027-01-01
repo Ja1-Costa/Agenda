@@ -128,7 +128,8 @@ test('sem conta: marca só com nome e contato, guarda na agenda do celular, para
   const ok = (r) => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; }, b = cf.browser(), owner = cf.browser(); ok(await owner.post('/api/staff/auth/login', { login: 'Ja1', password: 'senha do dono' }));
   ok(await b.post('/api/auth/guest', { name: 'Lia', contact: '11955554444' })); const { services, pros } = (await b.get('/api/catalog')).data, ids = [];
   const book = async () => { const s = ok(await b.get(`/api/availability?pro=${pros[0].id}&service=${services[0].id}`)).days[10].slots.find((x) => x.status === 'free').start, h = await b.post('/api/holds', { proId: pros[0].id, serviceId: services[0].id, start: s }); return h.status === 200 ? b.post('/api/bookings', { holdId: h.data.holdId }) : h; };
-  for (let i = 0; i < 3; i++) ids.push(ok(await book()).id); assert.equal((await book()).data.code, 'too_many');
+  const cafe = ok(await owner.post('/api/staff/products', { name: 'Cafezinho', price: 5 })).id; for (let i = 0; i < 3; i++) ids.push(ok(await book()).id);
+  assert.deepEqual(ok(await b.put(`/api/bookings/${ids[0]}/order`, { items: [{ id: cafe, qty: 2, price: 5 }] })).items, [{ id: cafe, name: 'Cafezinho', price: 5, qty: 2 }]); assert.equal((await book()).data.code, 'too_many');
   assert.match((await b.get(`/api/bookings/${ids[0]}/agenda.ics`)).buffer.toString(), /TRIGGER:-PT2H/); ok(await owner.post(`/api/staff/bookings/${ids[0]}/cancel`, { reason: 'Imprevisto' }));
   assert.equal(ok(await b.get('/api/bookings')).bookings.find((x) => x.id === ids[0]).reason, 'Imprevisto'); ok(await b.del('/api/me')); assert.equal((await b.get('/api/bookings')).status, 401);
 });

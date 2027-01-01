@@ -17,6 +17,7 @@ import { bookingIcs } from './ics.js';
 import { limit } from './ratelimit.js';
 import { whyNot } from './schedule.js';
 import { kick, scheduleDelete, scheduleUpsert, retryNow } from './sync.js';
+import { orderOf, orderRule, saveOrder } from './orders.js';
 import { alerts, syncStatus } from './alerts.js';
 import { proUser } from './pro-user.js';
 import { addDays, atMinutes, dayKey, fromMin, MIN, overlaps, parseDay, startOfDay, toMin, UNIT_MS, unitsOf } from './time.js';
@@ -258,7 +259,7 @@ const resolveRef = (ref) => (ref ? db.prepare('SELECT * FROM tracking_links WHER
  * Idempotente: repetir a mesma confirmação devolve o mesmo agendamento, sem criar outro.
  */
 export async function confirmHold(user, body, ip = '') {
-  const f = parse(body, { holdId: v.id(), name: v.text(120, { min: 2, label: 'Nome' }), phone: optionalPhone(), notes: v.text(1000), consent: v.bool() }, { required: ['holdId'] });
+  const f = parse(body, { holdId: v.id(), name: v.text(120, { min: 2, label: 'Nome' }), phone: optionalPhone(), notes: v.text(1000), consent: v.bool(), items: orderRule() }, { required: ['holdId'] });
   // Visitante não tem conta: sem um contato, ninguém conseguiria falar com ele
   if (user.guest && !('phone' in f)) f.phone = normalizePhone(user.phone);
   if (user.guest && !f.phone && !user.contact_email) throw new HttpError(400, 'Informe um WhatsApp para contato', { code: 'validation', fields: { phone: 'Informe um WhatsApp para contato' } });
@@ -330,6 +331,7 @@ export async function confirmHold(user, body, ip = '') {
       if (link.client_id === client.id) db.prepare("UPDATE crm_interactions SET status = 'booked', booking_id = ?, contacted_at = COALESCE(contacted_at, opened_at, ?), updated_at = ? WHERE id = ? AND status <> 'do_not_contact'").run(id, now, now, link.interaction_id);
     }
     db.prepare("UPDATE waitlist SET status = 'booked' WHERE client_id = ? AND status = 'active' AND service_id = ?").run(client.id, svc.id);
+    if (f.items?.length) saveOrder(id, f.items); // produto que mudou desfaz tudo, e a reserva continua valendo
     scheduleUpsert({ id, pro_id: pro.id, client_id: user.id });
     return { id, proId: pro.id };
   });
@@ -388,7 +390,7 @@ export function staffAlerts(ctx) {
 export function toPublicBooking(b, full) {
   const out = {
     id: b.id, proId: b.pro_id, serviceId: b.service_id, serviceName: b.service_name, start: b.start, end: b.end,
-    price: b.price, status: b.status, inGoogle: Boolean(b.gcal_client_event),
+    price: b.price, status: b.status, inGoogle: Boolean(b.gcal_client_event), items: orderOf(b.id),
   };
   if (full) Object.assign(out, {
     clientName: b.client_name, clientPhone: b.client_phone, customerId: b.customer_id, 
@@ -439,6 +441,22 @@ export function blockClient(ctx, id, body) {
   const cancelled = list.filter((b) => cancelQuietly(b, ctx.user.id)).length;
   audit(ctx, f.blocked ? 'client.blocked' : 'client.unblocked', id, { cancelled });
   return { ok: true, cancelled };
+}
+/** Muda o pedido de um horário já marcado: o cliente, dentro do prazo de alteração; a equipe, enquanto não for cancelado. */
+function changeOrder(b, body) {
+  const f = parse(body, { items: orderRule() }, { required: ['items'] });
+  tx(() => { saveOrder(b.id, f.items); if (b.status === 'confirmed') scheduleUpsert(b); });
+  broadcast({ type: 'bookings' });
+  kick();
+  return { ok: true, items: orderOf(b.id) };
+}
+export const ownOrder = (user, id, body) => changeOrder(ownBookingForChange(user, id), body);
+export function staffOrder(ctx, id, body) {
+  const b = staffBooking(ctx, id);
+  if (b.status === 'cancelled') throw new HttpError(400, 'Este atendimento foi cancelado');
+  const r = changeOrder(b, body);
+  audit(ctx, 'booking.order', b.id);
+  return r;
 }
 export function cancelOwnBooking(user, id) { doCancel(ownBookingForChange(user, id), user.id); return { ok: true }; }
 

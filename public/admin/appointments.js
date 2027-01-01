@@ -1,6 +1,7 @@
 // Peças de atendimento usadas em várias telas: linha da lista, detalhe e bloqueio de horário.
-import { date, dayOf, duration, esc, first, instant, priceLabel, timeOf, todayKey, waUrl } from '../shared/core.js';
+import { date, dayOf, duration, esc, first, instant, money, priceLabel, timeOf, todayKey, waUrl } from '../shared/core.js';
 import { icon } from '../shared/icons.js';
+import { bindOrder, menuFor, orderBody, orderPicker, orderTag, orderText, orderTotal } from '../shared/order.js';
 import { $, ask, busy, fail, field, invalid, onSubmit, sheet, toast } from '../shared/ui.js';
 import { api, proOf, T } from './session.js';
 
@@ -12,7 +13,7 @@ export const mark = (b) => (b.status === 'confirmed' ? (b.end < Date.now() ? ['l
 
 export const row = (b, { showPro = false, showDay = false } = {}) => `<button class="row appt ${mark(b)[0]} ${b.end < Date.now() ? 'past' : ''}" data-appt="${esc(b.id)}">
   <span class="at">${timeOf(b.start)}<small>${showDay ? date.short(dayOf(b.start)) : timeOf(b.end)}</small></span>
-  <span class="slot"><span class="grow"><span class="title">${esc(b.clientName)}</span><span class="small soft">${esc(b.serviceName)}${showPro ? ` · ${esc(first(proOf(b.proId)?.name))}` : ''}</span></span>${b.status === 'confirmed' && b.end > Date.now() ? '' : statusTag(b)}</span></button>`;
+  <span class="slot"><span class="grow"><span class="title">${esc(b.clientName)}</span><span class="small soft">${esc(b.serviceName)}${showPro ? ` · ${esc(first(proOf(b.proId)?.name))}` : ''}</span>${b.status === 'cancelled' ? '' : orderTag(b.items)}</span>${b.status === 'confirmed' && b.end > Date.now() ? '' : statusTag(b)}</span></button>`;
 
 export const setStatus = (b, status) => api(`bookings/${b.id}`, { method: 'PATCH', body: { status } });
 export const greet = (b) => waUrl(b.clientPhone, `Olá, ${first(b.clientName)}! Aqui é da ${T.cat.settings.name}.`);
@@ -30,11 +31,12 @@ export function detail(b, { onChange, extra = {} }) {
   const kv = (l, v) => (v ? `<div><dt>${l}</dt><dd>${v}</dd></div>` : '');
   const s = sheet({
     title: b.clientName, sub: `${esc(b.serviceName)} · ${statusTag(b)}`,
-    body: `<dl class="kv">${kv('Quando', `${date.near(day)}, ${timeOf(b.start)} às ${timeOf(b.end)}`)}${kv('Duração', duration((b.end - b.start) / 60000))}${kv('Profissional', esc(p?.name))}${kv('Valor', priceLabel(b.price))}${kv('WhatsApp', esc(b.clientPhone))}${kv('Marcado por', { site: 'Cliente, pelo aplicativo', telefone: 'Telefone', presencial: 'No local', painel: 'Equipe' }[b.channel])}</dl>
+    body: `<dl class="kv">${kv('Quando', `${date.near(day)}, ${timeOf(b.start)} às ${timeOf(b.end)}`)}${kv('Duração', duration((b.end - b.start) / 60000))}${kv('Profissional', esc(p?.name))}${kv('Valor', priceLabel(b.price))}${b.items?.length ? kv('Pedido', `${esc(orderText(b.items))}${orderTotal(b.items) ? `, ${money(orderTotal(b.items))}` : ''}`) : ''}${kv('WhatsApp', esc(b.clientPhone))}${kv('Marcado por', { site: 'Cliente, pelo aplicativo', telefone: 'Telefone', presencial: 'No local', painel: 'Equipe' }[b.channel])}</dl>
       ${b.notes ? `<div class="notice plain">${icon('note')}<span>${esc(b.notes)}</span></div>` : ''}<div id="sync" hidden></div>
       <div class="actions">${mainActions(b)}${b.clientPhone && b.status === 'confirmed' ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(greet(b))}">${icon('whatsapp')} WhatsApp</a>` : ''}
       ${extra.remind && b.status === 'confirmed' && b.start > Date.now() && b.customerId ? `<button class="btn" data-x="remind">${icon('bell')} Lembrar horário</button>` : ''}
       ${extra.reschedule && b.status === 'confirmed' ? `<button class="btn" data-x="reschedule">${icon('move')} Remarcar</button>` : ''}
+      ${b.status !== 'cancelled' && (b.items?.length || T.cat.orderMenu.length) ? `<button class="btn" data-order>${icon('box')} ${b.items?.length ? 'Alterar pedido' : 'Adicionar pedido'}</button>` : ''}
       ${b.status === 'completed' || b.status === 'no_show' ? '<button class="btn" data-do="confirmed">Desfazer baixa</button>' : ''}</div>
       <div class="between">${extra.client && b.customerId ? `<a class="link" href="#/clientes/${esc(b.customerId)}">Ver cliente</a>` : '<span></span>'}${b.status === 'confirmed' ? `<button class="btn quiet danger" data-x="cancel">${icon('x')} Cancelar atendimento</button>` : ''}</div>`,
   });
@@ -42,8 +44,16 @@ export function detail(b, { onChange, extra = {} }) {
   s.el.addEventListener('click', (e) => {
     const d = e.target.closest('[data-do]'), x = e.target.closest('[data-x]');
     if (d) busy(d, async () => { try { await setStatus(b, d.dataset.do); s.close(true); toast({ completed: 'Atendimento concluído.', no_show: 'Falta registrada.', confirmed: 'Baixa desfeita.' }[d.dataset.do]); onChange(); } catch (err) { fail(err); } });
+    if (e.target.closest('[data-order]')) { s.close(true); editOrder(b, onChange); }
     if (x?.dataset.x === 'cancel') { s.close(true); cancel(b, onChange); } else if (x) extra[x.dataset.x](b, s);
   });
+}
+
+function editOrder(b, onChange) {
+  const menu = menuFor(T.cat.orderMenu, b.items); let items = b.items || [];
+  const s = sheet({ title: `Pedido de ${first(b.clientName)}`, sub: 'Pago no local. Não entra no faturamento nem na comissão.', form: true, body: orderPicker(menu, items), foot: '<button class="btn primary" type="submit">Salvar pedido</button>' });
+  bindOrder($('.order-list', s.el), menu, items, (x) => { items = x; });
+  onSubmit(s.el, async () => { await api(`bookings/${b.id}/order`, { method: 'PUT', body: { items: orderBody(items) } }); s.close(true); toast('Pedido salvo.'); onChange(); });
 }
 
 /** Google Agenda do profissional e do cliente, quando conectaram. Problema mostra a próxima tentativa e um "tentar agora". */

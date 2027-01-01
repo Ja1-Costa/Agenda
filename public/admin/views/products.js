@@ -3,7 +3,7 @@ import { bindCategory, categoryError, categoryField, saveCategory } from '../cat
 import { esc, money } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
 import { $, bindPhotos, empty, field, invalid, loading, onSubmit, parseMoney, photoField, sheet, toast, toggle } from '../../shared/ui.js';
-import { api } from '../session.js';
+import { api, loadCatalog } from '../session.js';
 
 const L = { q: '', cat: '', off: false };
 let D = null;
@@ -32,7 +32,7 @@ function form(x) {
     title: x ? 'Editar produto' : 'Novo produto', size: 'full', form: true,
     body: `${photoField('photo', 'Foto', { name: x?.name || 'P', photo: x?.photo }, { shape: 'sq' })}${field('name', 'Nome', { value: x?.name, attrs: 'maxlength="80" autocomplete="off"' })}
       <div class="cols" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr))">${field('price', 'Preço', { type: 'money', value: x ? x.price : '', attrs: 'placeholder="0,00"' })}${categoryField(D.categories, { value: x?.categoryId || L.cat, none: 'Sem categoria' })}</div>
-      ${field('description', 'Descrição', { type: 'textarea', value: x?.description, optional: true, attrs: 'maxlength="400"' })}${x ? toggle('active', 'Ativo', x.active, 'Inativo some do site.') : ''}`,
+      ${field('description', 'Descrição', { type: 'textarea', value: x?.description, optional: true, attrs: 'maxlength="400"' })}${toggle('withBooking', 'Pode ser pedido com o horário', x ? x.withBooking : true, 'O cliente escolhe ao confirmar, e a equipe vê na agenda.')}${x ? toggle('active', 'Ativo', x.active, 'Inativo some do site.') : ''}`,
     foot: '<button class="btn primary" type="submit">Salvar</button>',
   });
   bindPhotos(s.el, 'photo', { max: 1000 });
@@ -44,7 +44,7 @@ function form(x) {
     if (categoryError(f)) bad.category = categoryError(f);
     if (Object.keys(bad).length) throw invalid(bad);
     const categoryId = await saveCategory(f, 'product');
-    await api(x ? `products/${x.id}` : 'products', { method: x ? 'PATCH' : 'POST', body: { name: f.name.value, price, categoryId, description: f.description.value, photo: f.photo.value || null, ...(x ? { active: f.active.checked } : {}) } });
-    s.close(true); toast('Produto salvo.'); await load();
+    await api(x ? `products/${x.id}` : 'products', { method: x ? 'PATCH' : 'POST', body: { name: f.name.value, price, categoryId, description: f.description.value, photo: f.photo.value || null, withBooking: f.withBooking.checked, ...(x ? { active: f.active.checked } : {}) } });
+    s.close(true); toast('Produto salvo.'); await loadCatalog(); await load();
   });
 }

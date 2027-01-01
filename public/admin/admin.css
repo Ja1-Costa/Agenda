@@ -168,3 +168,6 @@ body > .bare { min-height: 100dvh; justify-items: center; }
   .by-hour { font-size: 13px; } .by-hour th { font-size: 13px; } .by-hour th, .by-hour td { padding-left: var(--s2); } .by-hour thead th { padding-bottom: 4px; } .by-hour, .by-hour thead, .by-hour tbody, .by-hour tfoot { display: block; } .by-hour tr { display: grid; grid-template-columns: 40px minmax(0, 1fr) minmax(0, 1fr) 48px; align-items: center; border-bottom: 1px solid var(--line); } .by-hour tfoot tr { border: 0; } .by-hour th, .by-hour td { display: block; height: auto; padding-block: 6px; border: 0; } .by-hour .bar { display: none; } .by-hour tbody .bar { display: flex; grid-row: 2; grid-column: 1 / -1; width: auto; padding: 0 0 8px; } .by-hour i { height: 8px; }
   .heat tr > :first-child { width: 36px; } .heat th, .heat td { font-size: 11px; } .heat tfoot th { letter-spacing: -.02em; }
 }
+/* Pedido: em horário curto, ao lado do nome; na semana, quebra a linha em vez de cortar */
+.ev b .order { margin: 0 0 0 6px; font-size: 12px; vertical-align: top; } .ev b .order .ico { width: 13px; height: 13px; }
+.wev .order, .wev .order span { white-space: normal; overflow: visible; }

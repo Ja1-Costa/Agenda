@@ -107,7 +107,7 @@ export function saveService(ctx, id, body) {
 }
 
 /* ───────────── Produtos (vitrine; sem estoque) ───────────── */
-const product = (r) => ({ id: r.id, name: r.name, description: r.description, categoryId: r.category_id, photo: r.photo, price: r.price, active: !!r.active });
+const product = (r) => ({ id: r.id, name: r.name, description: r.description, categoryId: r.category_id, photo: r.photo, price: r.price, active: !!r.active, withBooking: !!r.with_booking });
 export const publicProducts = () => {
   const off = new Set(getCategories(EST, 'product').filter((c) => !c.active).map((c) => c.id));
   return db.prepare('SELECT * FROM products WHERE establishment_id = ? AND active = 1 ORDER BY sort, name').all(EST).map(product).filter((p) => !off.has(p.categoryId));
@@ -118,7 +118,7 @@ export function listProducts(ctx) {
 }
 export function saveProduct(ctx, id, body) {
   requirePerm(ctx, 'catalog.manage');
-  const f = parse(body, { name: v.text(80, { min: 2, label: 'Nome' }), description: v.text(400), categoryId: v.nullable(v.id()), photo: image(), price, active: v.bool() }, { required: id ? [] : ['name', 'price'] });
+  const f = parse(body, { name: v.text(80, { min: 2, label: 'Nome' }), description: v.text(400), categoryId: v.nullable(v.id()), photo: image(), price, active: v.bool(), withBooking: v.bool() }, { required: id ? [] : ['name', 'price'] });
   if (id) mustExist('products', id, 'Produto não encontrado');
   if (f.categoryId && !getCategories(EST, 'product').some((c) => c.id === f.categoryId)) throw fieldError('categoryId', 'Escolha uma categoria');
   const created = !id;
@@ -129,6 +129,7 @@ export function saveProduct(ctx, id, body) {
   const map = { name: 'name', description: 'description', categoryId: 'category_id', photo: 'photo', price: 'price' };
   const patch = Object.fromEntries(Object.entries(map).filter(([k]) => k in f).map(([k, col]) => [col, f[k]]));
   if ('active' in f) patch.active = f.active ? 1 : 0;
+  if ('withBooking' in f) patch.with_booking = f.withBooking ? 1 : 0;
   setRow('products', id, patch);
   audit(ctx, created ? 'product.created' : 'product.updated', id, { fields: Object.keys(f) });
   changed();

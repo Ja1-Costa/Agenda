@@ -1,15 +1,16 @@
 // Agendamento em 4 etapas: serviço → profissional → data e hora → confirmação.
 // O login só é pedido na confirmação. Ao continuar, o servidor trava o horário por alguns minutos.
-import { api, date, dayOf, debounce, duration, esc, first, maskPhone, priceLabel, timeOf, toMin } from '../../shared/core.js';
+import { api, date, dayOf, debounce, duration, esc, first, maskPhone, money, priceLabel, timeOf, toMin } from '../../shared/core.js';
 import { googleLogo, icon } from '../../shared/icons.js';
+import { bindOrder, orderBody, orderPicker, orderTag, orderTotal } from '../../shared/order.js';
 import { $, $$, avatar, busy, checkbox, closeSheet, empty, fail, failed, field, go, invalid, loading, onSubmit, seg, onSeg, sheet, toast } from '../../shared/ui.js';
 import { hooks, loadCatalog, pro, S, service, store } from '../state.js';
 import { jump, serviceMenu } from './home.js';
 
-const blank = () => ({ step: 1, serviceId: null, proId: null, day: null, start: null, move: null, avail: null, hold: null, done: null, form: null });
+const blank = () => ({ step: 1, serviceId: null, proId: null, day: null, start: null, move: null, avail: null, hold: null, done: null, form: null, items: [] });
 let B = blank();
 let view = null, timer = null, loaded = false;
-const save = () => store.set('draft', { serviceId: B.serviceId, proId: B.proId, day: B.day, start: B.start, move: B.move, step: B.step, hold: B.hold, user: S.me?.id || null });
+const save = () => store.set('draft', { serviceId: B.serviceId, proId: B.proId, day: B.day, start: B.start, move: B.move, step: B.step, hold: B.hold, items: B.items, user: S.me?.id || null });
 
 export const reset = () => { clearInterval(timer); const keep = !B.hold && !B.move && !B.done ? { serviceId: B.serviceId, proId: B.proId, day: B.day, start: B.start, step: Math.min(B.step, 3) } : {}; B = { ...blank(), ...keep }; loaded = true; if (B.serviceId) save(); else store.del('draft'); };
 export const confirming = () => Boolean(B.hold);
@@ -69,7 +70,7 @@ export function render(el, param) {
 function restore() {
   const d = store.get('draft');
   if (!d?.serviceId || (d.user && d.user !== S.me?.id)) return; // rascunho de outra conta não é aproveitado
-  B = { ...blank(), serviceId: d.serviceId, proId: d.proId, day: d.day, start: d.start, move: d.user ? d.move : null, step: Math.min(d.step, 3) };
+  B = { ...blank(), serviceId: d.serviceId, proId: d.proId, day: d.day, start: d.start, move: d.user ? d.move : null, step: Math.min(d.step, 3), items: Array.isArray(d.items) ? d.items : [] };
   if (d.hold?.expiresAt > Date.now() + 5000 && S.me) { B.hold = d.hold; B.step = 4; }
 }
 const prosOf = (id) => S.cat.pros.filter((p) => p.services.includes(id));
@@ -188,6 +189,8 @@ async function take() {
 function stepConfirm(el) {
   const s = service(B.serviceId), h = B.hold, p = pro(h.proId), day = dayOf(h.start), f = B.form || {};
   const name = f.name ?? S.me.name, phone = f.phone ?? S.me.phone, reach = phone || (S.me.guest && S.me.email), known = !B.form && name && reach; // já conhecido: confirma com um toque
+  const menu = B.move ? [] : S.cat.products.filter((x) => x.withBooking);
+  B.items = B.items.map((i) => ({ ...i, ...menu.find((x) => x.id === i.id && x.price === i.price) })).filter((i) => menu.some((x) => x.id === i.id && x.price === i.price)); // rascunho antigo: só o que continua igual
   el.innerHTML = `<div class="stack narrow" style="margin-inline:0">
     <div class="countdown" id="count" role="timer">${icon('timer')}<span>Reservado para você por</span><b></b></div>
     <div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${esc(s.name)}</p><p class="small soft">${timeOf(h.start)} às ${timeOf(h.end)}${p ? ` · ${esc(p.name)}` : ''}</p><p class="small strong num">${priceLabel(h.price)}</p></div></div>
@@ -197,7 +200,9 @@ function stepConfirm(el) {
       ${field('phone', 'WhatsApp', { type: 'tel', value: phone, optional: !(S.me.guest && !S.me.email), attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"', hint: 'Só para a equipe falar com você sobre o horário.' })}
       ${B.move ? '' : field('notes', 'Observação', { value: f.notes, optional: true, attrs: 'maxlength="1000"' })}</div></details>
       ${B.move || S.me.consent !== 'unknown' ? '' : `<div data-consent ${phone ? '' : 'hidden'}>${checkbox('consent', 'Aceito receber avisos pelo WhatsApp', f.consent, { hint: 'Você muda isso quando quiser, no perfil.' })}</div>`}
-    </form></div>`;
+    </form>
+    ${menu.length ? `<section class="card pad stack tight" id="order"><h2>Quer algo para quando chegar? <span class="muted small">(opcional)</span></h2>${orderPicker(menu, B.items)}<p class="small soft" role="status" id="order-sum">${orderSum()}</p></section>` : ''}</div>`;
+  if (menu.length) bindOrder($('.order-list', el), menu, B.items, (x) => { B.items = x; save(); $('#order-sum').textContent = orderSum(); });
   const form = $('#confirm', el);
   form.phone.addEventListener('input', () => { form.phone.value = maskPhone(form.phone.value); const c = $('[data-consent]', form); if (c) c.hidden = !form.phone.value; });
   form.addEventListener('input', () => { B.form = Object.fromEntries(['name', 'phone', 'notes'].filter((k) => form[k]).map((k) => [k, form[k].value])); if (form.consent) B.form.consent = form.consent.checked; });
@@ -205,6 +210,7 @@ function stepConfirm(el) {
   tick();
   timer = setInterval(tick, 1000);
 }
+const orderSum = () => (B.items.length ? `Serviço ${priceLabel(B.hold.price)} + pedido ${money(orderTotal(B.items))} = ${money(B.hold.price + orderTotal(B.items))}. Você paga no local.` : 'A equipe recebe o pedido junto com o horário. Você paga no local.');
 function tick() {
   const box = $('#count');
   if (!box || !B.hold) return clearInterval(timer);
@@ -225,7 +231,7 @@ async function confirm(form) {
   if (!typed && S.me.guest && !S.me.email) bad.phone = 'Informe um WhatsApp para contato';
   if (typed && typed.replace(/\D/g, '').length < 10) bad.phone = 'Confira o número com DDD ou deixe em branco';
   if (Object.keys(bad).length) { $('details', form).open = true; throw invalid(bad); }
-  const el = form.elements, body = { holdId: B.hold.holdId, phone: typed };
+  const el = form.elements, body = { holdId: B.hold.holdId, phone: typed, ...(B.items.length && !B.move ? { items: orderBody(B.items) } : {}) };
   if (el.name) body.name = el.name.value;
   if (el.notes) body.notes = el.notes.value;
   if (el.consent) body.consent = Boolean(typed) && el.consent.checked;
@@ -233,6 +239,7 @@ async function confirm(form) {
   try { b = await send(body); } catch (err) {
     if (err.fields && Object.keys(err.fields).length) { $('details', form).open = true; throw err; }
     if (err.code === 'moved') { B = blank(); store.del('draft'); go('horarios'); throw err; }
+    if (err.code === 'order_changed') { await loadCatalog().catch(() => {}); save(); draw(); throw err; } // o horário continua reservado
     if (['hold_expired', 'unavailable', 'slot_taken'].includes(err.code)) {
       if (err.code === 'unavailable') await loadCatalog().catch(() => {});
       // Serviço ou profissional saiu do ar: recomeça de onde ainda faz sentido
@@ -263,7 +270,7 @@ function done() {
   const b = B.done, day = dayOf(b.start), p = pro(b.proId), st = S.cat.settings, iso = (ms) => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, '');
   const gcal = `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: `${b.serviceName} · ${st.name}`, dates: `${iso(b.start)}/${iso(b.end)}`, location: [st.address, st.city].filter(Boolean).join(', ') })}`;
   view.innerHTML = `<div class="stack narrow" style="gap:var(--s5)"><div class="stack tight"><span class="done-mark">${icon('check')}</span><h1>${b.moved ? 'Horário remarcado' : 'Horário confirmado'}</h1><p class="soft">Esperamos você, ${esc(first(b.clientName))}.</p></div>
-    <div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${date.long(day)}, ${timeOf(b.start)}</p><p class="small soft">${esc(b.serviceName)}${p ? ` com ${esc(p.name)}` : ''}</p><p class="small strong">${priceLabel(b.price)}</p></div></div>
+    <div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${date.long(day)}, ${timeOf(b.start)}</p><p class="small soft">${esc(b.serviceName)}${p ? ` com ${esc(p.name)}` : ''}</p><p class="small strong">${priceLabel(b.price)}</p>${orderTag(b.items)}</div></div>
     ${S.me.calendar.status === 'linked' ? `<p class="small soft">${icon('calendar')} O horário vai aparecer no seu Google Agenda, com aviso no celular.</p>` : `<section class="card pad stack" id="remind"><div class="stack tight"><h2>${icon('bell')} Para não esquecer</h2>
       <p class="small soft">${S.me.calendar.available ? 'Conecte o Google Agenda: seus horários entram sozinhos, mudam se você remarcar, e o celular avisa um dia e duas horas antes. É opcional.' : 'Guarde na agenda do celular: ele avisa um dia e duas horas antes.'}</p></div>
       ${S.me.calendar.available ? `<button class="btn block" data-connect>${googleLogo} Conectar Google Agenda</button><p class="small muted">Ou guarde só este horário:</p>` : ''}

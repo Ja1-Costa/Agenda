@@ -85,6 +85,7 @@ S('POST', 'bookings', ({ req, user, body }) => booking.confirmHold(user, body, c
 S('GET', 'bookings', ({ user }) => ({ bookings: booking.myBookings(user) }), true);
 S('DELETE', 'bookings/:id', ({ user, params }) => booking.cancelOwnBooking(user, params.id), true);
 S('GET', 'bookings/:id/agenda.ics', ({ res, user, params }) => { const ics = booking.ownIcs(user, params.id); res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'attachment; filename="horario.ics"', 'Cache-Control': 'no-store', ...SECURITY }).end(ics); }, true);
+S('PUT', 'bookings/:id/order', ({ user, params, body }) => booking.ownOrder(user, params.id, body), true);
 S('POST', 'auth/guest', ({ req, res, body }) => local.siteGuest(req, res, body));
 S('POST', 'auth/reset', ({ req, res, body }) => local.siteReset(req, res, body));
 S('DELETE', 'me', ({ req, res, user }) => eraseOwn(req, res, user), true);
@@ -109,7 +110,7 @@ T('POST', 'sessions/revoke-others', ({ ctx }) => staff.revokeOtherSessions(ctx))
 T('POST', 'calendar/connect', ({ req, res, ctx, body }) => ({ url: oauth.begin(req, res, { purpose: 'calendar', area: 'staff', user: ctx.user, next: body.next }) }));
 T('POST', 'calendar/disconnect', async ({ ctx }) => { await disconnectCalendar(ctx.user); return { ok: true }; });
 T('GET', 'stream', ({ req, res }) => { stream(req, res, 'staff', () => { try { staff.staffContext(req); return true; } catch { return false; } }); });
-T('GET', 'catalog', ({ ctx }) => ({ ...catalog.staffCatalog(ctx), timezone: config.timezone, siteUrl: config.publicOrigin, localLogin: config.localLogin }));
+T('GET', 'catalog', ({ ctx }) => ({ ...catalog.staffCatalog(ctx), orderMenu: catalog.publicProducts().filter((p) => p.withBooking).map(({ id, name, price }) => ({ id, name, price })), timezone: config.timezone, siteUrl: config.publicOrigin, localLogin: config.localLogin }));
 
 T('GET', 'dashboard', ({ ctx }) => ({ ...stats.dashboard(ctx), setup: setupStatus(ctx), calendarBroken: brokenCalendars(ctx), backup: backupNotice(ctx), copy: exportNotice(ctx), restored: restoreNotice(ctx) }));
 T('GET', 'backup', ({ ctx }) => backupStatus(ctx));
@@ -138,6 +139,7 @@ T('POST', 'bookings/:id/sync', ({ ctx, params }) => booking.staffSync(ctx, param
 T('GET', 'alerts', ({ ctx }) => booking.staffAlerts(ctx));
 T('POST', 'alerts/ack', ({ ctx, body }) => alerts.acknowledge(ctx, body));
 T('POST', 'bookings/:id/reschedule', ({ ctx, params, body }) => booking.staffReschedule(ctx, params.id, body));
+T('PUT', 'bookings/:id/order', ({ ctx, params, body }) => booking.staffOrder(ctx, params.id, body));
 T('POST', 'bookings/:id/cancel', ({ ctx, params, body }) => booking.staffCancel(ctx, params.id, body));
 T('POST', 'blocks', ({ ctx, body }) => booking.staffCreateBlock(ctx, body));
 T('DELETE', 'blocks/:id', ({ ctx, params }) => booking.staffDeleteBlock(ctx, params.id));

@@ -34,6 +34,7 @@ Para **apresentar com dados fictícios**, sem Google e sem senha, rode `npm run 
 | [Regras do CRM](docs/CRM.md) | Retorno, carência, contatos |
 | [Financeiro por horário](docs/FINANCEIRO-HORARIOS.md) | Fórmulas do faturamento e da ocupação por faixa |
 | [Proteção e dados do cliente](docs/PROTECAO.md) | Entrada sem senha, limites contra abuso, cancelamento e exclusão de dados |
+| [Pedidos](docs/PEDIDOS.md) | Produtos pedidos junto com o horário |
 | [Backup em planilha](docs/BACKUP-PLANILHA.md) | Baixar ou programar a cópia dos dados do estabelecimento |
 | [Cloudflare](cloudflare/README.md) | Rodar no Workers, com login por senha |
 | [Design System](docs/DESIGN.md) | Marca, cores, tipos e regras de uso |

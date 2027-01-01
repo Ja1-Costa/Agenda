@@ -67,7 +67,7 @@ test('produto: criar com foto, editar, esconder pela categoria e desativar', asy
   const photo = ok(await owner.post('/api/staff/media', png(10, 10))).id;
   const id = ok(await owner.post('/api/staff/products', { name: 'Item novo', description: 'Brilho leve', categoryId: 'itens', price: 39.9, photo })).id;
   const shown = (await catalog()).products.find((p) => p.id === id);
-  assert.deepEqual(shown, { id, name: 'Item novo', description: 'Brilho leve', categoryId: 'itens', photo, price: 39.9, active: true });
+  assert.deepEqual(shown, { id, name: 'Item novo', description: 'Brilho leve', categoryId: 'itens', photo, price: 39.9, active: true, withBooking: true });
   assert.equal((await owner.post('/api/staff/products', { name: 'Foto falsa', price: 1, photo: 'm_naoexiste' })).status, 400);
   ok(await owner.patch('/api/staff/categories/itens', { active: false }));
   assert.ok(!(await catalog()).products.some((p) => p.id === id));

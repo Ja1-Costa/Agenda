@@ -1,6 +1,7 @@
 // Colaborador sem acesso à agenda geral: o próprio dia, o próprio histórico e as próprias comissões.
 import { addMonths, date, dayOf, esc, first, money, plural, priceLabel, timeOf, todayKey } from '../../shared/core.js';
 import { icon } from '../../shared/icons.js';
+import { orderTag } from '../../shared/order.js';
 import { $, busy, empty, fail, loading, toast } from '../../shared/ui.js';
 import { detail, greet, mainActions, row, setStatus } from '../appointments.js';
 import { api } from '../session.js';
@@ -22,6 +23,7 @@ export const today = {
     box.innerHTML = `<div class="page">
       ${n ? `<article class="card pad stack next-up"><div class="between"><span class="small strong">${live ? 'Em atendimento' : 'Próximo atendimento'}</span><span class="small muted">${date.near(dayOf(n.start))}</span></div>
         <div class="who"><b class="num">${timeOf(n.start)}</b><div class="grow"><p class="strong">${esc(n.clientName)}</p><p class="small soft">${esc(n.serviceName)} · até ${timeOf(n.end)} · ${priceLabel(n.price)}</p></div></div>
+        ${orderTag(n.items)}
         ${n.notes ? `<p class="small soft">${icon('note')} ${esc(n.notes)}</p>` : ''}
         <div class="actions" data-next>${mainActions(n)}${n.clientPhone && n.status === 'confirmed' ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(greet(n))}">${icon('whatsapp')} WhatsApp</a>` : ''}<button class="btn" data-appt="${esc(n.id)}">Detalhes</button></div></article>` : `<div class="card">${empty('calendar', 'Nenhum atendimento marcado.')}</div>`}
       ${d.pending.length ? `<section><h2>Falta dar baixa</h2><ul class="card">${d.pending.map((b) => `<li class="row"><span class="grow"><span class="title">${esc(b.clientName)}</span><span class="small soft">${date.near(dayOf(b.start))}, ${timeOf(b.start)} · ${esc(b.serviceName)}</span></span><button class="btn" data-close-appt="${esc(b.id)}">Concluir</button><button class="icon-btn" data-appt="${esc(b.id)}" aria-label="Outras opções">${icon('more')}</button></li>`).join('')}</ul></section>` : ''}
