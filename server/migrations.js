@@ -216,6 +216,15 @@ export const MIGRATIONS = [
   );
 `,
   },
+  {
+    version: 11,
+    name: '1.2: visitas da mesma pessoa em um cadastro só',
+    sql: `
+  -- Cadastro a que este acesso pertence, na visão da equipe. Não dá a quem digitou o contato nenhum poder sobre o cadastro
+  ALTER TABLE users ADD COLUMN linked_client TEXT;
+  CREATE INDEX users_linked ON users (linked_client) WHERE linked_client IS NOT NULL;
+`,
+  },
 ];
 
 function V4_SQL() {

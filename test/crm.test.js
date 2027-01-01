@@ -201,14 +201,14 @@ test('cadastro sem duplicidade: o mesmo telefone em outra grafia é o mesmo clie
   for (const bad of [{ name: '' }, { name: null }, { phone: '123' }, { email: 'x' }, { consent: 'sim' }, { doNotContact: 'x' }]) assert.equal((await rec.patch(`/api/staff/clients/${a}`, bad)).status, 400, JSON.stringify(bad));
 });
 
-test('reserva do site com telefone já cadastrado: ninguém é associado sozinho; a gestão junta e nada se perde', async () => {
-  const tel = phone(), id = await newClient({ name: 'Conhecido da Casa', phone: tel }), b = await visitor(server, 'Conhecido');
+test('reserva do site com telefone já cadastrado: nome diferente não é associado sozinho; a gestão junta e nada se perde', async () => {
+  const tel = phone(), id = await newClient({ name: 'Conhecido da Casa', phone: tel }), b = await visitor(server, 'Zeca');
   visit(id, 40);
   const [start] = await laterSlots(b, 'rafael', 'manutencao', 6);
   const bk = await bookOnSite(b, 'rafael', 'manutencao', start, { phone: tel, consent: true });
-  assert.ok(!(await card(id)).history.some((h) => h.id === bk.id), 'telefone digitado não é prova de identidade');
+  assert.ok(!(await card(id)).history.some((h) => h.id === bk.id), 'com outro nome, o telefone igual não basta');
   const [dup] = (await card(id)).duplicates;
-  assert.deepEqual([dup.name, dup.hasAccount, dup.bookings], ['Conhecido', true, 1]);
+  assert.deepEqual([dup.name, dup.hasAccount, dup.bookings], ['Zeca', true, 1]);
   assert.equal((await rec.post(`/api/staff/clients/${id}/merge`, { otherId: dup.id })).status, 403, 'juntar cadastros é de quem administra');
   ok(await owner.post(`/api/staff/clients/${id}/merge`, { otherId: dup.id }));
   const c = await card(id);

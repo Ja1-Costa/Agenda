@@ -23,10 +23,18 @@ const withPhone = (e164) => (e164 ? db.prepare('SELECT * FROM clients WHERE esta
 /** O cadastro desta conta do aplicativo. Só o vínculo com a conta conta: telefone igual não dá acesso a nada. */
 export const ownClient = (user) => db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id = ?').get(EST, user.id);
 
+/** O cadastro a que este acesso foi juntado, sem ser o dono dele. */
+const linkedClient = (userId) => db.prepare('SELECT c.* FROM users u JOIN clients c ON c.id = u.linked_client WHERE u.id = ? AND c.establishment_id = ?').get(userId, EST);
+/** O que o aplicativo mostra sobre mensagens. De um cadastro que não é dele, nunca revela uma recusa. */
+export const consentOf = (user) => ownClient(user)?.consent || (linkedClient(user.id)?.consent === 'granted' ? 'granted' : 'unknown');
+const isGuest = (userId) => Boolean(userId && db.prepare('SELECT 1 FROM users WHERE id = ? AND guest = 1').get(userId));
+/** Há mais alguém neste cadastro além deste acesso? */
+export const sharedWith = (client, userId) => Boolean(db.prepare('SELECT 1 FROM bookings WHERE customer_id = ? AND (client_id IS NULL OR client_id <> ?) LIMIT 1').get(client.id, userId) || db.prepare('SELECT 1 FROM users WHERE linked_client = ? AND id <> ? LIMIT 1').get(client.id, userId));
+
 /**
  * Pelo APLICATIVO (userId): o cadastro ligado à conta ou, na primeira vez, um cadastro sem conta com o mesmo e-mail
- * VERIFICADO pelo Google. O telefone digitado nunca associa: se já existir em outro cadastro, a Gestão recebe o aviso de
- * possível repetido e uma pessoa autorizada decide.
+ * VERIFICADO pelo Google. Depois, joinRepeated() junta, só para a equipe, o que tem o mesmo contato e nome compatível. Para a
+ * pessoa nada muda: ela continua vendo apenas o que marcou neste acesso.
  * Pela EQUIPE (sem userId): mesmo telefone e mesmo nome reaproveita; nome diferente pede uma decisão. Cadastro ligado a uma
  * conta nunca é escolhido sozinho: o telefone dele foi digitado pela própria pessoa, e o agendamento apareceria para ela.
  */
@@ -36,7 +44,10 @@ export function findOrCreateClient({ userId = null, name, phone: e164 = null, em
   if (userId) {
     c = db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id = ?').get(EST, userId)
       // Só e-mail conferido pelo Google liga a conta a um cadastro da equipe; o digitado em uma conta com senha não prova nada
-      || (email && db.prepare('SELECT google_sub FROM users WHERE id = ?').get(userId)?.google_sub && db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id IS NULL AND lower(email) = ? ORDER BY created_at LIMIT 1').get(EST, email.toLowerCase()));
+      || (email && db.prepare('SELECT google_sub FROM users WHERE id = ? AND linked_client IS NULL').get(userId)?.google_sub && db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND user_id IS NULL AND lower(email) = ? ORDER BY created_at LIMIT 1').get(EST, email.toLowerCase()));
+    // Trocou de número em um cadastro que tem visitas de outros acessos: começa um novo, em vez de mudar o contato dos outros
+    if (c?.user_id === userId && isGuest(userId) && ((e164 && e164 !== c.phone_e164) || dropPhone) && sharedWith(c, userId)) { db.prepare('UPDATE clients SET user_id = NULL WHERE id = ?').run(c.id); c = null; }
+    if (!c) { const l = linkedClient(userId); if (l && (!e164 || e164 === l.phone_e164)) { if (consent && l.consent === 'unknown') db.prepare('UPDATE clients SET consent = ?, consent_at = ? WHERE id = ?').run(consent, now, l.id); return { ...l, consent: l.consent === 'unknown' && consent ? consent : l.consent }; } }
   } else if (!createNew) {
     const same = withPhone(e164), ours = same.filter((x) => !x.user_id), near = ours.filter((x) => sameName(x.name, name));
     c = near.length === 1 ? near[0] : ours.find((x) => fold(x.name) === fold(name));
@@ -51,7 +62,7 @@ export function findOrCreateClient({ userId = null, name, phone: e164 = null, em
     if (consent && c.consent === 'unknown') Object.assign(patch, { consent, consent_at: now });
     const keys = Object.keys(patch);
     if (keys.length) db.prepare(`UPDATE clients SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => patch[k]), now, c.id);
-    return { ...c, ...patch };
+    return userId ? joinRepeated(c.id) : { ...c, ...patch };
   }
   // Número que já recusou contato: o cadastro novo da equipe nasce com a recusa, e só muda se alguém registrar que a pessoa mudou de ideia
   const refused = !userId && hasRefused(e164);
@@ -60,7 +71,43 @@ export function findOrCreateClient({ userId = null, name, phone: e164 = null, em
   db.prepare(`INSERT INTO clients (id, establishment_id, name, phone_e164, phone_raw, email, user_id, consent, consent_at, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(id, EST, name, e164, formatPhone(e164) || null, email, userId, consent || 'unknown', consent ? now : null, source, now, now);
   if (refused) db.prepare('UPDATE clients SET do_not_contact = 1 WHERE id = ?').run(id);
-  return db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
+  if (createNew) setApart(id, e164); // a equipe disse que é outra pessoa com o mesmo número
+  return userId ? joinRepeated(id) : byId(id);
+}
+const byId = (id) => db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
+const setApart = (id, e164, actor = null) => { for (const x of withPhone(e164)) if (x.id !== id && sameName(x.name, byId(id).name)) { const [a, b] = [id, x.id].sort(); db.prepare('INSERT OR IGNORE INTO client_distinct (a, b, created_by, created_at) VALUES (?,?,?,?)').run(a, b, actor, Date.now()); } };
+
+/**
+ * Junta sozinho os cadastros com o mesmo contato e nome compatível ("João" e "João Silva"). Nome diferente, mais de uma
+ * possibilidade, duas contas de verdade ou "são pessoas diferentes" já respondido: não junta, e fica para a equipe decidir.
+ */
+export function joinRepeated(id) {
+  const c = byId(id), found = new Map(), add = (list) => { for (const x of list) if (x.id !== id) found.set(x.id, x); };
+  add(withPhone(c.phone_e164));
+  if (c.email) add(db.prepare('SELECT * FROM clients WHERE establishment_id = ? AND email = ?').all(EST, c.email).filter((x) => !x.phone_e164 || !c.phone_e164));
+  const alike = (x, y) => x.id === y.id || (sameName(x.name, y.name) && !db.prepare('SELECT 1 FROM client_distinct WHERE a = ? AND b = ?').get(...[x.id, y.id].sort()));
+  const near = [...found.values()].filter((x) => alike(x, c));
+  if (!near.length || near.some((x) => near.some((y) => !alike(x, y)))) return c; // todos precisam combinar entre si
+  // Fica o cadastro da recepção; sem ele, o de uma conta; por fim, o visitante mais antigo
+  const rank = (x) => (!x.user_id ? 0 : isGuest(x.user_id) ? 2 : 1);
+  const [keep, ...rest] = [c, ...near].sort((a, b) => rank(a) - rank(b) || a.created_at - b.created_at || (a.id < b.id ? -1 : 1));
+  for (const gone of rest) {
+    const now = byId(keep.id);
+    if (now.user_id && gone.user_id && !isGuest(now.user_id) && !isGuest(gone.user_id)) continue;
+    mergeInto(now, gone, true);
+    audit(null, 'client.joined', keep.id, { from: gone.id });
+  }
+  return byId(id) || byId(keep.id);
+}
+/** Uma vez, ao atualizar: junta o que a entrada sem senha tinha separado. */
+export function joinOnce() {
+  if (db.prepare("SELECT 1 FROM instance WHERE key = 'joined_repeated'").get()) return;
+  tx(() => {
+    for (const col of ['phone_e164', 'email']) for (const g of db.prepare(`SELECT ${col} AS v FROM clients WHERE establishment_id = ? AND ${col} <> '' GROUP BY ${col} HAVING COUNT(*) > 1`).all(EST)) {
+      for (const x of db.prepare(`SELECT id FROM clients WHERE establishment_id = ? AND ${col} = ?`).all(EST, g.v)) if (byId(x.id)) joinRepeated(x.id);
+    }
+    db.prepare("INSERT INTO instance (key, value) VALUES ('joined_repeated', '1')").run();
+  });
 }
 
 /* ───────────── Cadastros possivelmente repetidos ───────────── */
@@ -86,24 +133,34 @@ const both = (id, other) => {
   if (!a || !b || a.id === b.id) throw new HttpError(404, 'Cliente não encontrado');
   return [a, b];
 };
+/**
+ * Passa tudo de `gone` para `keep`, dentro da transação de quem chama. `auto`: ninguém conferiu, então quem só digitou o contato
+ * fica ligado ao cadastro, sem virar dono dele.
+ */
+function mergeInto(keep, gone, auto = false) {
+  for (const [table, col] of [['bookings', 'customer_id'], ['crm_interactions', 'client_id'], ['tracking_links', 'client_id'], ['waitlist', 'client_id']]) db.prepare(`UPDATE ${table} SET ${col} = ? WHERE ${col} = ?`).run(keep.id, gone.id);
+  const no = [keep, gone].some((c) => c.do_not_contact), denied = [keep, gone].some((c) => c.consent === 'denied');
+  const consent = denied ? 'denied' : keep.consent !== 'unknown' ? keep.consent : gone.consent;
+  const takes = !auto && gone.user_id && (!keep.user_id || (isGuest(keep.user_id) && !isGuest(gone.user_id))), owner = takes ? gone.user_id : keep.user_id;
+  // Contato digitado por quem ninguém conferiu não entra no cadastro da recepção nem no de uma conta: as mensagens iriam para essa pessoa
+  const contact = !auto || !gone.user_id || isGuest(keep.user_id), mail = contact ? gone.email : null, tel = contact ? gone : {};
+  db.prepare('DELETE FROM client_distinct WHERE a = ? OR b = ?').run(gone.id, gone.id);
+  if ((gone.do_not_contact || gone.consent === 'denied') && gone.phone_e164) rememberRefusal(gone.phone_e164);
+  db.prepare('DELETE FROM clients WHERE id = ?').run(gone.id);
+  db.prepare('UPDATE clients SET name = ?, user_id = ?, email = ?, phone_e164 = ?, phone_raw = ?, consent = ?, consent_at = ?, do_not_contact = ?, booking_blocked = ?, notes = ?, created_at = ?, updated_at = ? WHERE id = ?')
+    .run(auto && gone.name.length > keep.name.length && !(keep.user_id && !isGuest(keep.user_id)) ? gone.name : keep.name, owner, keep.email || mail, keep.phone_e164 || tel.phone_e164 || null, keep.phone_raw || tel.phone_raw || null, consent, keep.consent === consent ? keep.consent_at : gone.consent_at, no || denied ? 1 : 0, keep.booking_blocked || gone.booking_blocked ? 1 : 0,
+      [keep.notes, gone.notes].filter(Boolean).join('\n'), Math.min(keep.created_at, gone.created_at), Date.now(), keep.id);
+  db.prepare('UPDATE users SET linked_client = ? WHERE linked_client = ?').run(keep.id, gone.id);
+  for (const u of [keep.user_id, gone.user_id]) if (u && u !== owner) db.prepare('UPDATE users SET linked_client = ? WHERE id = ?').run(keep.id, u);
+}
 /** Junta `otherId` em `id`. Nada do histórico se perde, e a preferência de contato mais restritiva prevalece. */
 export function mergeClients(ctx, id, body) {
   requirePerm(ctx, 'clients.merge');
   const { otherId } = parse(body, { otherId: v.id() }, { required: ['otherId'] });
   tx(() => {
     const [keep, gone] = both(id, otherId);
-    // A mesma pessoa pode ter marcado sem conta em dois aparelhos: os horários continuam aparecendo em cada um
-    const guest = (c) => Boolean(c.user_id && db.prepare('SELECT 1 FROM users WHERE id = ? AND guest = 1').get(c.user_id));
-    if (keep.user_id && gone.user_id && !guest(keep) && !guest(gone)) throw new HttpError(409, 'Os dois cadastros têm conta própria no aplicativo: são pessoas ou contas diferentes e não podem ser juntados.', { code: 'two_accounts' });
-    for (const [table, col] of [['bookings', 'customer_id'], ['crm_interactions', 'client_id'], ['tracking_links', 'client_id'], ['waitlist', 'client_id']]) db.prepare(`UPDATE ${table} SET ${col} = ? WHERE ${col} = ?`).run(keep.id, gone.id);
-    const no = [keep, gone].some((c) => c.do_not_contact), denied = [keep, gone].some((c) => c.consent === 'denied');
-    const consent = denied ? 'denied' : keep.consent !== 'unknown' ? keep.consent : gone.consent;
-    db.prepare('DELETE FROM client_distinct WHERE a = ? OR b = ?').run(gone.id, gone.id);
-    if ((gone.do_not_contact || gone.consent === 'denied') && gone.phone_e164) rememberRefusal(gone.phone_e164);
-    db.prepare('DELETE FROM clients WHERE id = ?').run(gone.id);
-    db.prepare('UPDATE clients SET user_id = ?, email = ?, phone_e164 = ?, phone_raw = ?, consent = ?, consent_at = ?, do_not_contact = ?, notes = ?, created_at = ?, updated_at = ? WHERE id = ?')
-      .run(gone.user_id && (!keep.user_id || (guest(keep) && !guest(gone))) ? gone.user_id : keep.user_id, keep.email || gone.email, keep.phone_e164 || gone.phone_e164, keep.phone_raw || gone.phone_raw, consent, keep.consent === consent ? keep.consent_at : gone.consent_at, no || denied ? 1 : 0,
-        [keep.notes, gone.notes].filter(Boolean).join('\n'), Math.min(keep.created_at, gone.created_at), Date.now(), keep.id);
+    if (keep.user_id && gone.user_id && !isGuest(keep.user_id) && !isGuest(gone.user_id)) throw new HttpError(409, 'Os dois cadastros têm conta própria no aplicativo: são pessoas ou contas diferentes e não podem ser juntados.', { code: 'two_accounts' });
+    mergeInto(keep, gone);
     audit(ctx, 'client.merged', keep.id, { from: gone.id, name: gone.name });
   });
   return { ok: true, id };
@@ -172,7 +229,7 @@ export function getClient(ctx, id) {
   if (!row) throw new HttpError(404, 'Cliente não encontrado');
   const money = ctx.perms.has('finance.view');
   return {
-    ...summarize(row, { ...index, userId: ctx.user.id }, money), bookingBlocked: Boolean(row.client.booking_blocked), account: accountOf(row.client.user_id), notes: row.client.notes, createdAt: row.client.created_at, minVisits: rules.minVisitsForHabit, duplicates: pairs(id).map((p) => brief(p.a === id ? p.b : p.a)),
+    ...summarize(row, { ...index, userId: ctx.user.id }, money), bookingBlocked: Boolean(row.client.booking_blocked), account: accountOf(row.client), notes: row.client.notes, createdAt: row.client.created_at, minVisits: rules.minVisitsForHabit, duplicates: pairs(id).map((p) => brief(p.a === id ? p.b : p.a)),
     history: db.prepare('SELECT * FROM bookings WHERE customer_id = ? AND establishment_id = ? ORDER BY start DESC LIMIT 100').all(id, EST)
       .map((b) => ({ id: b.id, start: b.start, status: b.status, serviceName: b.service_name, proId: b.pro_id, ...(money ? { price: b.price } : {}) })),
     contacts: db.prepare(`SELECT i.id, i.reason, i.status, i.result_note AS note, i.created_at AS createdAt, u.name AS by FROM crm_interactions i LEFT JOIN users u ON u.id = i.user_id
@@ -192,12 +249,13 @@ export function createClient(ctx, body) {
   const id = uid('c_'), now = Date.now();
   db.prepare('INSERT INTO clients (id, establishment_id, name, phone_e164, phone_raw, email, consent, consent_at, do_not_contact, notes, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(id, EST, f.name, f.phone || null, formatPhone(f.phone) || null, f.email || null, f.consent || 'unknown', f.consent && f.consent !== 'unknown' ? now : null, f.doNotContact ? 1 : 0, f.notes || '', f.source || 'painel', now, now);
+  if (same) setApart(id, f.phone, ctx.user.id);
   audit(ctx, 'client.created', id);
   return { id };
 }
 
 /** Como a pessoa entra no aplicativo: 'visitante', 'senha', 'google' ou null (nunca entrou). */
-const accountOf = (userId) => { const u = userId && db.prepare("SELECT u.demo, u.guest, (SELECT 1 FROM credentials WHERE user_id = u.id AND area = 'site') AS pw FROM users u WHERE u.id = ?").get(userId); return !u ? null : u.guest ? 'visitante' : u.pw ? 'senha' : u.demo ? 'demo' : 'google'; };
+const accountOf = ({ id, user_id: userId }) => { if (!userId) return db.prepare('SELECT 1 FROM users WHERE linked_client = ?').get(id) ? 'visitante' : null; const u = db.prepare("SELECT u.demo, u.guest, (SELECT 1 FROM credentials WHERE user_id = u.id AND area = 'site') AS pw FROM users u WHERE u.id = ?").get(userId); return !u ? null : u.guest ? 'visitante' : u.pw ? 'senha' : u.demo ? 'demo' : 'google'; };
 
 export function updateClient(ctx, id, body) {
   requirePerm(ctx, 'clients.edit');
@@ -220,6 +278,7 @@ export function updateClient(ctx, id, body) {
     if (said(c)) rememberRefusal(c.phone_e164);
     if (said(next)) rememberRefusal(next.phone_e164); else if (said(c) && next.consent === 'granted' && next.phone_e164 === c.phone_e164) forgetRefusal(c.phone_e164);
     db.prepare(`UPDATE clients SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => patch[k]), Date.now(), id);
+    if (shared === true && 'phone' in f) setApart(id, f.phone, ctx.user.id);
     audit(ctx, 'client.updated', id, { fields: keys });
   });
   return { ok: true };
@@ -230,6 +289,7 @@ export function setOwnConsent(user, body) {
   const { consent } = parse(body, { consent: v.oneOf(['granted', 'denied']) }, { required: ['consent'] });
   tx(() => {
     const c = findOrCreateClient({ userId: user.id, name: user.name, email: mailOf(user) });
+    if (consent === 'granted' && c.consent === 'denied' && c.user_id !== user.id) throw new HttpError(409, 'Para voltar a receber mensagens neste contato, fale com o estabelecimento.'); // recusa só sai com quem é dono do cadastro
     db.prepare('UPDATE clients SET consent = ?, consent_at = ?, do_not_contact = ?, updated_at = ? WHERE id = ?').run(consent, Date.now(), consent === 'denied' ? 1 : 0, Date.now(), c.id);
   });
   return { ok: true, consent };

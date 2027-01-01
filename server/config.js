@@ -92,7 +92,7 @@ export const config = {
   logLevel: env.LOG_LEVEL || (testing ? 'error' : 'info'),
 
   sessions: {
-    site: { absoluteMs: 30 * 86400_000, idleMs: 30 * 86400_000 },
+    site: { absoluteMs: 365 * 86400_000, idleMs: 365 * 86400_000 },
     staff: { absoluteMs: 14 * 86400_000, idleMs: 3 * 86400_000 },
   },
 };

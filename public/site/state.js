@@ -10,4 +10,4 @@ export const store = {
   clear() { try { Object.keys(sessionStorage).filter((k) => k.startsWith('ag.')).forEach((k) => sessionStorage.removeItem(k)); } catch { /* idem */ } },
 };
 export async function loadCatalog() { S.cat = await api('/api/catalog'); S.me = S.cat.me; }
-export const hooks = { login: () => {}, render: () => {} };
+export const hooks = { login: () => {}, render: () => {}, talk: () => {} };

@@ -1,7 +1,7 @@
 // Sessão do CONSUMIDOR no site público. Nunca concede acesso à área da equipe.
 import { config } from './config.js';
 import { db, EST, uid } from './db.js';
-import { ownClient } from './clients.js';
+import { consentOf } from './clients.js';
 import { HttpError } from './http-error.js';
 import { clientIp, limit } from './ratelimit.js';
 import { createSession, destroySession, readSession } from './sessions.js';
@@ -11,7 +11,7 @@ export const siteUser = (req) => readSession(req, 'site')?.user || null;
 
 export function finishSiteLogin(req, res, user) {
   // Liga a um cadastro feito pela equipe com o mesmo e-mail (verificado pelo Google) e ainda sem conta
-  if (!db.prepare('SELECT 1 FROM clients WHERE establishment_id = ? AND user_id = ?').get(EST, user.id)) {
+  if (!user.linked_client && !db.prepare('SELECT 1 FROM clients WHERE establishment_id = ? AND user_id = ?').get(EST, user.id)) {
     const c = db.prepare('SELECT id FROM clients WHERE establishment_id = ? AND email = ? AND user_id IS NULL').get(EST, user.email);
     if (c) db.prepare('UPDATE clients SET user_id = ?, updated_at = ? WHERE id = ?').run(user.id, Date.now(), c.id);
   }
@@ -28,7 +28,7 @@ export function publicMe(user) {
   if (!user) return null;
   return {
     id: user.id, name: user.name, email: mailOf(user), guest: Boolean(user.guest), picture: user.picture,
-    phone: user.phone || '', consent: ownClient(user)?.consent || 'unknown', demo: Boolean(user.demo), calendar: calendarOf(user),
+    phone: user.phone || '', consent: consentOf(user), demo: Boolean(user.demo), calendar: calendarOf(user),
   };
 }
 

@@ -178,6 +178,7 @@ async function take() {
     forward(4);
   } catch (err) {
     if (err.code === 'login_required') { S.me = null; return take(); }
+    if (['too_many', 'too_many_contact', 'too_many_origin', 'booking_blocked'].includes(err.code)) { hooks.talk(err.message); return; }
     fail(err);
     if (err.code === 'price_changed') { s.price = err.data.price; summary(); }
     if (err.code === 'unavailable') await loadCatalog().catch(() => {}); // o cadastro mudou: mostra o atual
@@ -194,16 +195,18 @@ function stepConfirm(el) {
   el.innerHTML = `<div class="stack narrow" style="margin-inline:0">
     <div class="countdown" id="count" role="timer">${icon('timer')}<span>Reservado para você por</span><b></b></div>
     <div class="when"><div class="cal"><small>${date.wd(day)}</small><b>${date.num(day)}</b><small>${date.mon(day)}</small></div><div class="grow"><p class="strong">${esc(s.name)}</p><p class="small soft">${timeOf(h.start)} às ${timeOf(h.end)}${p ? ` · ${esc(p.name)}` : ''}</p><p class="small strong num">${priceLabel(h.price)}</p></div></div>
+    ${known && !phone ? `<div class="notice warn">${icon('whatsapp')}<div class="grow stack tight"><p class="small">Sem WhatsApp, a equipe pode não conseguir avisar você se precisar desmarcar ou remarcar.</p><div><button type="button" class="btn" data-give>Informar WhatsApp</button></div></div></div>` : ''}
     <form class="form" id="confirm" novalidate>
       <details class="who" ${known ? '' : 'open'}><summary ${known ? '' : 'hidden'}><span class="grow"><span class="small muted">Seus dados</span><span>${esc(name)}, ${esc(reach)}</span></span><span class="link">Alterar</span></summary><div class="form">
       ${B.move ? '' : field('name', 'Nome', { value: name, attrs: 'autocomplete="name" maxlength="120"' })}
-      ${field('phone', 'WhatsApp', { type: 'tel', value: phone, optional: !(S.me.guest && !S.me.email), attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"', hint: 'Só para a equipe falar com você sobre o horário.' })}
+      ${field('phone', 'WhatsApp', { type: 'tel', value: phone, optional: !(S.me.guest && !S.me.email), attrs: 'autocomplete="tel-national" inputmode="tel" placeholder="(11) 90000-0000"', hint: 'Por ele a equipe avisa você se precisar desmarcar ou remarcar, ou se houver um imprevisto.' })}
       ${B.move ? '' : field('notes', 'Observação', { value: f.notes, optional: true, attrs: 'maxlength="1000"' })}</div></details>
       ${B.move || S.me.consent !== 'unknown' ? '' : `<div data-consent ${phone ? '' : 'hidden'}>${checkbox('consent', 'Aceito receber avisos pelo WhatsApp', f.consent, { hint: 'Você muda isso quando quiser, no perfil.' })}</div>`}
     </form>
     ${menu.length ? `<section class="card pad stack tight" id="order"><h2>Quer algo para quando chegar? <span class="muted small">(opcional)</span></h2>${orderPicker(menu, B.items)}<p class="small soft" role="status" id="order-sum">${orderSum()}</p></section>` : ''}</div>`;
   if (menu.length) bindOrder($('.order-list', el), menu, B.items, (x) => { B.items = x; save(); $('#order-sum').textContent = orderSum(); });
   const form = $('#confirm', el);
+  $('[data-give]', el)?.addEventListener('click', (e) => { $('details', form).open = true; form.phone.focus(); e.currentTarget.closest('.notice').remove(); });
   form.phone.addEventListener('input', () => { form.phone.value = maskPhone(form.phone.value); const c = $('[data-consent]', form); if (c) c.hidden = !form.phone.value; });
   form.addEventListener('input', () => { B.form = Object.fromEntries(['name', 'phone', 'notes'].filter((k) => form[k]).map((k) => [k, form[k].value])); if (form.consent) B.form.consent = form.consent.checked; });
   onSubmit(form, () => confirm(form));

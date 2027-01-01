@@ -59,7 +59,7 @@ hooks.login = ({ title = 'Entrar', text = S.cat.auth.local ? 'Para marcar e acom
 /** Sem conta: nome e um contato, e pronto. Quem já tinha criado senha ainda entra com ela. */
 function account(s, box, mode) {
   const guest = mode === 'guest';
-  box.innerHTML = guest ? `<form class="form" novalidate>${field('name', 'Nome', { attrs: 'autocomplete="name" maxlength="80"' })}${field('contact', 'WhatsApp ou e-mail', { attrs: 'autocomplete="tel" autocapitalize="off" spellcheck="false" maxlength="160" placeholder="(11) 90000-0000"', hint: 'Para o estabelecimento falar com você se algo mudar.' })}<button class="btn primary" type="submit">Continuar</button></form>
+  box.innerHTML = guest ? `<form class="form" novalidate>${field('name', 'Nome', { attrs: 'autocomplete="name" maxlength="80"' })}${field('contact', 'WhatsApp ou e-mail', { attrs: 'autocomplete="tel" autocapitalize="off" spellcheck="false" maxlength="160" placeholder="(11) 90000-0000"' })}<div class="notice plain">${icon('whatsapp')}<span class="small"><span class="strong">Prefira o WhatsApp.</span> Por ele a equipe avisa você se precisar desmarcar ou remarcar, ou se houver um imprevisto.</span></div><button class="btn primary" type="submit">Continuar</button></form>
       <p class="small muted">Sem senha. Seus horários ficam neste aparelho. Ao continuar, você concorda com o <a href="#/privacidade">uso dos seus dados</a>.</p><p class="small"><button type="button" class="link" data-mode="in">Já tenho conta com senha</button></p>`
     : `<form class="form" novalidate>${field('email', 'E-mail', { type: 'email', attrs: 'autocomplete="email" autocapitalize="off" maxlength="160"' })}${field('password', 'Senha', { type: 'password', attrs: 'autocomplete="current-password" maxlength="128"' })}<button class="btn primary" type="submit">Entrar</button></form>
       <p class="small muted">Esqueceu a senha? Peça um link de nova senha ao estabelecimento.${S.cat.settings.whatsapp ? ` <a target="_blank" rel="noopener" href="${esc(waUrl(S.cat.settings.whatsapp, 'Oi! Esqueci minha senha do aplicativo de agendamento. Pode me enviar um link para criar outra?'))}">Pedir pelo WhatsApp</a>` : ''}</p><p class="small"><button type="button" class="link" data-mode="guest">Continuar sem conta</button></p>`;
@@ -71,6 +71,8 @@ function newPassword(code) {
   const s = sheet({ title: 'Crie uma nova senha', sub: 'Só você vai saber qual é.', form: true, body: field('password', 'Nova senha', { type: 'password', hint: 'Pelo menos 8 caracteres.', attrs: 'autocomplete="new-password" maxlength="128"' }), foot: '<button class="btn primary" type="submit">Salvar e entrar</button>' });
   onSubmit(s.el, async (f) => { await api('/api/auth/reset', { method: 'POST', body: { code, password: f.password.value } }); s.close(true); toast('Senha nova salva.'); await fresh(); });
 }
+/** Limite ou bloqueio: sozinha a pessoa não resolve, então já oferece a conversa. */
+hooks.talk = (message) => sheet({ title: 'Fale com o estabelecimento', body: `<p class="soft">${esc(message)}</p>`, foot: `<button class="btn" data-close>Fechar</button>${S.cat.settings.whatsapp ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(waUrl(S.cat.settings.whatsapp, 'Oi! Tentei marcar um horário pelo aplicativo e não consegui. Pode me ajudar?'))}">${icon('whatsapp')} WhatsApp</a>` : ''}` });
 /** Conta nova na tela: recarrega dados e descarta tudo o que era da conta anterior. */
 async function fresh() {
   booking.reset(); mine.reset();

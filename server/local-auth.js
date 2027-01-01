@@ -112,7 +112,9 @@ export function createInvite(ctx, { staffId = null, proId = null }) {
 export function createSiteReset(ctx, clientId) {
   requirePerm(ctx, 'clients.edit');
   only();
-  const u = db.prepare("SELECT u.id, u.guest, c.login FROM clients k JOIN users u ON u.id = k.user_id LEFT JOIN credentials c ON c.user_id = u.id AND c.area = 'site' WHERE k.id = ? AND k.establishment_id = ? AND (u.guest = 1 OR c.login IS NOT NULL)").get(clientId, EST);
+  let u = db.prepare("SELECT u.id, u.guest, c.login FROM clients k JOIN users u ON u.id = k.user_id LEFT JOIN credentials c ON c.user_id = u.id AND c.area = 'site' WHERE k.id = ? AND k.establishment_id = ? AND (u.guest = 1 OR c.login IS NOT NULL)").get(clientId, EST);
+  const last = (!u || u.guest) && db.prepare("SELECT u.id, u.guest FROM users u LEFT JOIN bookings b ON b.client_id = u.id WHERE u.guest = 1 AND (u.linked_client = ? OR u.id = ?) ORDER BY b.created_at DESC LIMIT 1").get(clientId, u?.id || '');
+  if (last) u = last;
   if (!u) throw new HttpError(404, 'Este cliente não usa senha no aplicativo');
   const code = token(18), expiresAt = Date.now() + DAY;
   tx(() => {

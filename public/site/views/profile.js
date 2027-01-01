@@ -17,7 +17,7 @@ export function render(el) {
     <div class="cluster" style="justify-content:center"><a class="btn quiet" href="#/privacidade">Privacidade</a>${me.demo ? '' : '<button class="btn quiet danger" id="erase">Excluir meus dados</button>'}</div></div>`;
   $('#erase', el)?.addEventListener('click', async () => {
     if (!await ask({ title: 'Excluir seus dados?', text: 'Apaga seu cadastro e cancela seus horários futuros. Não dá para desfazer.', yes: 'Excluir meus dados', danger: true })) return;
-    try { await api('/api/me', { method: 'DELETE' }); location.replace('/'); } catch (err) { fail(err); }
+    try { const r = await api('/api/me', { method: 'DELETE' }); if (r.kept) await ask({ title: 'Seus dados deste aparelho foram excluídos', text: 'Há outros horários marcados com o mesmo contato fora deste aparelho. Para excluir tudo, peça ao estabelecimento.', yes: 'Entendi', no: 'Fechar' }); location.replace('/'); } catch (err) { fail(err); }
   });
   $('#consent', el).onchange = async (e) => {
     const on = e.target.checked;

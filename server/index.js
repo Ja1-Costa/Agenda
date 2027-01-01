@@ -367,6 +367,7 @@ setInterval(safely('job.conflicts', alerts.sweepConflicts), config.conflictCheck
 setInterval(safely('job.export', () => runScheduled()), config.exportCheckMs).unref();
 setInterval(safely('job.images', () => { const s = getSettings(EST); media.sweepImages([s.logo, s.cover]); }), 3600_000).unref();
 booking.sweep();
+clients.joinOnce();
 sync.kick();
 
 for (const signal of ['SIGTERM', 'SIGINT']) {

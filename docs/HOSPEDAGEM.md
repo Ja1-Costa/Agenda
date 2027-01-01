@@ -118,7 +118,7 @@ Todos são HttpOnly, Secure em HTTPS e sem `Domain`, então um subdomínio não 
 
 | Cookie | Uso | Caminho | SameSite | Validade |
 |---|---|---|---|---|
-| `ag_site` | Cliente | `/` | Lax | 30 dias |
+| `ag_site` | Cliente | `/` | Lax | 1 ano |
 | `ag_staff` | Equipe | `/api/staff` | Strict | 14 dias, ou 3 sem uso |
 | `ag_oauth_*` | Uma tentativa de login | `/auth` | Lax | Minutos |
 
